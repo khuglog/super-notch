@@ -1896,8 +1896,17 @@ struct ShelfView: View {
                     VStack(spacing: 6) {
                         Image(systemName: "tray.and.arrow.down").font(.system(size: 22))
                         Text(L("Kéo file thả vào tai thỏ", "Drop files onto the notch")).font(.system(size: 12, weight: .semibold))
-                        Text(L("Kéo ra = sao chép · giữ ⌘ khi kéo = chuyển file", "Drag out = copy · hold ⌘ while dragging = move"))
+                        Text(L("Kéo ra = sao chép · giữ ⌘ khi kéo = chuyển file · ⌘X / ⌘V di chuyển", "Drag out = copy · hold ⌘ = move · ⌘X / ⌘V to move"))
                             .font(.system(size: 11)).foregroundStyle(.white.opacity(0.55))
+                        if !Access.trusted {
+                            Button {
+                                Access.grant()
+                            } label: {
+                                Label(L("Cấp quyền Trợ năng để dùng ⌘X / ⌘V trong Finder", "Grant Accessibility for ⌘X / ⌘V in Finder"), systemImage: "lock.open")
+                            }
+                            .buttonStyle(PillButton(prominent: true))
+                            .padding(.top, 2)
+                        }
                     }
                     .foregroundStyle(.white.opacity(0.8))
                 )
@@ -1917,6 +1926,15 @@ struct ShelfView: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 5) { ShelfChips(m: m) }
                         }
+                    }
+                    if !Access.trusted {
+                        Button {
+                            Access.grant()
+                        } label: {
+                            Label(L("Cấp quyền ⌘X/⌘V", "Grant ⌘X/⌘V"), systemImage: "lock.open")
+                        }
+                        .buttonStyle(PillButton())
+                        .help(L("Mở Cài đặt Trợ năng để bật ⌘X / ⌘V di chuyển file trong Finder", "Open Accessibility Settings to enable ⌘X / ⌘V file moves in Finder"))
                     }
                     Button {
                         AppDelegate.shared?.showLibrary(.shelf)
@@ -4104,6 +4122,48 @@ struct SettingsView: View {
                 Text(L("Cài đặt Super Notch", "Super Notch Settings"))
                     .font(.system(size: 22, weight: .bold, design: .rounded))
 
+                if !axTrusted {
+                    section(L("Quyền Trợ năng (cần cho ⌘X/⌘V, Dịch nhanh, Cửa sổ…)", "Accessibility access (needed for ⌘X/⌘V, Translate, Windows…)")) {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).padding(.top, 2)
+                            Text(L("Đường dẫn cấp quyền: Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Trợ năng → bật Super Notch. Nếu đã có sẵn trong danh sách mà chưa chạy, hãy tắt rồi bật lại (hoặc xoá đi thêm lại từ Applications).",
+                                   "Path: System Settings → Privacy & Security → Accessibility → turn on Super Notch. If it is already listed, toggle it off and back on (or re-add from Applications)."))
+                                .font(.system(size: 12))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        HStack(spacing: 8) {
+                            Button {
+                                Access.grant(collapseNotch: false)
+                            } label: {
+                                Label(L("Mở Cài đặt Trợ năng", "Open Accessibility Settings"), systemImage: "lock.open")
+                            }
+                            .glassButton(prominent: true)
+                            Button {
+                                Access.resetAndGrant(collapseNotch: false)
+                            } label: {
+                                Label(L("Đặt lại & cấp lại", "Reset & re-grant"), systemImage: "arrow.clockwise")
+                            }
+                            .glassButton()
+                            .help(L("Xoá quyền cũ bị kẹt sau khi cập nhật app rồi mở lại Cài đặt Trợ năng",
+                                    "Clear stale permission after updating the app and reopen Accessibility Settings"))
+                            Button {
+                                Access.revealAppInFinder()
+                            } label: {
+                                Label(L("Hiện app", "Reveal app"), systemImage: "folder")
+                            }
+                            .glassButton()
+                        }
+                        .onReceive(Timer.publish(every: 1.5, on: .main, in: .common).autoconnect()) { _ in
+                            if Access.trusted != axTrusted {
+                                axTrusted = Access.trusted
+                                FileCutMove.shared.refresh()
+                                PasteStack.shared.refresh()
+                                AppDelegate.shared?.rebuildMenu()
+                            }
+                        }
+                    }
+                }
+
                 section(L("Cách mở tai thỏ", "How to open the notch")) {
                     Picker("", selection: $openMode) {
                         ForEach(OpenMode.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
@@ -4172,10 +4232,15 @@ struct SettingsView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 4)
                             Button {
-                                Access.prompt()
-                                Access.openSettings()
+                                Access.grant(collapseNotch: false)
                             } label: {
-                                Label(L("Cấp quyền", "Grant"), systemImage: "lock.open")
+                                Label(L("Mở Cài đặt Trợ năng", "Open Accessibility"), systemImage: "lock.open")
+                            }
+                            .buttonStyle(PillButton())
+                            Button {
+                                Access.revealAppInFinder()
+                            } label: {
+                                Label(L("Hiện app", "Reveal app"), systemImage: "folder")
                             }
                             .buttonStyle(PillButton())
                         }
@@ -4296,10 +4361,15 @@ struct SettingsView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 4)
                             Button {
-                                Access.prompt()
-                                Access.openSettings()
+                                Access.grant(collapseNotch: false)
                             } label: {
-                                Label(L("Cấp quyền", "Grant"), systemImage: "lock.open")
+                                Label(L("Mở Cài đặt Trợ năng", "Open Accessibility"), systemImage: "lock.open")
+                            }
+                            .buttonStyle(PillButton())
+                            Button {
+                                Access.revealAppInFinder()
+                            } label: {
+                                Label(L("Hiện app", "Reveal app"), systemImage: "folder")
                             }
                             .buttonStyle(PillButton())
                         }
@@ -4581,10 +4651,38 @@ enum Tips {
 
 struct TipsView: View {
     @State private var topic: TipTopic = Tips.startTopic
+    @State private var axTrusted = Access.trusted
 
     var body: some View {
         VStack(spacing: 14) {
             Text(L("Mẹo dùng Super Notch", "Super Notch Tips")).font(.system(size: 22, weight: .bold, design: .rounded))
+
+            if !axTrusted {
+                HStack(spacing: 10) {
+                    Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
+                    Text(L("Cấp quyền Trợ năng để dùng ⌘X/⌘V di chuyển file, Dịch nhanh, Xếp cửa sổ và Paste Stack: Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Trợ năng → Super Notch.",
+                           "Grant Accessibility for ⌘X/⌘V file moves, Quick Translate, Windows & Paste Stack: System Settings → Privacy & Security → Accessibility → Super Notch."))
+                        .font(.system(size: 12))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button {
+                        Access.grant(collapseNotch: false)
+                    } label: {
+                        Label(L("Mở Cài đặt Trợ năng", "Open Accessibility"), systemImage: "lock.open")
+                    }
+                    .glassButton(prominent: true)
+                }
+                .padding(12)
+                .softCard(cornerRadius: 14)
+                .onReceive(Timer.publish(every: 1.5, on: .main, in: .common).autoconnect()) { _ in
+                    if Access.trusted != axTrusted {
+                        axTrusted = Access.trusted
+                        FileCutMove.shared.refresh()
+                        PasteStack.shared.refresh()
+                        AppDelegate.shared?.rebuildMenu()
+                    }
+                }
+            }
 
             HStack(spacing: 6) {
                 ForEach(TipTopic.allCases) { t in
@@ -5263,6 +5361,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setupStatusItem()
         HotkeyCenter.registerAll()
         setupUpdater()
+        if !Access.trusted && !UserDefaults.standard.bool(forKey: "axPrompted") {
+            UserDefaults.standard.set(true, forKey: "axPrompted")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                MainActor.assumeIsolated {
+                    if !Access.trusted { Access.prompt() }
+                }
+            }
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -5348,6 +5454,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func rebuildMenu() {
         statusItem.button?.image = menuIcon()
         let menu = NSMenu()
+        if !Access.trusted {
+            menu.addItem(item(L("⚠️ Cấp quyền Trợ năng (⌘X/⌘V, Dịch, Cửa sổ)…", "⚠️ Grant Accessibility (⌘X/⌘V, Translate, Windows)…"), #selector(grantAccessibility)))
+            menu.addItem(item(L("Đặt lại quyền cũ & cấp lại…", "Reset stale permission & re-grant…"), #selector(resetAccessibility)))
+            menu.addItem(item(L("Hiện Super Notch trong Finder", "Show Super Notch in Finder"), #selector(revealApp)))
+            menu.addItem(.separator())
+        }
         if let rel = updater.available {
             let u = item(L("⬆︎ Có bản mới Super Notch \(rel.version)…", "⬆︎ Super Notch \(rel.version) available…"), #selector(showUpdate))
             menu.addItem(u)
@@ -5425,6 +5537,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         tipsPanel.show(attention: attention)
     }
     @objc func showBug() { bugPanel.show() }
+    @objc func grantAccessibility() { Access.grant(collapseNotch: false) }
+    @objc func resetAccessibility() { Access.resetAndGrant(collapseNotch: false) }
+    @objc func revealApp() { Access.revealAppInFinder() }
     @objc func showUpdate() {
         // Luôn hỏi lại GitHub: bản tìm thấy lần trước có thể đã cũ.
         if !updater.isBusy { updater.check() }

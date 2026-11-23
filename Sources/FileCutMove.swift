@@ -18,10 +18,15 @@ final class FileCutMove {
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var trustObserver: NSObjectProtocol?
+    private var activeObserver: NSObjectProtocol?
 
     private var cutChangeCount: Int?
     private var cutURLs: [URL] = []
     private var cutFromShelf = false
+    private var cutSeq = 0
+    private var lastTrusted = Access.trusted
+
+    var isListening: Bool { tap != nil }
 
     func setup(model: NotchModel) {
         self.model = model
@@ -29,9 +34,27 @@ final class FileCutMove {
         trustObserver = DistributedNotificationCenter.default().addObserver(
             forName: NSNotification.Name("com.apple.accessibility.api"), object: nil, queue: .main
         ) { _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                MainActor.assumeIsolated { FileCutMove.shared.refresh() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                MainActor.assumeIsolated { FileCutMove.shared.syncTrust() }
             }
+        }
+        // Dự phòng khi macOS không phát thông báo com.apple.accessibility.api sau khi bật quyền trong Cài đặt hệ thống.
+        activeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { FileCutMove.shared.syncTrust() }
+        }
+    }
+
+    func syncTrust() {
+        let now = Access.trusted
+        if now != lastTrusted {
+            lastTrusted = now
+            refresh()
+            PasteStack.shared.refresh()
+            AppDelegate.shared?.rebuildMenu()
+        } else if Prefs.finderCutMove && now && tap == nil {
+            refresh()
         }
     }
 
@@ -113,6 +136,16 @@ final class FileCutMove {
         return role == "AXTextField" || role == "AXTextArea" || role == "AXSearchField" || role == "AXComboBox"
     }
 
+    private static func postCommandKey(_ key: Int) {
+        let src = CGEventSource(stateID: .privateState)
+        let down = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(key), keyDown: true)
+        let up = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(key), keyDown: false)
+        down?.flags = .maskCommand
+        up?.flags = .maskCommand
+        down?.post(tap: .cghidEventTap)
+        up?.post(tap: .cghidEventTap)
+    }
+
     /// Trả về false nếu sự kiện cần bị nuốt (đã thay bằng ⌘C).
     fileprivate func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
@@ -143,13 +176,11 @@ final class FileCutMove {
             let pb = NSPasteboard.general
             let before = pb.changeCount
             clearCut()
+            cutSeq += 1
+            let seq = cutSeq
             DispatchQueue.main.async {
-                Selection.postKey(kVK_ANSI_C, flags: .maskCommand)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-                    MainActor.assumeIsolated {
-                        FileCutMove.shared.finishCut(before: before)
-                    }
-                }
+                Self.postCommandKey(kVK_ANSI_C)
+                FileCutMove.shared.pollCut(before: before, seq: seq, tries: 12)
             }
             return false
         }
@@ -176,28 +207,38 @@ final class FileCutMove {
         return true
     }
 
-    private func finishCut(before: Int) {
-        let pb = NSPasteboard.general
-        guard pb.changeCount != before,
-              let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
-              !urls.isEmpty else {
-            clearCut()
-            return
-        }
-        ClipboardWatcher.shared?.ignore(pb.changeCount)
-        cutChangeCount = pb.changeCount
-        cutURLs = urls
-        cutFromShelf = false
-        Diag.log("Đã cắt \(urls.count) file trong Finder")
-        if let m = model, !m.expanded, m.transient == nil, m.keyboardLockUntil == nil {
-            m.showTransient(
-                .message(
-                    symbol: "scissors",
-                    title: L("Đã cắt \(urls.count) mục", "Cut \(urls.count) item(s)"),
-                    detail: L("Bấm ⌘V ở thư mục đích để di chuyển", "Press ⌘V in destination folder to move")
-                ),
-                seconds: 2.0
-            )
+    private func pollCut(before: Int, seq: Int, tries: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+            MainActor.assumeIsolated {
+                guard self.cutSeq == seq else { return }
+                let pb = NSPasteboard.general
+                if pb.changeCount != before {
+                    guard let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+                          !urls.isEmpty else {
+                        self.clearCut()
+                        return
+                    }
+                    ClipboardWatcher.shared?.ignore(pb.changeCount)
+                    self.cutChangeCount = pb.changeCount
+                    self.cutURLs = urls
+                    self.cutFromShelf = false
+                    Diag.log("Đã cắt \(urls.count) file trong Finder")
+                    if let m = self.model, !m.expanded, m.transient == nil, m.keyboardLockUntil == nil {
+                        m.showTransient(
+                            .message(
+                                symbol: "scissors",
+                                title: L("Đã cắt \(urls.count) mục", "Cut \(urls.count) item(s)"),
+                                detail: L("Bấm ⌘V ở thư mục đích để di chuyển", "Press ⌘V in destination folder to move")
+                            ),
+                            seconds: 2.0
+                        )
+                    }
+                } else if tries > 0 {
+                    self.pollCut(before: before, seq: seq, tries: tries - 1)
+                } else {
+                    self.clearCut()
+                }
+            }
         }
     }
 }

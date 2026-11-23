@@ -151,11 +151,17 @@ enum WindowSnap {
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.5)
     }()
 
+    private static var didPromptThisRun = false
+
     private static func ensureTrusted(_ m: NotchModel) -> Bool {
         _ = timeoutOnce
         guard Access.trusted else {
-            Access.prompt()
-            m.flashToolStatus(L("Cần quyền Trợ năng: Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Trợ năng → Super Notch", "Needs Accessibility access: System Settings → Privacy & Security → Accessibility → Super Notch"))
+            if !didPromptThisRun {
+                didPromptThisRun = true
+                Access.prompt()
+            }
+            m.flashToolStatus(L("Cần quyền Trợ năng (nếu đã bật, bấm Đặt lại quyền) · Cài đặt → Quyền riêng tư & Bảo mật → Trợ năng",
+                                "Needs Accessibility (if already on, click Reset access) · Settings → Privacy & Security → Accessibility"))
             return false
         }
         return true
@@ -471,11 +477,15 @@ struct WindowsView: View {
                 Spacer(minLength: 6)
                 if !trusted {
                     Button(L("Cấp quyền", "Grant")) {
-                        Access.prompt()
-                        AppDelegate.shared?.controller.collapse()
-                        Access.openSettings()
+                        Access.grant()
                     }
                     .buttonStyle(PillButton(prominent: true))
+                    Button(L("Đặt lại quyền", "Reset access")) {
+                        Access.resetAndGrant()
+                    }
+                    .buttonStyle(PillButton())
+                    .help(L("Dùng khi bạn đã bật Super Notch trong Trợ năng nhưng app vẫn báo thiếu quyền (do cài bản mới)",
+                            "Use if Super Notch is already enabled in Accessibility but still asks for permission after an update"))
                 }
                 Button { WindowSnap.minimize(model: m) } label: {
                     HStack(spacing: 4) { Image(systemName: "minus.rectangle"); Text(L("Thu nhỏ", "Minimize")) }
@@ -531,6 +541,12 @@ struct WindowsView: View {
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)) { _ in
             front = NSWorkspace.shared.frontmostApplication
+            trusted = Access.trusted
+        }
+        .onReceive(DistributedNotificationCenter.default().publisher(for: NSNotification.Name("com.apple.accessibility.api"))) { _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                MainActor.assumeIsolated { trusted = Access.trusted }
+            }
         }
     }
 

@@ -21,6 +21,30 @@ enum Access {
             NSWorkspace.shared.open(u)
         }
     }
+
+    @MainActor
+    static func grant(collapseNotch: Bool = true) {
+        if collapseNotch { AppDelegate.shared?.controller.collapse() }
+        prompt()
+        openSettings()
+    }
+
+    @MainActor
+    static func resetAndGrant(collapseNotch: Bool = true) {
+        if let id = Bundle.main.bundleIdentifier {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+            p.arguments = ["reset", "Accessibility", id]
+            try? p.run()
+            p.waitUntilExit()
+        }
+        grant(collapseNotch: collapseNotch)
+    }
+
+    @MainActor
+    static func revealAppInFinder() {
+        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+    }
 }
 
 // MARK: - Hộp nhập chữ (đặt tên, đổi tên)
@@ -291,6 +315,7 @@ final class NetworkWatcher {
 struct ToolsView: View {
     @ObservedObject var m: NotchModel
     @State private var trusted = Access.trusted
+    @AppStorage("finderCutMove") private var finderCutMove = true
 
     var body: some View {
         let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
@@ -303,18 +328,27 @@ struct ToolsView: View {
                 }
                 Button(L("Lấy màu", "Pick")) { ColorPick.start(m) }.buttonStyle(PillButton(prominent: true))
             }
+            card(symbol: "scissors", tint: .mint, title: L("Di chuyển file (⌘X/⌘V)", "Move files (⌘X/⌘V)"),
+                 detail: trusted
+                    ? L("Trong Finder: ⌘X để cắt, ⌘V ở thư mục đích để di chuyển", "In Finder: ⌘X to cut, ⌘V in destination folder to move")
+                    : L("Cần quyền Trợ năng (Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Trợ năng)", "Needs Accessibility (System Settings → Privacy & Security → Accessibility)")) {
+                if trusted {
+                    Button(finderCutMove ? L("Đang bật", "On") : L("Đang tắt", "Off")) {
+                        finderCutMove.toggle()
+                        FileCutMove.shared.refresh()
+                    }
+                    .buttonStyle(PillButton(prominent: finderCutMove))
+                } else {
+                    Button(L("Cấp quyền", "Grant")) { Access.grant() }.buttonStyle(PillButton(prominent: true))
+                }
+            }
             card(symbol: "keyboard", tint: .orange, title: L("Lau bàn phím", "Clean Keyboard"),
                  detail: trusted ? L("Khoá phím \(Int(KeyboardLock.minutes)) phút. Esc 5 lần để mở sớm", "Locks keys for \(Int(KeyboardLock.minutes)) min. Press Esc 5 times to unlock early")
                                  : L("Cần quyền Trợ năng để khoá phím", "Needs Accessibility access to lock keys")) {
                 if trusted {
                     Button(L("Khoá phím", "Lock keys")) { KeyboardLock.shared.lock() }.buttonStyle(PillButton(prominent: true))
                 } else {
-                    Button(L("Cấp quyền", "Grant")) {
-                        Access.prompt()
-                        AppDelegate.shared?.controller.collapse()
-                        Access.openSettings()
-                    }
-                    .buttonStyle(PillButton(prominent: true))
+                    Button(L("Cấp quyền", "Grant")) { Access.grant() }.buttonStyle(PillButton(prominent: true))
                 }
             }
             card(symbol: "character.bubble", tint: .blue, title: L("Dịch nhanh", "Quick Translate"),
@@ -323,6 +357,11 @@ struct ToolsView: View {
             }
         }
         .onAppear { trusted = Access.trusted }
+        .onReceive(DistributedNotificationCenter.default().publisher(for: NSNotification.Name("com.apple.accessibility.api"))) { _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                MainActor.assumeIsolated { trusted = Access.trusted }
+            }
+        }
     }
 
     private func card<Trailing: View>(symbol: String, tint: Color, title: String, detail: String,
