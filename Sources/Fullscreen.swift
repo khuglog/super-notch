@@ -104,7 +104,7 @@ final class FullscreenWatcher {
         guard model.fullscreenHidden != v else { return }
         model.fullscreenHidden = v
         Diag.log("Toàn màn hình: \(v ? "ẩn" : "hiện lại") tai thỏ")
-        if v { CopyToast.shared.hide() }
+        if v { model.hideCopiedTransient() }
     }
 
     /// Hỏi Trợ năng: cửa sổ đang dùng (hoặc cửa sổ chính) của app có thuộc tính AXFullScreen = true và nằm trên màn hình này.

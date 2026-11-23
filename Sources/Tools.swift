@@ -314,8 +314,12 @@ final class NetworkWatcher {
 
 struct ToolsView: View {
     @ObservedObject var m: NotchModel
+    @ObservedObject private var power = PowerManager.shared
+    @ObservedObject private var settings = PowerSettings.shared
     @State private var trusted = Access.trusted
     @AppStorage("finderCutMove") private var finderCutMove = true
+
+    private let awakePresets: [Int] = [15, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 0]
 
     var body: some View {
         let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
@@ -328,10 +332,10 @@ struct ToolsView: View {
                 }
                 Button(L("Lấy màu", "Pick")) { ColorPick.start(m) }.buttonStyle(PillButton(prominent: true))
             }
-            card(symbol: "scissors", tint: .mint, title: L("Di chuyển file (⌘X/⌘V)", "Move files (⌘X/⌘V)"),
+            card(symbol: "scissors", tint: .mint, title: L("Di chuyển (⌘X/⌘V)", "Move (⌘X/⌘V)"),
                  detail: trusted
-                    ? L("Trong Finder: ⌘X để cắt, ⌘V ở thư mục đích để di chuyển", "In Finder: ⌘X to cut, ⌘V in destination folder to move")
-                    : L("Cần quyền Trợ năng (Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Trợ năng)", "Needs Accessibility (System Settings → Privacy & Security → Accessibility)")) {
+                    ? L("Finder: ⌘X cắt, ⌘V ở thư mục đích", "Finder: ⌘X to cut, ⌘V at target")
+                    : L("Cần quyền Trợ năng cho Finder", "Needs Accessibility for Finder")) {
                 if trusted {
                     Button(finderCutMove ? L("Đang bật", "On") : L("Đang tắt", "Off")) {
                         finderCutMove.toggle()
@@ -342,7 +346,7 @@ struct ToolsView: View {
                     Button(L("Cấp quyền", "Grant")) { Access.grant() }.buttonStyle(PillButton(prominent: true))
                 }
             }
-            card(symbol: "keyboard", tint: .orange, title: L("Lau bàn phím", "Clean Keyboard"),
+            card(symbol: "keyboard", tint: .indigo, title: L("Lau bàn phím", "Clean Keyboard"),
                  detail: trusted ? L("Khoá phím \(Int(KeyboardLock.minutes)) phút. Esc 5 lần để mở sớm", "Locks keys for \(Int(KeyboardLock.minutes)) min. Press Esc 5 times to unlock early")
                                  : L("Cần quyền Trợ năng để khoá phím", "Needs Accessibility access to lock keys")) {
                 if trusted {
@@ -351,9 +355,60 @@ struct ToolsView: View {
                     Button(L("Cấp quyền", "Grant")) { Access.grant() }.buttonStyle(PillButton(prominent: true))
                 }
             }
-            card(symbol: "character.bubble", tint: .blue, title: L("Dịch nhanh", "Quick Translate"),
-                 detail: L("Bôi đen chữ ở app bất kỳ rồi bấm \(HotkeyCenter.combo(.translate)?.display ?? "phím Dịch nhanh")", "Select text in any app, then press \(HotkeyCenter.combo(.translate)?.display ?? "the Quick Translate shortcut")")) {
-                Button(L("Mở", "Open")) { m.tab = .translate }.buttonStyle(PillButton(prominent: true))
+            card(
+                symbol: power.isKeepAwakeActive ? "cup.and.saucer.fill" : "cup.and.saucer",
+                tint: .orange,
+                title: L("Giữ máy thức", "Keep Awake"),
+                detail: power.isKeepAwakeActive
+                    ? L("Bật · \(power.keepAwakeFormattedRemaining)", "On · \(power.keepAwakeFormattedRemaining)")
+                    : L("Ngăn máy tự ngủ", "Keep Mac awake"),
+                detailColor: power.isKeepAwakeActive ? .orange : .white.opacity(0.55)
+            ) {
+                HStack(spacing: 5) {
+                    Menu {
+                        ForEach(awakePresets, id: \.self) { mins in
+                            let dur: KeepAwakeDuration = mins == 0 ? .indefinite : .minutes(mins)
+                            Button {
+                                settings.keepAwakeDuration = dur
+                                if power.isKeepAwakeActive {
+                                    power.startKeepAwake(duration: dur)
+                                }
+                            } label: {
+                                HStack {
+                                    Text(dur.title)
+                                    if settings.keepAwakeDuration == dur {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(settings.keepAwakeDuration.shortBadge)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .monospacedDigit()
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 8, weight: .bold))
+                                .opacity(0.75)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .foregroundStyle(.white.opacity(0.92))
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .background(Capsule().fill(Color.white.opacity(0.14)))
+                    .fixedSize()
+                    .hoverPop(scale: 1.06)
+
+                    Button {
+                        power.toggleKeepAwake()
+                    } label: {
+                        Text(power.isKeepAwakeActive ? L("Dừng", "Stop") : L("Bật", "Start"))
+                    }
+                    .buttonStyle(PillButton(prominent: true, tint: power.isKeepAwakeActive ? Color(red: 0.9, green: 0.26, blue: 0.26) : Color.orange))
+                    .fixedSize()
+                }
             }
         }
         .onAppear { trusted = Access.trusted }
@@ -365,6 +420,7 @@ struct ToolsView: View {
     }
 
     private func card<Trailing: View>(symbol: String, tint: Color, title: String, detail: String,
+                                      detailColor: Color = .white.opacity(0.55),
                                       @ViewBuilder trailing: () -> Trailing) -> some View {
         HStack(spacing: 10) {
             Image(systemName: symbol)
@@ -373,8 +429,9 @@ struct ToolsView: View {
                 .frame(width: 34, height: 34)
                 .background(Circle().fill(tint.opacity(0.16)))
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 13, weight: .semibold))
-                Text(detail).font(.system(size: 10.5)).foregroundStyle(.white.opacity(0.55)).lineLimit(2)
+                Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Text(detail).font(.system(size: 10.5)).foregroundStyle(detailColor).lineLimit(2)
+                    .monospacedDigit()
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 4)

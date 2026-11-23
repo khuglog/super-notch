@@ -24,6 +24,7 @@ for ARCH in arm64 x86_64; do
     -framework IOKit -framework Carbon -framework ServiceManagement -framework UniformTypeIdentifiers -framework QuickLookThumbnailing \
     -framework Vision -framework CoreImage -framework PDFKit -framework Network -framework NaturalLanguage -framework LinkPresentation \
     -framework LocalAuthentication -framework CryptoKit -framework Security \
+    -framework Charts -framework CoreBluetooth -framework IOBluetooth -framework ApplicationServices -framework AudioToolbox \
     -Xfrontend -disable-autolink-framework -Xfrontend Translation \
     -Xlinker -weak_framework -Xlinker Translation
 done
@@ -35,9 +36,8 @@ fi
 otool -l "${APP}/Contents/MacOS/SuperNotch" | grep -B3 "Translation.framework" | grep cmd || true
 cp Info.plist "${APP}/Contents/Info.plist"
 
-# Icon app + icon thanh menu (đơn sắc, tự đổi theo nền sáng/tối)
+# Icon app
 iconutil -c icns assets/AppIcon.iconset -o "${APP}/Contents/Resources/AppIcon.icns"
-cp assets/menubar/MenuBarIcon*.png "${APP}/Contents/Resources/"
 
 # Trình đọc "Đang phát" (chạy qua /usr/bin/perl, xem Helper/supermedia.m)
 xcrun clang -dynamiclib -fobjc-arc -O2 -arch arm64 -arch x86_64 -mmacosx-version-min=14.0 \

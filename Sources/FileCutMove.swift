@@ -52,7 +52,6 @@ final class FileCutMove {
             lastTrusted = now
             refresh()
             PasteStack.shared.refresh()
-            AppDelegate.shared?.rebuildMenu()
         } else if Prefs.finderCutMove && now && tap == nil {
             refresh()
         }

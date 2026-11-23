@@ -1,0 +1,1556 @@
+import AppKit
+import ApplicationServices
+import AVFoundation
+import CoreBluetooth
+import Darwin
+import Foundation
+import IOBluetooth
+import IOKit
+import IOKit.ps
+import IOKit.pwr_mgt
+import ObjectiveC
+import ServiceManagement
+import SwiftUI
+
+// MARK: - Battery Service (IOKit + Instant Plug/Unplug Notifications)
+
+@MainActor
+final class IOKitBatteryService {
+    private(set) var currentBattery: BatteryInfo = .empty
+
+    private var notifyPort: IONotificationPortRef?
+    private var interestNotifiers: [io_object_t] = []
+    private var iopsRunLoopSource: CFRunLoopSource?
+    private var pollingTimer: Timer?
+    private var transitionConfirmTask: Task<Void, Never>?
+    private var updateHandler: (@MainActor (BatteryInfo) -> Void)?
+
+    deinit {
+        for notifier in interestNotifiers where notifier != IO_OBJECT_NULL {
+            IOObjectRelease(notifier)
+        }
+        if let notifyPort {
+            IONotificationPortDestroy(notifyPort)
+        }
+    }
+
+    func startMonitoring(onUpdate: @escaping @MainActor (BatteryInfo) -> Void) {
+        updateHandler = onUpdate
+        stopMonitoring()
+
+        setupIOKitNotifications()
+        setupIOPSNotifications()
+
+        pollingTimer = Timer.scheduledTimer(withTimeInterval: 15.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                _ = self?.refreshNow()
+            }
+        }
+        _ = refreshNow()
+    }
+
+    func stopMonitoring() {
+        pollingTimer?.invalidate()
+        pollingTimer = nil
+        transitionConfirmTask?.cancel()
+        transitionConfirmTask = nil
+
+        if let source = iopsRunLoopSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+            iopsRunLoopSource = nil
+        }
+
+        for notifier in interestNotifiers where notifier != IO_OBJECT_NULL {
+            IOObjectRelease(notifier)
+        }
+        interestNotifiers.removeAll()
+
+        if let notifyPort {
+            IONotificationPortDestroy(notifyPort)
+            self.notifyPort = nil
+        }
+    }
+
+    @discardableResult
+    func refreshNow() -> BatteryInfo {
+        let previous = currentBattery
+        let info = Self.readCurrentBattery()
+        currentBattery = info
+        if previous.lastUpdated != .distantPast && info.isPluggedIn != previous.isPluggedIn {
+            scheduleTransitionConfirmation()
+        }
+        updateHandler?(info)
+        return info
+    }
+
+    private func scheduleTransitionConfirmation() {
+        transitionConfirmTask?.cancel()
+        transitionConfirmTask = Task { @MainActor [weak self] in
+            for delayNs in [
+                500_000_000 as UInt64,
+                1_000_000_000,
+                1_500_000_000,
+                2_000_000_000,
+                3_000_000_000,
+                4_000_000_000
+            ] {
+                try? await Task.sleep(nanoseconds: delayNs)
+                guard !Task.isCancelled, let self else { return }
+                let info = Self.readCurrentBattery()
+                self.currentBattery = info
+                self.updateHandler?(info)
+                if !info.isPluggedIn || info.isCharging || info.isFullyCharged {
+                    return
+                }
+            }
+        }
+    }
+
+    private func setupIOKitNotifications() {
+        guard let port = IONotificationPortCreate(kIOMainPortDefault) else { return }
+        notifyPort = port
+
+        let runLoopSource = IONotificationPortGetRunLoopSource(port).takeUnretainedValue()
+        CFRunLoopAddSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
+
+        let refcon = Unmanaged.passUnretained(self).toOpaque()
+        let callback: IOServiceInterestCallback = { refcon, _, _, _ in
+            guard let refcon else { return }
+            let box = Unmanaged<IOKitBatteryService>.fromOpaque(refcon).takeUnretainedValue()
+            Task { @MainActor in
+                _ = box.refreshNow()
+            }
+        }
+
+        for serviceName in ["AppleSmartBattery", "AppleSmartBatteryPack"] {
+            let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(serviceName))
+            guard service != IO_OBJECT_NULL else { continue }
+            defer { IOObjectRelease(service) }
+
+            var notifier: io_object_t = IO_OBJECT_NULL
+            let kr = IOServiceAddInterestNotification(port, service, kIOGeneralInterest, callback, refcon, &notifier)
+            if kr == KERN_SUCCESS && notifier != IO_OBJECT_NULL {
+                interestNotifiers.append(notifier)
+            }
+        }
+    }
+
+    private func setupIOPSNotifications() {
+        let refcon = Unmanaged.passUnretained(self).toOpaque()
+        let callback: IOPowerSourceCallbackType = { context in
+            guard let context else { return }
+            let service = Unmanaged<IOKitBatteryService>.fromOpaque(context).takeUnretainedValue()
+            Task { @MainActor in
+                _ = service.refreshNow()
+            }
+        }
+
+        if let source = IOPSNotificationCreateRunLoopSource(callback, refcon)?.takeRetainedValue() {
+            iopsRunLoopSource = source
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        }
+    }
+
+    static func readCurrentBattery() -> BatteryInfo {
+        let smartProps = readIORegistryService(named: "AppleSmartBattery") ?? [:]
+        let packProps = readIORegistryService(named: "AppleSmartBatteryPack")
+        let powerSource = readInternalPowerSourceDescription()
+        let adapterDetails = readExternalAdapterDetails()
+
+        if smartProps.isEmpty && packProps == nil && powerSource == nil {
+            return BatteryInfo(
+                percentage: 100,
+                isCharging: false,
+                isPluggedIn: true,
+                isFullyCharged: true,
+                timeRemainingMinutes: nil,
+                cycleCount: 0,
+                ratedCycleCount: nil,
+                designCapacityMah: 0,
+                maxCapacityMah: 0,
+                currentCapacityMah: 0,
+                temperatureCelsius: nil,
+                voltageMv: nil,
+                amperageMa: nil,
+                batteryPowerMw: nil,
+                adapterWatts: adapterDetails?["Watts"] as? Int,
+                adapterName: adapterDetails?["Name"] as? String,
+                hasBattery: false,
+                lastUpdated: Date()
+            )
+        }
+
+        return BatterySnapshotParser.parse(
+            smartBatteryProps: smartProps,
+            smartBatteryPackProps: packProps,
+            powerSourceDesc: powerSource,
+            adapterDetails: adapterDetails
+        )
+    }
+
+    private static func readIORegistryService(named serviceName: String) -> [String: Any]? {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(serviceName))
+        guard service != IO_OBJECT_NULL else { return nil }
+        defer { IOObjectRelease(service) }
+
+        var propsRef: Unmanaged<CFMutableDictionary>?
+        let kr = IORegistryEntryCreateCFProperties(service, &propsRef, kCFAllocatorDefault, 0)
+        guard kr == KERN_SUCCESS, let props = propsRef?.takeRetainedValue() as? [String: Any] else {
+            return nil
+        }
+        return props
+    }
+
+    private static func readInternalPowerSourceDescription() -> [String: Any]? {
+        guard let blob = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let list = IOPSCopyPowerSourcesList(blob)?.takeRetainedValue() as? [CFTypeRef] else {
+            return nil
+        }
+
+        for ps in list {
+            if let desc = IOPSGetPowerSourceDescription(blob, ps)?.takeUnretainedValue() as? [String: Any],
+               (desc[kIOPSTypeKey] as? String) == kIOPSInternalBatteryType {
+                return desc
+            }
+        }
+        return nil
+    }
+
+    private static func readExternalAdapterDetails() -> [String: Any]? {
+        IOPSCopyExternalPowerAdapterDetails()?.takeRetainedValue() as? [String: Any]
+    }
+}
+
+// MARK: - Battery History Store (14 Days)
+
+@MainActor
+final class JSONBatteryHistoryStore {
+    private let fileURL: URL
+    private let queue = DispatchQueue(label: "com.hungnguyen719.supernotch.batteryHistory", qos: .utility)
+
+    init(fileURL: URL? = nil) {
+        if let fileURL {
+            self.fileURL = fileURL
+        } else {
+            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? URL(fileURLWithPath: NSTemporaryDirectory())
+            let folder = appSupport.appendingPathComponent("SuperNotch", isDirectory: true)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            self.fileURL = folder.appendingPathComponent("battery_history.json")
+        }
+    }
+
+    func loadSamples() -> [BatteryHistorySample] {
+        guard let data = try? Data(contentsOf: fileURL),
+              let samples = try? JSONDecoder().decode([BatteryHistorySample].self, from: data) else {
+            return []
+        }
+        return BatteryHistoryAnalytics.prune(samples)
+    }
+
+    func append(_ sample: BatteryHistorySample, existing: [BatteryHistorySample]) -> [BatteryHistorySample] {
+        let updated = BatteryHistoryAnalytics.prune(existing + [sample])
+        saveAsync(updated)
+        return updated
+    }
+
+    func clear() -> [BatteryHistorySample] {
+        let url = fileURL
+        queue.async {
+            try? FileManager.default.removeItem(at: url)
+        }
+        return []
+    }
+
+    private func saveAsync(_ samples: [BatteryHistorySample]) {
+        let url = fileURL
+        queue.async {
+            guard let data = try? JSONEncoder().encode(samples) else { return }
+            try? data.write(to: url, options: [.atomic])
+        }
+    }
+}
+
+// MARK: - Top Energy Consuming Apps
+
+@MainActor
+final class ProcessEnergyConsumerService {
+    private(set) var topConsumers: [AppEnergyUsage] = []
+
+    private struct Snapshot: Sendable {
+        let timestamp: Date
+        let cpuTicksByPID: [pid_t: UInt64]
+    }
+
+    private struct AppDescriptor: Sendable {
+        let pid: pid_t
+        let name: String
+        let bundleID: String?
+    }
+
+    private var previousSample: Snapshot?
+    private var timer: Timer?
+    private var isSampling = false
+
+    func startMonitoring(onUpdate: @escaping @MainActor ([AppEnergyUsage]) -> Void) {
+        stopMonitoring()
+        refreshNow(completion: onUpdate)
+        timer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshNow(completion: onUpdate)
+            }
+        }
+    }
+
+    func stopMonitoring() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    func refreshNow(completion: (@MainActor ([AppEnergyUsage]) -> Void)? = nil) {
+        guard !isSampling else { return }
+        isSampling = true
+
+        let baseline = previousSample
+        let runningApps: [AppDescriptor] = NSWorkspace.shared.runningApplications.compactMap { app in
+            guard app.activationPolicy != .prohibited else { return nil }
+            let name = app.localizedName ?? app.bundleIdentifier ?? "App"
+            return AppDescriptor(pid: app.processIdentifier, name: name, bundleID: app.bundleIdentifier)
+        }
+
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let first = baseline ?? Self.captureSnapshot()
+            if baseline == nil {
+                Thread.sleep(forTimeInterval: 0.5)
+            }
+            let current = Self.captureSnapshot()
+            let consumers = Self.computeTopConsumers(from: first, to: current, runningApps: runningApps)
+
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.previousSample = current
+                    self.topConsumers = consumers
+                    self.isSampling = false
+                    completion?(consumers)
+                }
+            }
+        }
+    }
+
+    nonisolated static func computeTopConsumers(
+        from baseline: (timestamp: Date, cpuTicksByPID: [pid_t: UInt64]),
+        to current: (timestamp: Date, cpuTicksByPID: [pid_t: UInt64]),
+        parentByPID: [pid_t: pid_t],
+        appPIDs: [pid_t: (name: String, bundleID: String?)],
+        machTimebase: mach_timebase_info_data_t
+    ) -> [AppEnergyUsage] {
+        let elapsedSeconds = current.timestamp.timeIntervalSince(baseline.timestamp)
+        guard elapsedSeconds > 0.05 else { return [] }
+
+        let denom = max(UInt64(machTimebase.denom), 1)
+        let numer = UInt64(machTimebase.numer)
+        var cpuPercentByAppPID: [pid_t: Double] = [:]
+
+        for (pid, currentTicks) in current.cpuTicksByPID {
+            guard let oldTicks = baseline.cpuTicksByPID[pid], currentTicks >= oldTicks else { continue }
+            let deltaTicks = currentTicks - oldTicks
+            guard deltaTicks > 0 else { continue }
+
+            let deltaSeconds = (Double(deltaTicks) * Double(numer) / Double(denom)) / 1_000_000_000.0
+            let cpuPercent = (deltaSeconds / elapsedSeconds) * 100.0
+            guard cpuPercent >= 0.2 else { continue }
+
+            var cursor = pid
+            var depth = 0
+            while appPIDs[cursor] == nil && depth < 5 {
+                guard let parent = parentByPID[cursor], parent > 1, parent != cursor else { break }
+                cursor = parent
+                depth += 1
+            }
+
+            if appPIDs[cursor] != nil {
+                cpuPercentByAppPID[cursor, default: 0] += cpuPercent
+            }
+        }
+
+        return cpuPercentByAppPID
+            .compactMap { pid, totalCPU -> AppEnergyUsage? in
+                guard totalCPU >= 1.0, let meta = appPIDs[pid] else { return nil }
+                return AppEnergyUsage(
+                    id: meta.bundleID ?? "\(pid)-\(meta.name)",
+                    pid: pid,
+                    name: meta.name,
+                    bundleIdentifier: meta.bundleID,
+                    cpuPercent: totalCPU
+                )
+            }
+            .sorted { $0.cpuPercent > $1.cpuPercent }
+            .prefix(5)
+            .map { $0 }
+    }
+
+    private nonisolated static func computeTopConsumers(
+        from baseline: Snapshot,
+        to current: Snapshot,
+        runningApps: [AppDescriptor]
+    ) -> [AppEnergyUsage] {
+        var timebase = mach_timebase_info_data_t()
+        mach_timebase_info(&timebase)
+
+        let parentMap = captureParentPIDMap(for: Array(current.cpuTicksByPID.keys))
+        var appMap: [pid_t: (name: String, bundleID: String?)] = [:]
+        for app in runningApps {
+            appMap[app.pid] = (app.name, app.bundleID)
+        }
+
+        return computeTopConsumers(
+            from: (baseline.timestamp, baseline.cpuTicksByPID),
+            to: (current.timestamp, current.cpuTicksByPID),
+            parentByPID: parentMap,
+            appPIDs: appMap,
+            machTimebase: timebase
+        )
+    }
+
+    private nonisolated static func captureSnapshot() -> Snapshot {
+        let bufferCount = proc_listallpids(nil, 0)
+        guard bufferCount > 0 else { return Snapshot(timestamp: Date(), cpuTicksByPID: [:]) }
+
+        var pids = [pid_t](repeating: 0, count: Int(bufferCount) + 32)
+        let bytesReturned = pids.withUnsafeMutableBytes { rawBuffer in
+            proc_listallpids(rawBuffer.baseAddress, Int32(rawBuffer.count))
+        }
+        guard bytesReturned > 0 else { return Snapshot(timestamp: Date(), cpuTicksByPID: [:]) }
+
+        let count = Int(bytesReturned) / MemoryLayout<pid_t>.stride
+        var ticksByPID: [pid_t: UInt64] = [:]
+        ticksByPID.reserveCapacity(count)
+
+        let taskInfoSize = Int32(MemoryLayout<proc_taskinfo>.stride)
+        for i in 0..<count {
+            let pid = pids[i]
+            guard pid > 1 else { continue }
+            var info = proc_taskinfo()
+            let res = proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, taskInfoSize)
+            if res == taskInfoSize {
+                ticksByPID[pid] = info.pti_total_user &+ info.pti_total_system
+            }
+        }
+        return Snapshot(timestamp: Date(), cpuTicksByPID: ticksByPID)
+    }
+
+    private nonisolated static func captureParentPIDMap(for pids: [pid_t]) -> [pid_t: pid_t] {
+        var parents: [pid_t: pid_t] = [:]
+        parents.reserveCapacity(pids.count)
+        let bsdSize = Int32(MemoryLayout<proc_bsdinfo>.stride)
+        for pid in pids {
+            var bsd = proc_bsdinfo()
+            let res = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, bsdSize)
+            if res == bsdSize {
+                parents[pid] = pid_t(bsd.pbi_ppid)
+            }
+        }
+        return parents
+    }
+}
+
+// MARK: - Bluetooth Battery Service
+
+enum BluetoothBatteryParser {
+    static func parseSystemProfilerJSON(_ data: Data, now: Date = Date()) -> [BluetoothDeviceBattery] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let entries = root["SPBluetoothDataType"] as? [[String: Any]] else {
+            return []
+        }
+
+        var results: [BluetoothDeviceBattery] = []
+        for entry in entries {
+            if let connected = entry["device_connected"] as? [[String: Any]] {
+                for item in connected {
+                    if let parsed = parseSystemProfilerDeviceItem(item, isConnected: true, now: now) {
+                        results.append(parsed)
+                    }
+                }
+            }
+            if let disconnected = entry["device_not_connected"] as? [[String: Any]] {
+                for item in disconnected {
+                    if let parsed = parseSystemProfilerDeviceItem(item, isConnected: false, now: now) {
+                        results.append(parsed)
+                    }
+                }
+            }
+        }
+        return results
+    }
+
+    private static func parseSystemProfilerDeviceItem(_ item: [String: Any], isConnected: Bool, now: Date) -> BluetoothDeviceBattery? {
+        guard let (name, detailsAny) = item.first, let details = detailsAny as? [String: Any] else { return nil }
+
+        let address = details["device_address"] as? String
+        let id = normalizedID(address: address, fallbackName: name)
+        let minorType = details["device_minorType"] as? String
+        let category = DeviceCategory.infer(fromMinorType: minorType, name: name)
+        let productID = (details["device_productID"] as? String)?.lowercased()
+
+        let mainPct = parsePercentage(details["device_batteryLevelMain"]) ?? parsePercentage(details["device_batteryLevel"])
+        let leftPct = parsePercentage(details["device_batteryLevelLeft"])
+        let rightPct = parsePercentage(details["device_batteryLevelRight"])
+        let casePct = parsePercentage(details["device_batteryLevelCase"])
+
+        return BluetoothDeviceBattery(
+            id: id,
+            name: name,
+            category: category,
+            batteryPercentage: mainPct,
+            leftBattery: leftPct,
+            rightBattery: rightPct,
+            caseBattery: casePct,
+            productID: productID,
+            isApproximate: false,
+            isConnected: isConnected,
+            lastUpdated: now
+        )
+    }
+
+    static func parseIORegistryHID(_ propertiesList: [[String: Any]], now: Date = Date()) -> [BluetoothDeviceBattery] {
+        var results: [BluetoothDeviceBattery] = []
+        for props in propertiesList {
+            guard let pct = parsePercentage(props["BatteryPercent"]) else { continue }
+            let name = (props["Product"] as? String) ?? (props["DeviceName"] as? String) ?? L("Thiết bị Bluetooth", "Bluetooth Device")
+            let transport = (props["Transport"] as? String ?? "").lowercased()
+            if !transport.isEmpty && !transport.contains("bluetooth") && !transport.contains("wireless") { continue }
+
+            let address = (props["DeviceAddress"] as? String) ?? (props["SerialNumber"] as? String)
+            let id = normalizedID(address: address, fallbackName: name)
+            let category = DeviceCategory.infer(fromMinorType: nil, name: name)
+
+            results.append(
+                BluetoothDeviceBattery(
+                    id: id,
+                    name: name,
+                    category: category,
+                    batteryPercentage: pct,
+                    leftBattery: nil,
+                    rightBattery: nil,
+                    caseBattery: nil,
+                    productID: nil,
+                    isApproximate: false,
+                    isConnected: true,
+                    lastUpdated: now
+                )
+            )
+        }
+        return results
+    }
+
+    static func parseIOPSAccessories(_ descriptions: [[String: Any]], now: Date = Date()) -> [BluetoothDeviceBattery] {
+        var results: [BluetoothDeviceBattery] = []
+        for desc in descriptions {
+            let type = desc[kIOPSTypeKey] as? String
+            if type == kIOPSInternalBatteryType { continue }
+
+            guard let name = desc[kIOPSNameKey] as? String else { continue }
+            guard let current = parsePercentage(desc[kIOPSCurrentCapacityKey]),
+                  let maxVal = parsePercentage(desc[kIOPSMaxCapacityKey]),
+                  maxVal > 0 else { continue }
+
+            let pct = min(max(Int(((Double(current) / Double(maxVal)) * 100.0).rounded()), 0), 100)
+            let address = desc["Accessory Identifier"] as? String
+            let id = normalizedID(address: address, fallbackName: name)
+            let category = DeviceCategory.infer(fromMinorType: desc["Accessory Category"] as? String, name: name)
+
+            results.append(
+                BluetoothDeviceBattery(
+                    id: id,
+                    name: name,
+                    category: category,
+                    batteryPercentage: pct,
+                    leftBattery: nil,
+                    rightBattery: nil,
+                    caseBattery: nil,
+                    productID: nil,
+                    isApproximate: false,
+                    isConnected: true,
+                    lastUpdated: now
+                )
+            )
+        }
+        return results
+    }
+
+    static func mergeAndSort(_ devices: [BluetoothDeviceBattery]) -> [BluetoothDeviceBattery] {
+        var merged: [String: BluetoothDeviceBattery] = [:]
+        for device in devices {
+            if let existing = merged[device.id] {
+                merged[device.id] = BluetoothDeviceBattery(
+                    id: existing.id,
+                    name: existing.name.isEmpty ? device.name : existing.name,
+                    category: existing.category == .other ? device.category : existing.category,
+                    batteryPercentage: device.batteryPercentage ?? existing.batteryPercentage,
+                    leftBattery: device.leftBattery ?? existing.leftBattery,
+                    rightBattery: device.rightBattery ?? existing.rightBattery,
+                    caseBattery: device.caseBattery ?? existing.caseBattery,
+                    productID: device.productID ?? existing.productID,
+                    isApproximate: existing.isApproximate && device.isApproximate,
+                    isConnected: existing.isConnected || device.isConnected,
+                    lastUpdated: max(existing.lastUpdated, device.lastUpdated)
+                )
+            } else {
+                merged[device.id] = device
+            }
+        }
+
+        return merged.values.sorted { lhs, rhs in
+            if lhs.isConnected != rhs.isConnected {
+                return lhs.isConnected && !rhs.isConnected
+            }
+            switch (lhs.displayPercentage, rhs.displayPercentage) {
+            case let (l?, r?):
+                if l != r { return l < r }
+            case (.some, .none):
+                return true
+            case (.none, .some):
+                return false
+            case (.none, .none):
+                break
+            }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        }
+    }
+
+    static func normalizedID(address: String?, fallbackName: String) -> String {
+        if let address {
+            let cleaned = address.trimmingCharacters(in: .whitespacesAndNewlines).uppercased().replacingOccurrences(of: "-", with: ":")
+            if !cleaned.isEmpty { return cleaned }
+        }
+        return fallbackName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private static func parsePercentage(_ value: Any?) -> Int? {
+        if let n = value as? Int { return min(max(n, 0), 100) }
+        if let num = value as? NSNumber { return min(max(num.intValue, 0), 100) }
+        if let str = value as? String {
+            let digits = str.filter(\.isNumber)
+            if let parsed = Int(digits) { return min(max(parsed, 0), 100) }
+        }
+        return nil
+    }
+}
+
+@MainActor
+final class BluetoothBatteryService: NSObject {
+    nonisolated private static let batteryServiceUUID = CBUUID(string: "180F")
+    nonisolated private static let batteryLevelCharacteristicUUID = CBUUID(string: "2A19")
+
+    private(set) var devices: [BluetoothDeviceBattery] = []
+
+    private var timer: Timer?
+    private var updateHandler: (@MainActor ([BluetoothDeviceBattery]) -> Void)?
+    private var centralManager: CBCentralManager?
+    private var blePeripherals: [UUID: CBPeripheral] = [:]
+    private var bleBatteryLevels: [String: BluetoothDeviceBattery] = [:]
+    private var isRefreshing = false
+
+    func startMonitoring(onUpdate: @escaping @MainActor ([BluetoothDeviceBattery]) -> Void) {
+        updateHandler = onUpdate
+        stopMonitoring()
+
+        if centralManager == nil {
+            centralManager = CBCentralManager(delegate: self, queue: nil, options: [CBCentralManagerOptionShowPowerAlertKey: false])
+        }
+
+        timer = Timer.scheduledTimer(withTimeInterval: 30.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshNow()
+            }
+        }
+        refreshNow()
+    }
+
+    func stopMonitoring() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    func refreshNow() {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+
+        queryConnectedBLEBatteries()
+        let ioReg = Self.readIORegistryHIDDevices()
+        let iops = Self.readIOPSAccessoryDevices()
+        let ioBt = Self.readIOBluetoothPairedDevices()
+        let ble = Array(bleBatteryLevels.values)
+
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let sp = Self.runSystemProfilerBluetooth()
+            let combined = sp + ioReg + iops + ioBt + ble
+            let sorted = BluetoothBatteryParser.mergeAndSort(combined)
+
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.devices = sorted
+                    self.isRefreshing = false
+                    self.updateHandler?(sorted)
+                }
+            }
+        }
+    }
+
+    private func queryConnectedBLEBatteries() {
+        guard let centralManager, centralManager.state == .poweredOn else { return }
+        let connected = centralManager.retrieveConnectedPeripherals(withServices: [Self.batteryServiceUUID])
+        for peripheral in connected {
+            blePeripherals[peripheral.identifier] = peripheral
+            peripheral.delegate = self
+            peripheral.discoverServices([Self.batteryServiceUUID])
+        }
+    }
+
+    private static func readIORegistryHIDDevices() -> [BluetoothDeviceBattery] {
+        var propsList: [[String: Any]] = []
+        for className in ["AppleDeviceManagementHIDEventService", "IOHIDDevice"] {
+            var iterator: io_iterator_t = 0
+            guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(className), &iterator) == KERN_SUCCESS else {
+                continue
+            }
+            defer { IOObjectRelease(iterator) }
+            var service = IOIteratorNext(iterator)
+            while service != 0 {
+                defer {
+                    IOObjectRelease(service)
+                    service = IOIteratorNext(iterator)
+                }
+                var propsRef: Unmanaged<CFMutableDictionary>?
+                if IORegistryEntryCreateCFProperties(service, &propsRef, kCFAllocatorDefault, 0) == KERN_SUCCESS,
+                   let props = propsRef?.takeRetainedValue() as? [String: Any] {
+                    propsList.append(props)
+                }
+            }
+        }
+        return BluetoothBatteryParser.parseIORegistryHID(propsList)
+    }
+
+    private static func readIOPSAccessoryDevices() -> [BluetoothDeviceBattery] {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else {
+            return []
+        }
+        var descriptions: [[String: Any]] = []
+        for source in list {
+            if let desc = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any] {
+                descriptions.append(desc)
+            }
+        }
+        return BluetoothBatteryParser.parseIOPSAccessories(descriptions)
+    }
+
+    private static func readIOBluetoothPairedDevices() -> [BluetoothDeviceBattery] {
+        guard let paired = IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] else { return [] }
+        let now = Date()
+        return paired.compactMap { dev in
+            guard let name = dev.name, !name.isEmpty else { return nil }
+            let id = BluetoothBatteryParser.normalizedID(address: dev.addressString, fallbackName: name)
+            let category = inferCategory(device: dev, name: name)
+            return BluetoothDeviceBattery(
+                id: id,
+                name: name,
+                category: category,
+                batteryPercentage: nil,
+                leftBattery: nil,
+                rightBattery: nil,
+                caseBattery: nil,
+                productID: nil,
+                isApproximate: false,
+                isConnected: dev.isConnected(),
+                lastUpdated: now
+            )
+        }
+    }
+
+    private static func inferCategory(device: IOBluetoothDevice, name: String) -> DeviceCategory {
+        let inferred = DeviceCategory.infer(fromMinorType: nil, name: name)
+        if inferred != .other { return inferred }
+        if device.deviceClassMajor == UInt32(kBluetoothDeviceClassMajorPhone) { return .phone }
+        if device.deviceClassMajor == UInt32(kBluetoothDeviceClassMajorAudio) { return .headphones }
+        if device.deviceClassMajor == UInt32(kBluetoothDeviceClassMajorPeripheral) {
+            let minor = device.deviceClassMinor
+            if minor == UInt32(kBluetoothDeviceClassMinorPeripheral1Pointing) { return .mouse }
+            if minor == UInt32(kBluetoothDeviceClassMinorPeripheral1Keyboard) { return .keyboard }
+        }
+        return .other
+    }
+
+    private nonisolated static func runSystemProfilerBluetooth() -> [BluetoothDeviceBattery] {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler")
+        process.arguments = ["SPBluetoothDataType", "-json"]
+
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = Pipe()
+
+        do {
+            try process.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else { return [] }
+            return BluetoothBatteryParser.parseSystemProfilerJSON(data)
+        } catch {
+            return []
+        }
+    }
+}
+
+extension BluetoothBatteryService: CBCentralManagerDelegate, CBPeripheralDelegate {
+    nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        let isPoweredOn = (central.state == .poweredOn)
+        Task { @MainActor [weak self] in
+            guard let self, isPoweredOn else { return }
+            self.queryConnectedBLEBatteries()
+        }
+    }
+
+    nonisolated func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        peripheral.discoverServices([Self.batteryServiceUUID])
+    }
+
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        guard error == nil, let services = peripheral.services else { return }
+        for service in services where service.uuid == Self.batteryServiceUUID {
+            peripheral.discoverCharacteristics([Self.batteryLevelCharacteristicUUID], for: service)
+        }
+    }
+
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        guard error == nil, let characteristics = service.characteristics else { return }
+        for char in characteristics where char.uuid == Self.batteryLevelCharacteristicUUID {
+            peripheral.readValue(for: char)
+            peripheral.setNotifyValue(true, for: char)
+        }
+    }
+
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard error == nil,
+              characteristic.uuid == Self.batteryLevelCharacteristicUUID,
+              let data = characteristic.value,
+              let byte = data.first else { return }
+
+        let level = min(max(Int(byte), 0), 100)
+        let name = peripheral.name ?? L("Thiết bị BLE", "BLE Device")
+        let uuidStr = peripheral.identifier.uuidString
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let device = BluetoothDeviceBattery(
+                id: uuidStr,
+                name: name,
+                category: DeviceCategory.infer(fromMinorType: nil, name: name),
+                batteryPercentage: level,
+                leftBattery: nil,
+                rightBattery: nil,
+                caseBattery: nil,
+                productID: nil,
+                isApproximate: false,
+                isConnected: true,
+                lastUpdated: Date()
+            )
+            self.bleBatteryLevels[uuidStr] = device
+            self.devices = BluetoothBatteryParser.mergeAndSort(self.devices + [device])
+            self.updateHandler?(self.devices)
+        }
+    }
+}
+
+// MARK: - Native Charge Limit (PowerUI.framework)
+
+@MainActor
+final class NativeChargeLimitService {
+    private static let frameworkPath = "/System/Library/PrivateFrameworks/PowerUI.framework/PowerUI"
+    private let client: NSObject?
+
+    init() {
+        guard dlopen(Self.frameworkPath, RTLD_LAZY) != nil,
+              let cls = NSClassFromString("PowerUISmartChargeClient") as? NSObject.Type else {
+            self.client = nil
+            return
+        }
+
+        let allocObj = cls.perform(NSSelectorFromString("alloc")).takeUnretainedValue() as? NSObject
+        let initSel = NSSelectorFromString("initWithClientName:")
+        guard let allocObj, allocObj.responds(to: initSel) else {
+            self.client = nil
+            return
+        }
+
+        typealias InitFn = @convention(c) (AnyObject, Selector, NSString) -> AnyObject?
+        let imp = unsafeBitCast(allocObj.method(for: initSel), to: InitFn.self)
+        self.client = imp(allocObj, initSel, "com.hungnguyen719.supernotch" as NSString) as? NSObject
+    }
+
+    func fetchStatus() -> ChargeLimitStatus {
+        guard let client, isMCLSupported(client) else { return .unsupported }
+
+        var error: NSError?
+        let enabledRaw = readMCLEnabled(client, error: &error)
+        let firstError = error?.localizedDescription
+
+        error = nil
+        let available = readAvailableLimits(client, error: &error)
+        let limits = available.isEmpty ? ChargeLimitHelpers.defaultLimits : available
+
+        error = nil
+        let limitRaw = readMCLLimit(client, error: &error)
+        let snappedLimit = ChargeLimitHelpers.snapToSupportedLimit(limitRaw > 0 ? limitRaw : 80, availableLimits: limits)
+
+        return ChargeLimitStatus(
+            isSupported: true,
+            isEnabled: enabledRaw != 0,
+            limitPercentage: snappedLimit,
+            availableLimits: limits,
+            lastError: firstError ?? error?.localizedDescription
+        )
+    }
+
+    func setEnabled(_ enabled: Bool, targetLimit: Int) -> ChargeLimitStatus {
+        guard let client, isMCLSupported(client) else { return .unsupported }
+
+        var error: NSError?
+        let ok: Bool
+        if enabled {
+            let enableOk = callBoolErrorMethod(client, selectorName: "enableMCL:", error: &error)
+            let available = readAvailableLimits(client, error: &error)
+            let activeLimits = available.filter { $0 < 100 }
+            let safeTarget = targetLimit < 100 ? targetLimit : 80
+            let snapped = ChargeLimitHelpers.snapToSupportedLimit(
+                safeTarget,
+                availableLimits: activeLimits.isEmpty ? [80, 85, 90, 95] : activeLimits
+            )
+            let limitOk = setMCLLimit(client, limit: UInt8(snapped), error: &error)
+            ok = enableOk || limitOk
+        } else {
+            ok = callBoolErrorMethod(client, selectorName: "disableMCL:", error: &error)
+        }
+
+        var status = fetchStatus()
+        if !ok && status.lastError == nil {
+            status.lastError = error?.localizedDescription ?? L("Không thể cập nhật giới hạn sạc macOS.", "Unable to update macOS Charge Limit.")
+        }
+        return status
+    }
+
+    func setLimit(_ percentage: Int) -> ChargeLimitStatus {
+        guard let client, isMCLSupported(client) else { return .unsupported }
+
+        var error: NSError?
+        let available = readAvailableLimits(client, error: &error)
+        let snapped = ChargeLimitHelpers.snapToSupportedLimit(percentage, availableLimits: available)
+
+        error = nil
+        let ok = setMCLLimit(client, limit: UInt8(snapped), error: &error)
+
+        var status = fetchStatus()
+        if !ok && status.lastError == nil {
+            status.lastError = error?.localizedDescription ?? L("Không thể đặt giới hạn sạc \(snapped)%.", "Unable to set Charge Limit to \(snapped)%.")
+        }
+        return status
+    }
+
+    private func isMCLSupported(_ client: NSObject) -> Bool {
+        let sel = NSSelectorFromString("isMCLSupported")
+        guard client.responds(to: sel) else { return false }
+        typealias Fn = @convention(c) (AnyObject, Selector) -> ObjCBool
+        let imp = unsafeBitCast(client.method(for: sel), to: Fn.self)
+        return imp(client, sel).boolValue
+    }
+
+    private func readMCLEnabled(_ client: NSObject, error: inout NSError?) -> UInt64 {
+        let sel = NSSelectorFromString("isMCLCurrentlyEnabled:")
+        guard client.responds(to: sel) else { return 0 }
+        typealias Fn = @convention(c) (AnyObject, Selector, NSErrorPointer) -> UInt64
+        let imp = unsafeBitCast(client.method(for: sel), to: Fn.self)
+        return imp(client, sel, &error)
+    }
+
+    private func readAvailableLimits(_ client: NSObject, error: inout NSError?) -> [Int] {
+        let sel = NSSelectorFromString("availableChargeLimitsWithError:")
+        guard client.responds(to: sel) else { return ChargeLimitHelpers.defaultLimits }
+        typealias Fn = @convention(c) (AnyObject, Selector, NSErrorPointer) -> NSArray?
+        let imp = unsafeBitCast(client.method(for: sel), to: Fn.self)
+        guard let arr = imp(client, sel, &error) as? [NSNumber] else { return ChargeLimitHelpers.defaultLimits }
+        let parsed = arr.map(\.intValue).sorted()
+        return parsed.isEmpty ? ChargeLimitHelpers.defaultLimits : parsed
+    }
+
+    private func readMCLLimit(_ client: NSObject, error: inout NSError?) -> Int {
+        let sel = NSSelectorFromString("getMCLLimitWithError:")
+        guard client.responds(to: sel) else { return 80 }
+        typealias Fn = @convention(c) (AnyObject, Selector, NSErrorPointer) -> UInt8
+        let imp = unsafeBitCast(client.method(for: sel), to: Fn.self)
+        return Int(imp(client, sel, &error))
+    }
+
+    private func setMCLLimit(_ client: NSObject, limit: UInt8, error: inout NSError?) -> Bool {
+        let sel = NSSelectorFromString("setMCLLimit:error:")
+        guard client.responds(to: sel) else { return false }
+        typealias Fn = @convention(c) (AnyObject, Selector, UInt8, NSErrorPointer) -> ObjCBool
+        let imp = unsafeBitCast(client.method(for: sel), to: Fn.self)
+        return imp(client, sel, limit, &error).boolValue
+    }
+
+    private func callBoolErrorMethod(_ client: NSObject, selectorName: String, error: inout NSError?) -> Bool {
+        let sel = NSSelectorFromString(selectorName)
+        guard client.responds(to: sel) else { return false }
+        typealias Fn = @convention(c) (AnyObject, Selector, NSErrorPointer) -> ObjCBool
+        let imp = unsafeBitCast(client.method(for: sel), to: Fn.self)
+        return imp(client, sel, &error).boolValue
+    }
+}
+
+// MARK: - Alert Engine (3% Hysteresis)
+
+struct AlertEvaluationResult: Equatable, Sendable {
+    var triggeredRule: AlertRule?
+    var pluggedStateChanged: Bool?
+}
+
+final class AlertEngine {
+    private let hysteresisMargin: Int = 3
+    private var triggeredRuleIDs: Set<UUID> = []
+    private var lastKnownPluggedIn: Bool?
+    private var initialized = false
+
+    func reset() {
+        triggeredRuleIDs.removeAll()
+        lastKnownPluggedIn = nil
+        initialized = false
+    }
+
+    func evaluate(battery: BatteryInfo, rules: [AlertRule], alertsEnabled: Bool) -> AlertEvaluationResult {
+        guard battery.hasBattery else { return AlertEvaluationResult() }
+
+        var pluggedChange: Bool?
+        if initialized, let lastKnownPluggedIn, lastKnownPluggedIn != battery.isPluggedIn {
+            pluggedChange = battery.isPluggedIn
+        }
+        lastKnownPluggedIn = battery.isPluggedIn
+
+        if !initialized {
+            initialized = true
+            for rule in rules {
+                switch rule.kind {
+                case .lowBattery where !battery.isPluggedIn && battery.percentage <= rule.threshold:
+                    triggeredRuleIDs.insert(rule.id)
+                case .chargedBattery where battery.isPluggedIn && battery.percentage >= rule.threshold:
+                    triggeredRuleIDs.insert(rule.id)
+                default: break
+                }
+            }
+            return AlertEvaluationResult(triggeredRule: nil, pluggedStateChanged: nil)
+        }
+
+        // Reset opposite-direction alerts upon hysteresis recovery
+        for rule in rules where triggeredRuleIDs.contains(rule.id) {
+            switch rule.kind {
+            case .lowBattery:
+                if battery.isPluggedIn || battery.percentage >= rule.threshold + hysteresisMargin {
+                    triggeredRuleIDs.remove(rule.id)
+                }
+            case .chargedBattery:
+                if !battery.isPluggedIn || battery.percentage <= rule.threshold - hysteresisMargin {
+                    triggeredRuleIDs.remove(rule.id)
+                }
+            }
+        }
+
+        guard alertsEnabled else {
+            return AlertEvaluationResult(triggeredRule: nil, pluggedStateChanged: pluggedChange)
+        }
+
+        var matchedRule: AlertRule?
+        if !battery.isPluggedIn {
+            let candidates = rules
+                .filter { $0.isEnabled && $0.kind == .lowBattery && battery.percentage <= $0.threshold && !triggeredRuleIDs.contains($0.id) }
+                .sorted { $0.threshold < $1.threshold }
+            if let first = candidates.first {
+                triggeredRuleIDs.insert(first.id)
+                matchedRule = first
+            }
+        } else {
+            let candidates = rules
+                .filter { $0.isEnabled && $0.kind == .chargedBattery && battery.percentage >= $0.threshold && !triggeredRuleIDs.contains($0.id) }
+                .sorted { $0.threshold > $1.threshold }
+            if let first = candidates.first {
+                triggeredRuleIDs.insert(first.id)
+                matchedRule = first
+            }
+        }
+
+        return AlertEvaluationResult(triggeredRule: matchedRule, pluggedStateChanged: pluggedChange)
+    }
+}
+
+// MARK: - Sound Player & Synthesized Tones
+
+@MainActor
+final class SystemSoundPlayer {
+    static let shared = SystemSoundPlayer()
+    private var audioPlayer: AVAudioPlayer?
+
+    func play(_ option: AlertSoundOption) {
+        stop()
+        guard option != .none else { return }
+
+        if option.isSynthesized, let wavData = SynthesizedSoundGenerator.wavData(for: option) {
+            do {
+                let player = try AVAudioPlayer(data: wavData)
+                player.prepareToPlay()
+                player.play()
+                audioPlayer = player
+                return
+            } catch {
+                Diag.log("Lỗi phát âm thanh tổng hợp: \(error.localizedDescription)")
+            }
+        }
+
+        if let name = option.systemSoundName, let sound = NSSound(named: NSSound.Name(name)) {
+            sound.play()
+        } else {
+            NSSound.beep()
+        }
+    }
+
+    func stop() {
+        audioPlayer?.stop()
+        audioPlayer = nil
+    }
+}
+
+enum SynthesizedSoundGenerator {
+    private struct ToneSegment {
+        let startTime: Double
+        let duration: Double
+        let frequency: Double
+        let endFrequency: Double?
+        let amplitude: Double
+        let harmonicMix: Double
+    }
+
+    static func wavData(for option: AlertSoundOption) -> Data? {
+        let segments: [ToneSegment]
+        let totalDuration: Double
+
+        switch option {
+        case .lowBatteryPulse:
+            segments = [
+                ToneSegment(startTime: 0.00, duration: 0.24, frequency: 680, endFrequency: 420, amplitude: 0.36, harmonicMix: 0.18),
+                ToneSegment(startTime: 0.32, duration: 0.26, frequency: 620, endFrequency: 360, amplitude: 0.36, harmonicMix: 0.18)
+            ]
+            totalDuration = 0.65
+        case .criticalTripleBeep:
+            segments = [
+                ToneSegment(startTime: 0.00, duration: 0.16, frequency: 880, endFrequency: nil, amplitude: 0.40, harmonicMix: 0.24),
+                ToneSegment(startTime: 0.22, duration: 0.16, frequency: 880, endFrequency: nil, amplitude: 0.40, harmonicMix: 0.24),
+                ToneSegment(startTime: 0.44, duration: 0.28, frequency: 1046.5, endFrequency: nil, amplitude: 0.42, harmonicMix: 0.28)
+            ]
+            totalDuration = 0.78
+        case .chargedChime:
+            segments = [
+                ToneSegment(startTime: 0.00, duration: 0.22, frequency: 523.25, endFrequency: nil, amplitude: 0.28, harmonicMix: 0.22),
+                ToneSegment(startTime: 0.10, duration: 0.24, frequency: 659.25, endFrequency: nil, amplitude: 0.28, harmonicMix: 0.22),
+                ToneSegment(startTime: 0.20, duration: 0.28, frequency: 783.99, endFrequency: nil, amplitude: 0.30, harmonicMix: 0.22),
+                ToneSegment(startTime: 0.30, duration: 0.50, frequency: 1046.50, endFrequency: nil, amplitude: 0.32, harmonicMix: 0.24)
+            ]
+            totalDuration = 0.85
+        case .powerConnect:
+            segments = [
+                ToneSegment(startTime: 0.00, duration: 0.18, frequency: 440.0, endFrequency: nil, amplitude: 0.32, harmonicMix: 0.20),
+                ToneSegment(startTime: 0.11, duration: 0.40, frequency: 659.25, endFrequency: nil, amplitude: 0.36, harmonicMix: 0.24)
+            ]
+            totalDuration = 0.56
+        case .powerDisconnect:
+            segments = [
+                ToneSegment(startTime: 0.00, duration: 0.14, frequency: 523.25, endFrequency: nil, amplitude: 0.28, harmonicMix: 0.14),
+                ToneSegment(startTime: 0.12, duration: 0.26, frequency: 392.00, endFrequency: nil, amplitude: 0.26, harmonicMix: 0.12)
+            ]
+            totalDuration = 0.42
+        case .radarPulse:
+            segments = [
+                ToneSegment(startTime: 0.00, duration: 0.45, frequency: 987.77, endFrequency: nil, amplitude: 0.38, harmonicMix: 0.28)
+            ]
+            totalDuration = 0.50
+        case .softBell:
+            segments = [
+                ToneSegment(startTime: 0.00, duration: 0.65, frequency: 880.0, endFrequency: nil, amplitude: 0.32, harmonicMix: 0.26)
+            ]
+            totalDuration = 0.70
+        default:
+            return nil
+        }
+
+        return renderWAV(segments: segments, totalDuration: totalDuration)
+    }
+
+    private static func renderWAV(segments: [ToneSegment], totalDuration: Double) -> Data {
+        let sampleRate = 44_100
+        let sampleCount = max(1, Int(totalDuration * Double(sampleRate)))
+        var pcmSamples = [Int16](repeating: 0, count: sampleCount)
+
+        for i in 0..<sampleCount {
+            let t = Double(i) / Double(sampleRate)
+            var mixedSample = 0.0
+
+            for seg in segments {
+                let localT = t - seg.startTime
+                guard localT >= 0 && localT <= seg.duration else { continue }
+
+                let progress = localT / seg.duration
+                let attack = min(1.0, localT / 0.012)
+                let decay = pow(max(0.0, 1.0 - progress), 1.45)
+                let envelope = attack * decay
+
+                let freq: Double
+                if let endFreq = seg.endFrequency {
+                    freq = seg.frequency + (endFreq - seg.frequency) * progress
+                } else {
+                    freq = seg.frequency
+                }
+
+                let fundamental = sin(2.0 * .pi * freq * localT)
+                let overtone = sin(2.0 * .pi * (freq * 2.0) * localT) * seg.harmonicMix
+                let thirdOvertone = sin(2.0 * .pi * (freq * 3.0) * localT) * (seg.harmonicMix * 0.35)
+                mixedSample += (fundamental + overtone + thirdOvertone) * seg.amplitude * envelope
+            }
+
+            let clamped = max(-0.95, min(0.95, mixedSample))
+            pcmSamples[i] = Int16(clamped * Double(Int16.max))
+        }
+
+        let dataByteCount = UInt32(pcmSamples.count * MemoryLayout<Int16>.size)
+        let riffChunkSize = UInt32(36) + dataByteCount
+        var data = Data()
+        data.reserveCapacity(44 + Int(dataByteCount))
+
+        data.append(contentsOf: [0x52, 0x49, 0x46, 0x46])
+        appendLE(riffChunkSize, to: &data)
+        data.append(contentsOf: [0x57, 0x41, 0x56, 0x45])
+        data.append(contentsOf: [0x66, 0x6D, 0x74, 0x20])
+        appendLE(UInt32(16), to: &data)
+        appendLE(UInt16(1), to: &data)
+        appendLE(UInt16(1), to: &data)
+        appendLE(UInt32(sampleRate), to: &data)
+        appendLE(UInt32(sampleRate * 2), to: &data)
+        appendLE(UInt16(2), to: &data)
+        appendLE(UInt16(16), to: &data)
+        data.append(contentsOf: [0x64, 0x61, 0x74, 0x61])
+        appendLE(dataByteCount, to: &data)
+
+        pcmSamples.withUnsafeBufferPointer { buffer in
+            if let base = buffer.baseAddress {
+                data.append(UnsafeBufferPointer(start: UnsafeRawPointer(base).assumingMemoryBound(to: UInt8.self), count: Int(dataByteCount)))
+            }
+        }
+        return data
+    }
+
+    private static func appendLE<T: FixedWidthInteger>(_ value: T, to data: inout Data) {
+        var le = value.littleEndian
+        withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+    }
+}
+
+// MARK: - Sleep Prevention (IOKit IOPMAssertion)
+
+@MainActor
+final class IOKitSleepPreventionService {
+    private var assertionID: IOPMAssertionID = 0
+    private(set) var isActive: Bool = false
+
+    deinit {
+        if assertionID != 0 {
+            IOPMAssertionRelease(assertionID)
+        }
+    }
+
+    @discardableResult
+    func activate(allowScreenSaver: Bool, reason: String) -> Bool {
+        deactivate()
+        let type: CFString = allowScreenSaver
+            ? (kIOPMAssertionTypePreventUserIdleSystemSleep as CFString)
+            : (kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString)
+
+        var newID: IOPMAssertionID = 0
+        let kr = IOPMAssertionCreateWithName(type, IOPMAssertionLevel(kIOPMAssertionLevelOn), reason as CFString, &newID)
+        if kr == kIOReturnSuccess {
+            assertionID = newID
+            isActive = true
+            return true
+        }
+        assertionID = 0
+        isActive = false
+        return false
+    }
+
+    func deactivate() {
+        if assertionID != 0 {
+            IOPMAssertionRelease(assertionID)
+            assertionID = 0
+        }
+        isActive = false
+    }
+}
+
+// MARK: - System Integration (Low Power Mode, Display Brightness, AX Battery Banner Dismisser)
+
+@MainActor
+final class MacSystemIntegrationService {
+    private var powerObserver: NSObjectProtocol?
+    private var dismisserTimer: Timer?
+    private var savedBrightnessBeforeLowPower: Float?
+
+    var isLowPowerModeEnabled: Bool {
+        ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+
+    func applyAppearance(_ appearance: AppAppearanceOption) {
+        switch appearance {
+        case .auto: NSApp.appearance = nil
+        case .light: NSApp.appearance = NSAppearance(named: .aqua)
+        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+
+    func startLowPowerObserver(onChange: @escaping @MainActor @Sendable (Bool) -> Void) {
+        stopLowPowerObserver()
+        powerObserver = NotificationCenter.default.addObserver(
+            forName: Notification.Name.NSProcessInfoPowerStateDidChange,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                onChange(ProcessInfo.processInfo.isLowPowerModeEnabled)
+            }
+        }
+    }
+
+    func stopLowPowerObserver() {
+        if let powerObserver {
+            NotificationCenter.default.removeObserver(powerObserver)
+            self.powerObserver = nil
+        }
+    }
+
+    func setLowPowerMode(_ enabled: Bool, restoreBrightness: Bool) async -> Bool {
+        if enabled && restoreBrightness {
+            savedBrightnessBeforeLowPower = Self.readMainDisplayBrightness()
+        }
+
+        let targetValue = enabled ? 1 : 0
+        let succeeded = await Task.detached(priority: .userInitiated) {
+            Self.runPrivilegedPmsetLowPowerMode(targetValue)
+        }.value
+
+        if succeeded && !enabled && restoreBrightness, let saved = savedBrightnessBeforeLowPower {
+            Self.setMainDisplayBrightness(saved)
+            savedBrightnessBeforeLowPower = nil
+        }
+        return succeeded
+    }
+
+    func startNotificationDismisser() {
+        stopNotificationDismisser()
+        dismisserTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.dismissBatteryNotificationsIfPresent()
+            }
+        }
+    }
+
+    func stopNotificationDismisser() {
+        dismisserTimer?.invalidate()
+        dismisserTimer = nil
+    }
+
+    private func dismissBatteryNotificationsIfPresent() {
+        guard AXIsProcessTrusted() else { return }
+        guard let ncApp = NSWorkspace.shared.runningApplications.first(where: {
+            $0.bundleIdentifier == "com.apple.notificationcenterui"
+        }) else { return }
+
+        let appElement = AXUIElementCreateApplication(ncApp.processIdentifier)
+        var windowsRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &windowsRef) == .success,
+              let windows = windowsRef as? [AXUIElement] else { return }
+
+        for window in windows {
+            let texts = collectStaticTexts(in: window, maxDepth: 6)
+            let isBatteryWarning = texts.contains { text in
+                let lower = text.lowercased()
+                return lower.contains("low battery")
+                    || lower.contains("your mac will sleep soon")
+                    || lower.contains("pin yếu")
+                    || lower.contains("reserve battery power")
+            }
+            if isBatteryWarning {
+                _ = pressCloseButton(in: window, maxDepth: 6)
+            }
+        }
+    }
+
+    private func collectStaticTexts(in element: AXUIElement, maxDepth: Int) -> [String] {
+        guard maxDepth > 0 else { return [] }
+        var results: [String] = []
+        var valueRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &valueRef) == .success,
+           let str = valueRef as? String, !str.isEmpty { results.append(str) }
+        var titleRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, kAXTitleAttribute as CFString, &titleRef) == .success,
+           let str = titleRef as? String, !str.isEmpty { results.append(str) }
+        var childrenRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+           let children = childrenRef as? [AXUIElement] {
+            for child in children {
+                results.append(contentsOf: collectStaticTexts(in: child, maxDepth: maxDepth - 1))
+            }
+        }
+        return results
+    }
+
+    private func pressCloseButton(in element: AXUIElement, maxDepth: Int) -> Bool {
+        guard maxDepth > 0 else { return false }
+        var actionsRef: CFArray?
+        if AXUIElementCopyActionNames(element, &actionsRef) == .success,
+           let actions = actionsRef as? [String],
+           actions.contains(kAXPressAction as String) {
+            var descRef: CFTypeRef?
+            var titleRef: CFTypeRef?
+            _ = AXUIElementCopyAttributeValue(element, kAXDescriptionAttribute as CFString, &descRef)
+            _ = AXUIElementCopyAttributeValue(element, kAXTitleAttribute as CFString, &titleRef)
+            let label = ((descRef as? String) ?? (titleRef as? String) ?? "").lowercased()
+            if label.contains("close") || label.contains("dismiss") || label.contains("đóng") {
+                return AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
+            }
+        }
+        var ref: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &ref) == .success,
+           let children = ref as? [AXUIElement] {
+            for child in children {
+                if pressCloseButton(in: child, maxDepth: maxDepth - 1) { return true }
+            }
+        }
+        return false
+    }
+
+    private nonisolated static func runPrivilegedPmsetLowPowerMode(_ value: Int) -> Bool {
+        let scriptSource = "do shell script \"/usr/bin/pmset -a lowpowermode \(value)\" with administrator privileges"
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        process.arguments = ["-e", scriptSource]
+        process.standardOutput = Pipe()
+        process.standardError = Pipe()
+        do {
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus == 0
+        } catch {
+            return false
+        }
+    }
+
+    private static func readMainDisplayBrightness() -> Float? {
+        guard let handle = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_LAZY),
+              let sym = dlsym(handle, "DisplayServicesGetBrightness") else { return nil }
+        typealias Fn = @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Float>) -> Int32
+        let fn = unsafeBitCast(sym, to: Fn.self)
+        var brightness: Float = 0
+        return fn(CGMainDisplayID(), &brightness) == 0 ? brightness : nil
+    }
+
+    private static func setMainDisplayBrightness(_ value: Float) {
+        guard let handle = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_LAZY),
+              let sym = dlsym(handle, "DisplayServicesSetBrightness") else { return }
+        typealias Fn = @convention(c) (CGDirectDisplayID, Float) -> Int32
+        let fn = unsafeBitCast(sym, to: Fn.self)
+        _ = fn(CGMainDisplayID(), min(max(value, 0.05), 1.0))
+    }
+}
+
+// MARK: - Optional Screen Edge Glow Overlay
+
+struct ScreenBorderGlowView: View {
+    let color: Color
+    let intensity: ScreenEdgeGlowIntensity
+
+    @State private var pulse = false
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(
+                    color.opacity(pulse ? intensity.opacity : intensity.opacity * 0.4),
+                    lineWidth: intensity.lineWidth
+                )
+                .blur(radius: intensity.lineWidth * 0.9)
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(
+                    color.opacity(pulse ? intensity.opacity * 0.9 : intensity.opacity * 0.35),
+                    lineWidth: max(2, intensity.lineWidth * 0.28)
+                )
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.95).repeatForever(autoreverses: true)) {
+                pulse = true
+            }
+        }
+    }
+}
+
+@MainActor
+final class BorderGlowController {
+    static let shared = BorderGlowController()
+    private var windows: [NSPanel] = []
+    private var autoHideWork: DispatchWorkItem?
+
+    func show(color: Color, intensity: ScreenEdgeGlowIntensity, persistent: Bool) {
+        hide()
+        for screen in NSScreen.screens {
+            let panel = NSPanel(
+                contentRect: screen.frame,
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            panel.backgroundColor = .clear
+            panel.isOpaque = false
+            panel.hasShadow = false
+            panel.ignoresMouseEvents = true
+            // Đặt ngay dưới cửa sổ Tai thỏ (mainMenu + 3) nhưng trên mọi app & thanh menu để Tai thỏ luôn đè lên viền sáng.
+            panel.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 2)
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+            panel.contentView = NSHostingView(rootView: ScreenBorderGlowView(color: color, intensity: intensity))
+            panel.orderFrontRegardless()
+            windows.append(panel)
+        }
+        AppDelegate.shared?.controller.bringToFront()
+        if !persistent {
+            let work = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated { self?.hide() }
+            }
+            autoHideWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5.0, execute: work)
+        }
+    }
+
+    func hide() {
+        autoHideWork?.cancel()
+        autoHideWork = nil
+        for w in windows {
+            w.orderOut(nil)
+        }
+        windows.removeAll()
+    }
+}

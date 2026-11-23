@@ -171,7 +171,7 @@ final class PrivateVault {
         }
         // Xoá mọi bản cùng nội dung ở lịch sử và Ghim (ghim lưu ra ổ dạng chữ thường), kể cả bản có mã khác.
         ClipboardWatcher.shared?.purge(item)
-        CopyToast.shared.hide()
+        model?.hideCopiedTransient()
         if m.privateUnlocked {
             withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { m.privateClips.insert(item, at: 0) }
             scheduleLock()

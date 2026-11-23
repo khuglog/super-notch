@@ -154,7 +154,8 @@ enum ClipCategory: String, CaseIterable {
     }
 }
 
-struct ClipItem: Identifiable {
+struct ClipItem: Identifiable, Equatable {
+    static func == (lhs: ClipItem, rhs: ClipItem) -> Bool { lhs.id == rhs.id }
     var id = UUID()
     var kind: ClipKind
     var date = Date()
@@ -655,7 +656,7 @@ final class ClipboardWatcher {
         let item = ClipItem(kind: kind, sourceID: front?.bundleIdentifier, sourceName: front?.localizedName)
         add(item)
         PasteStack.shared.collect(item)
-        CopyToast.shared.show(item, model: m)
+        m.showCopiedToast(item)
     }
 
     /// Hỏi bộ nhớ tạm ngay, không chờ nhịp 0,6 giây (Copy liên tục cần mục vừa chép trước khi ⌘V).
