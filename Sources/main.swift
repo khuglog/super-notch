@@ -3526,7 +3526,8 @@ final class NotchController {
         let f = geo.screenFrame
         let w: CGFloat = NotchController.expandedWidth + 16 + 40
         let h = geo.height + geo.topInset + NotchController.expandedHeight + 30
-        return CGRect(x: f.midX - w / 2, y: f.maxY - h, width: w, height: h)
+        // Chừa thêm phía trên mép màn hình (giống notchRect): chuột dí sát cạnh trên (y == f.maxY) vẫn là ở trong.
+        return CGRect(x: f.midX - w / 2, y: f.maxY - h, width: w, height: h + 6)
     }
 
     /// Phím bấm khi tai thỏ đang được gõ: Esc thu lại, số 1–8 chuyển mục, ↑ ↓ ↩ chọn trong Bộ nhớ tạm.
