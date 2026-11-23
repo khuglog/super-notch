@@ -49,11 +49,7 @@ jobs:
           SUPERNOTCH_SIGNING: ${{ secrets.SUPERNOTCH_SIGNING }}
         run: |
           if [ -z "$SUPERNOTCH_SIGNING" ]; then
-            if [ "${{ github.event_name }}" = "release" ]; then
-              echo "::error::Thiếu secret SUPERNOTCH_SIGNING, không thể phát hành bản chưa ký."
-              exit 1
-            fi
-            echo "::warning::Thiếu secret SUPERNOTCH_SIGNING, build thử sẽ ký ad-hoc."
+            echo "::warning::Thiếu secret SUPERNOTCH_SIGNING, bản build sẽ ký ad-hoc."
             exit 0
           fi
           python3 - <<'PY'
@@ -103,7 +99,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cp build/SuperNotch-*.dmg build/SuperNotch.dmg
-          gh release upload "$GITHUB_REF_NAME" build/SuperNotch-*.dmg build/SuperNotch.dmg build/SuperNotch-*.zip build/SuperNotch-*.zip.sig --clobber
+          FILES=(build/SuperNotch-*.dmg build/SuperNotch.dmg build/SuperNotch-*.zip)
+          if ls build/SuperNotch-*.zip.sig >/dev/null 2>&1; then
+            FILES+=(build/SuperNotch-*.zip.sig)
+          fi
+          gh release upload "$GITHUB_REF_NAME" "${FILES[@]}" --clobber
 
       - name: Xoá keychain tạm
         if: always()

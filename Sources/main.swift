@@ -3935,6 +3935,7 @@ enum AppInfo {
     static var build: String { Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?" }
     static let repoURL = URL(string: "https://github.com/khuglog/super-notch")!
     static let apiLatestRelease = URL(string: "https://api.github.com/repos/khuglog/super-notch/releases/latest")!
+    static let apiReleases = URL(string: "https://api.github.com/repos/khuglog/super-notch/releases?per_page=1")!
     static let authorName = "Hưng Nguyễn 719"
     static let phone = "0793334555"
     static let email = "hungnq719@gmail.com"
@@ -4958,7 +4959,7 @@ final class Updater: ObservableObject {
         var notes: String { body ?? "" }
         var zipURL: URL? { assets.first { $0.name.hasSuffix(".zip") }?.browser_download_url }
         var sigURL: URL? { assets.first { $0.name.hasSuffix(".zip.sig") }?.browser_download_url }
-        var canAutoInstall: Bool { zipURL != nil && sigURL != nil }
+        var canAutoInstall: Bool { zipURL != nil && sigURL != nil && !UpdateSecurity.publicKeyBase64.isEmpty }
     }
 
     enum State: Equatable {
@@ -5031,19 +5032,37 @@ final class Updater: ObservableObject {
         Task { await run(background: background) }
     }
 
-    private func run(background: Bool) async {
-        var req = URLRequest(url: AppInfo.apiLatestRelease, timeoutInterval: 15)
-        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        req.setValue("SuperNotch/\(AppInfo.version)", forHTTPHeaderField: "User-Agent")
-        do {
+    private func fetchLatestRelease() async throws -> Release? {
+        func request(_ url: URL) async throws -> (Data, HTTPURLResponse) {
+            var req = URLRequest(url: url, timeoutInterval: 15)
+            req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            req.setValue("SuperNotch/\(AppInfo.version)", forHTTPHeaderField: "User-Agent")
             let (data, resp) = try await URLSession.shared.data(for: req)
-            guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-            let rel = try JSONDecoder().decode(Release.self, from: data)
-            if Updater.isNewer(rel.version, than: AppInfo.version) {
+            guard let http = resp as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+            return (data, http)
+        }
+        let (data, http) = try await request(AppInfo.apiLatestRelease)
+        if http.statusCode == 200 {
+            return try JSONDecoder().decode(Release.self, from: data)
+        }
+        // Repo mới chưa có Release (hoặc chỉ có prerelease): /releases/latest trả 404.
+        // Hỏi thêm /releases?per_page=1 để phân biệt "chưa có bản phát hành" với lỗi mạng / lỗi repo.
+        if http.statusCode == 404 {
+            let (listData, listHttp) = try await request(AppInfo.apiReleases)
+            guard listHttp.statusCode == 200 else { throw URLError(.badServerResponse) }
+            let list = try JSONDecoder().decode([Release].self, from: listData)
+            return list.first
+        }
+        throw URLError(.badServerResponse)
+    }
+
+    private func run(background: Bool) async {
+        do {
+            if let rel = try await fetchLatestRelease(), Updater.isNewer(rel.version, than: AppInfo.version) {
                 // Vừa bấm phát hành thì GitHub đã coi là bản mới nhất nhưng gói cài phải ~5 phút sau mới gắn vào.
                 // Lúc đó chưa báo (kiểm tra nền) và hẹn hỏi lại, để không kẹt ở nút tải thủ công.
                 // Hết lượt chờ mà vẫn thiếu gói (bản phát hành lỗi) thì vẫn báo, người dùng tải thủ công.
-                if !rel.canAutoInstall {
+                if !rel.canAutoInstall && rel.zipURL != nil {
                     if scheduleRetry(for: rel.version), background { return }
                 } else {
                     Prefs.lastUpdateCheck = Date()
@@ -5059,6 +5078,7 @@ final class Updater: ObservableObject {
             lastFound = nil
             if !background { state = .upToDate }
         } catch {
+            Diag.log("Kiểm tra cập nhật lỗi: \(error.localizedDescription)")
             if !background {
                 // Đã biết có bản mới mà lần hỏi lại lỗi (mạng, giới hạn GitHub) thì giữ bản đó, không xoá dấu báo.
                 if let r = lastFound { state = .available(r) } else { state = .failed }
@@ -5183,8 +5203,15 @@ struct UpdateView: View {
                 ProgressView().controlSize(.small)
                 Text(L("Đang kiểm tra bản mới…", "Checking for updates…")).font(.system(size: 13)).foregroundStyle(.secondary)
             case .upToDate:
+                Image(systemName: "checkmark.circle.fill").font(.system(size: 26, weight: .semibold)).foregroundStyle(.green)
                 title(L("Bạn đang dùng bản mới nhất", "You're on the latest version"))
                 Text("Super Notch \(AppInfo.version)").font(.system(size: 12)).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Button(L("Kiểm tra lại", "Check again")) { updater.check() }.glassButton()
+                    Button(L("Mở GitHub Releases", "Open GitHub Releases")) {
+                        NSWorkspace.shared.open(AppInfo.repoURL.appendingPathComponent("releases"))
+                    }.glassButton()
+                }
             case .failed:
                 title(L("Chưa kiểm tra được", "Couldn't check"))
                 Text(L("Bạn kiểm tra kết nối mạng rồi thử lại nha.", "Check your internet connection and try again."))
