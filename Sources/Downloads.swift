@@ -74,7 +74,15 @@ final class DownloadWatcher {
         var operation: Progress.FileOperationKind? { progress.fileOperationKind }
         var isCopy: Bool { operation == .copying || operation == .duplicating }
         var name: String { DownloadWatcher.displayName(url) }
-        lazy var source: Source? = DownloadWatcher.source(for: url)
+        private var resolvedSource = false
+        private var cachedSource: Source?
+        var source: Source? {
+            if resolvedSource { return cachedSource }
+            guard let u = url else { return nil }
+            resolvedSource = true
+            cachedSource = DownloadWatcher.source(for: u)
+            return cachedSource
+        }
     }
 
     func setup(model: NotchModel) {
@@ -352,12 +360,16 @@ final class DownloadWatcher {
         return name.isEmpty ? "File" : name
     }
 
-    static func speedText(_ bps: Double) -> String {
-        guard bps > 0 else { return "" }
+    private static let speedFormatter: ByteCountFormatter = {
         let f = ByteCountFormatter()
         f.countStyle = .file
         f.allowedUnits = [.useKB, .useMB, .useGB]
-        return f.string(fromByteCount: Int64(bps)) + "/s"
+        return f
+    }()
+
+    static func speedText(_ bps: Double) -> String {
+        guard bps > 0 else { return "" }
+        return speedFormatter.string(fromByteCount: Int64(bps)) + "/s"
     }
 }
 
@@ -420,7 +432,7 @@ struct DownloadCard: View {
     private var detail: String {
         var parts: [String] = []
         if let f = item.fraction { parts.append("\(Int(f * 100))%") }
-        if item.paused { parts.append(L("Tạm dừng", "Pause")) }
+        if item.paused { parts.append(L("Tạm dừng", "Paused")) }
         else {
             if item.bytesPerSecond > 0 { parts.append(DownloadWatcher.speedText(item.bytesPerSecond)) }
             if let r = item.remaining { parts.append(DownloadWatcher.remainingText(r)) }
@@ -478,10 +490,10 @@ struct DownloadCard: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .topTrailing)))
                 }
             }
-            .scaleEffect(hovered ? 1.04 : 1)
+            .scaleEffect(hovered ? 1.015 : 1)
             .contentShape(RoundedRectangle(cornerRadius: 13))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HoverPlain(scale: 1))
         .help(item.source.map { L("Bấm để mở \($0.name)", "Click to open \($0.name)") } ?? item.name)
         .contextMenu {
             if let s = item.source { Button(L("Mở \(s.name)", "Open \(s.name)")) { DownloadWatcher.shared.openSource(item.id) } }
@@ -495,6 +507,7 @@ struct DownloadCard: View {
             }
         }
         .onHover { inside in withAnimation(HoverAnim.bounce) { hovered = inside } }
+        .onDisappear { hovered = false }
     }
 
     private func cardButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
@@ -506,7 +519,7 @@ struct DownloadCard: View {
                 .overlay(Circle().strokeBorder(Color.white.opacity(0.2), lineWidth: 1))
                 .contentShape(Circle())
         }
-        .buttonStyle(HoverPlain(scale: 1.18))
+        .buttonStyle(HoverPlain(scale: 1.06))
         .help(help)
     }
 }

@@ -13,21 +13,25 @@ struct ClipFrameKey: PreferenceKey {
 }
 
 @MainActor
-final class ClipMarqueeState: ObservableObject {
+final class SelectionMarqueeState<ID: Hashable>: ObservableObject {
     @Published var rect: CGRect?
-    var base: Set<UUID> = []
-    var frames: [UUID: CGRect] = [:]
+    var base: Set<ID> = []
+    var visibleIDs: Set<ID> = []
+    var frames: [ID: CGRect] = [:]
 }
 
-/// Giống khung chọn của Kệ file: kéo ở chỗ trống để chọn, giữ ⌘/⇧ thì cộng thêm, bấm chỗ trống (không kéo) thì bỏ chọn.
-/// `root` = vùng ngoài cùng: đặt hệ toạ độ, vẽ khung, gom vị trí thẻ.
-struct ClipMarquee: ViewModifier {
-    @ObservedObject var m: NotchModel
+typealias ClipMarqueeState = SelectionMarqueeState<UUID>
+
+/// Bộ xử lý kéo khung chọn nhiều thẻ / file dùng chung, cache `visibleIDs` ngay lúc bắt đầu kéo.
+struct MarqueeSelectModifier<ID: Hashable, FrameKey: PreferenceKey>: ViewModifier where FrameKey.Value == [ID: CGRect] {
     let space: String
-    @ObservedObject var state: ClipMarqueeState
+    @ObservedObject var state: SelectionMarqueeState<ID>
     var root = true
-    /// Nới vùng bắt kéo khung ra ngoài khung của view (lề của tai thỏ quanh nội dung), để kéo từ sát mép cũng được.
     var outset = EdgeInsets()
+    @Binding var selection: Set<ID>
+    @Binding var marqueeActive: Bool
+    let canBegin: () -> Bool
+    let snapshotVisibleIDs: () -> Set<ID>
 
     func body(content: Content) -> some View {
         let caught = content.background(
@@ -50,7 +54,7 @@ struct ClipMarquee: ViewModifier {
                     }
                 }
                 .coordinateSpace(name: space)
-                .onPreferenceChange(ClipFrameKey.self) { f in state.frames = f }
+                .onPreferenceChange(FrameKey.self) { f in state.frames = f }
         } else {
             caught
         }
@@ -59,27 +63,57 @@ struct ClipMarquee: ViewModifier {
     private var drag: some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named(space))
             .onChanged { v in
-                // Riêng tư đang khoá thì không có thẻ để chọn.
-                if m.clipFilter == .vault && !m.privateUnlocked { return }
+                guard canBegin() else { return }
                 if state.rect == nil {
                     let mods = NSEvent.modifierFlags
-                    state.base = mods.contains(.command) || mods.contains(.shift) ? m.clipMulti : []
-                    m.marqueeActive = true
+                    state.base = mods.contains(.command) || mods.contains(.shift) ? selection : []
+                    state.visibleIDs = snapshotVisibleIDs()
+                    marqueeActive = true
                 }
-                let r = CGRect(x: min(v.startLocation.x, v.location.x), y: min(v.startLocation.y, v.location.y),
-                               width: abs(v.location.x - v.startLocation.x), height: abs(v.location.y - v.startLocation.y))
+                let r = CGRect(
+                    x: min(v.startLocation.x, v.location.x),
+                    y: min(v.startLocation.y, v.location.y),
+                    width: abs(v.location.x - v.startLocation.x),
+                    height: abs(v.location.y - v.startLocation.y)
+                )
                 state.rect = r
                 var sel = state.base
                 if r.width > 2 || r.height > 2 {
-                    let visible = Set(m.visibleClips.map(\.id))
-                    for (id, f) in state.frames where f.intersects(r) && visible.contains(id) { sel.insert(id) }
+                    for (id, f) in state.frames where f.intersects(r) && state.visibleIDs.contains(id) {
+                        sel.insert(id)
+                    }
                 }
-                if sel != m.clipMulti { m.clipMulti = sel }
+                if sel != selection { selection = sel }
             }
             .onEnded { _ in
                 state.rect = nil
-                m.marqueeActive = false
+                marqueeActive = false
             }
+    }
+}
+
+/// Giống khung chọn của Kệ file: kéo ở chỗ trống để chọn, giữ ⌘/⇧ thì cộng thêm, bấm chỗ trống (không kéo) thì bỏ chọn.
+/// `root` = vùng ngoài cùng: đặt hệ toạ độ, vẽ khung, gom vị trí thẻ.
+struct ClipMarquee: ViewModifier {
+    @ObservedObject var m: NotchModel
+    let space: String
+    @ObservedObject var state: ClipMarqueeState
+    var root = true
+    var outset = EdgeInsets()
+
+    func body(content: Content) -> some View {
+        content.modifier(
+            MarqueeSelectModifier<UUID, ClipFrameKey>(
+                space: space,
+                state: state,
+                root: root,
+                outset: outset,
+                selection: $m.clipMulti,
+                marqueeActive: $m.marqueeActive,
+                canBegin: { !(m.clipFilter == .vault && !m.privateUnlocked) },
+                snapshotVisibleIDs: { Set(m.visibleClips.map(\.id)) }
+            )
+        )
     }
 }
 
@@ -130,9 +164,8 @@ enum ClipSelect {
         }
         let onlyFiles = !urls.isEmpty && its.allSatisfy { if case .files = $0.kind { return true } else { return false } }
         if onlyFiles {
-            let item = ClipItem(kind: .files(urls))
             if vault {
-                PrivateVault.shared.copyRaw(item)
+                PrivateVault.shared.copyRaw(ClipItem(kind: .files(urls)))
             } else {
                 // Ghi như copy thường để nhóm file mới hiện đầu lịch sử.
                 let pb = NSPasteboard.general
@@ -205,6 +238,7 @@ struct ClipSelectionBar: View {
     @ObservedObject var m: NotchModel
     var large = false
     @State private var copied = 0
+    @State private var clearWork: DispatchWorkItem?
 
     var body: some View {
         let n = ClipSelect.items(m).count
@@ -221,18 +255,21 @@ struct ClipSelectionBar: View {
                 let c = ClipSelect.copyJoined(m)
                 guard c > 0 else { return }
                 copied = c
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+                clearWork?.cancel()
+                let w = DispatchWorkItem {
                     MainActor.assumeIsolated {
                         copied = 0
                         ClipSelect.clear(m)
                     }
                 }
+                clearWork = w
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: w)
             }
             if !vault {
                 act("square.stack.3d.up.fill", L("Copy liên tục", "Paste Stack"), tint: .orange,
                     help: L("⌘V dán lần lượt từng mục đã chọn, theo thứ tự đã copy (cũ trước)", "⌘V pastes the selected items one by one, in the order they were copied (oldest first)")) { ClipSelect.pasteInOrder(m) }
                 let pinned = ClipSelect.allPinned(m)
-                act(pinned ? "pin.slash" : "pin.fill", pinned ? L("Bỏ ghim", "Unpin") : "Ghim",
+                act(pinned ? "pin.slash" : "pin.fill", pinned ? L("Bỏ ghim", "Unpin") : L("Ghim", "Pin"),
                     help: pinned ? L("Bỏ ghim cả nhóm", "Unpin all") : L("Ghim cả nhóm", "Pin all")) { ClipSelect.togglePin(m) }
                 act("lock.fill", L("Riêng tư", "Private"), help: L("Cất cả nhóm vào Riêng tư (khoá bằng vân tay)", "Move all to Private (locked with Touch ID)")) { ClipSelect.toPrivate(m) }
             } else {

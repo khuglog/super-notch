@@ -14,17 +14,21 @@ xcrun swiftc --version 2>&1 | head -1
 rm -rf build
 mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources" build/obj
 
+SWIFT_SOURCES=()
+while IFS= read -r f; do SWIFT_SOURCES+=("$f"); done < <(find Sources -name '*.swift' | LC_ALL=C sort)
+
 for ARCH in arm64 x86_64; do
   xcrun swiftc -O \
     -target "${ARCH}-apple-macos14.0" \
-    Sources/*.swift \
+    "${SWIFT_SOURCES[@]}" \
     -o "build/obj/SuperNotch-${ARCH}" \
     -swift-version 5 -parse-as-library \
     -framework Cocoa -framework SwiftUI -framework AVFoundation -framework CoreAudio \
-    -framework IOKit -framework Carbon -framework ServiceManagement -framework UniformTypeIdentifiers -framework QuickLookThumbnailing \
+    -framework IOKit -framework Carbon -framework ServiceManagement -framework UniformTypeIdentifiers -framework QuickLookThumbnailing -framework QuickLookUI \
     -framework Vision -framework CoreImage -framework PDFKit -framework Network -framework NaturalLanguage -framework LinkPresentation \
     -framework LocalAuthentication -framework CryptoKit -framework Security \
     -framework Charts -framework CoreBluetooth -framework IOBluetooth -framework ApplicationServices -framework AudioToolbox \
+    -framework ScreenCaptureKit -framework CoreMedia -framework VideoToolbox -framework Metal -framework MetalKit -framework QuartzCore \
     -Xfrontend -disable-autolink-framework -Xfrontend Translation \
     -Xlinker -weak_framework -Xlinker Translation
 done
@@ -43,13 +47,21 @@ iconutil -c icns assets/AppIcon.iconset -o "${APP}/Contents/Resources/AppIcon.ic
 xcrun clang -dynamiclib -fobjc-arc -O2 -arch arm64 -arch x86_64 -mmacosx-version-min=14.0 \
   -framework Foundation Helper/supermedia.m -o "${APP}/Contents/Resources/libsupermedia.dylib"
 cp Helper/supermedia.pl "${APP}/Contents/Resources/supermedia.pl"
-codesign --force --sign "${SIGN_IDENTITY:--}" ${SIGN_KEYCHAIN:+--keychain "${SIGN_KEYCHAIN}"} "${APP}/Contents/Resources/libsupermedia.dylib"
+if [[ -z "${SIGN_IDENTITY:-}" ]]; then
+  if security find-identity -v -p codesigning 2>/dev/null | grep -Fq '"Super Notch Local Dev"'; then
+    SIGN_IDENTITY="Super Notch Local Dev"
+  else
+    SIGN_IDENTITY="-"
+  fi
+fi
 
-SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+codesign --force --sign "${SIGN_IDENTITY}" ${SIGN_KEYCHAIN:+--keychain "${SIGN_KEYCHAIN}"} "${APP}/Contents/Resources/libsupermedia.dylib"
+
 if [[ "${SIGN_IDENTITY}" == "-" ]]; then
-  echo "⚠ Ký ad-hoc (bản thử)."
+  echo "⚠ Ký ad-hoc (bản thử). Để giữ ổn định quyền macOS qua các lần build, chạy: ./scripts/setup_dev_cert.sh"
   codesign --force --sign - --identifier com.hungnguyen719.supernotch "${APP}"
 else
+  echo "✓ Ký bằng chứng chỉ: ${SIGN_IDENTITY}"
   codesign --force --timestamp=none --sign "${SIGN_IDENTITY}" \
     ${SIGN_KEYCHAIN:+--keychain "${SIGN_KEYCHAIN}"} \
     --identifier com.hungnguyen719.supernotch "${APP}"
@@ -61,10 +73,21 @@ echo "✓ Xong: ${APP}"
 make_dmg() {
   DMG="build/SuperNotch-${VERSION}.dmg"
   echo "→ Đang tạo file cài .dmg…"
-  python3 -m venv build/.venv
+  local PY="python3"
+  for candidate in python3.13 python3.12 python3.11 python3.10; do
+    if command -v "${candidate}" >/dev/null 2>&1; then
+      PY="${candidate}"
+      break
+    fi
+  done
+  "${PY}" -m venv build/.venv
+  local DMGBUILD_PKGS=("dmgbuild==1.6.7" "ds-store==1.3.3" "mac-alias==2.2.3")
+  if ! "${PY}" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)'; then
+    DMGBUILD_PKGS=("dmgbuild==1.6.5" "ds-store==1.3.1" "mac-alias==2.2.2")
+  fi
   # Gói ngoài chạy không kèm khoá bí mật trong biến môi trường, và cố định phiên bản.
   env -u UPDATE_KEY -u P12_PASSWORD build/.venv/bin/pip install --quiet --disable-pip-version-check \
-    "dmgbuild==1.6.7" "ds-store==1.3.3" "mac-alias==2.2.3"
+    "${DMGBUILD_PKGS[@]}"
   env -u UPDATE_KEY -u P12_PASSWORD build/.venv/bin/dmgbuild -s dmg_settings.py -D app="${APP}" "Super Notch" "${DMG}"
   echo "✓ File cài: ${DMG}"
 }

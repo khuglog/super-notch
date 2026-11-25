@@ -79,9 +79,9 @@ final class PasteStack {
     func start() {
         guard let m = model, !active else { return }
         guard Access.trusted else {
-            Access.prompt()
-            // Đang bung thì banner không hiện được: thu lại trước.
+            // Thu gọn tai thỏ trước để hộp thoại macOS không bị che.
             if m.expanded { AppDelegate.shared?.controller.collapse() }
+            PermissionCenter.shared.promptAccessibilityOnly(collapseNotch: true)
             m.showTransient(.message(symbol: "hand.raised", title: L("Copy liên tục cần quyền Trợ năng", "Paste Stack needs Accessibility access"),
                                      detail: L("Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Trợ năng → Super Notch", "System Settings → Privacy & Security → Accessibility → Super Notch")), seconds: 5)
             return
@@ -313,9 +313,12 @@ final class PasteStack {
         guard f.contains(.maskCommand), f.intersection([.maskShift, .maskAlternate, .maskControl]).isEmpty else { return }
         let code = event.getIntegerValueField(.keyboardEventKeycode)
         let chars = NSEvent(cgEvent: event)?.charactersIgnoringModifiers?.lowercased()
-        if code == Int64(kVK_ANSI_V) || chars == "v" {
+        let useChars = chars?.first?.isASCII == true
+        let isV = useChars ? (chars == "v") : (code == Int64(kVK_ANSI_V))
+        let isCX = useChars ? (chars == "c" || chars == "x") : (code == Int64(kVK_ANSI_C) || code == Int64(kVK_ANSI_X))
+        if isV {
             pasteKey()
-        } else if code == Int64(kVK_ANSI_C) || chars == "c" || code == Int64(kVK_ANSI_X) || chars == "x" {
+        } else if isCX {
             // Vừa copy: hỏi bộ nhớ tạm sớm hơn nhịp 0,6 giây để thẻ đếm cập nhật ngay.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                 MainActor.assumeIsolated { ClipboardWatcher.shared?.checkNow() }

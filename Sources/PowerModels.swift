@@ -76,13 +76,6 @@ enum ChargingState: Equatable, Sendable {
         case .unknown: return L("Không rõ", "Unknown")
         }
     }
-
-    var isPluggedIn: Bool {
-        switch self {
-        case .charging, .charged, .pluggedNotCharging, .pausedChargeLimit: return true
-        case .discharging, .unknown: return false
-        }
-    }
 }
 
 struct BatteryInfo: Equatable, Sendable {
@@ -95,13 +88,11 @@ struct BatteryInfo: Equatable, Sendable {
     var ratedCycleCount: Int?
     var designCapacityMah: Int
     var maxCapacityMah: Int
-    var currentCapacityMah: Int
     var temperatureCelsius: Double?
     var voltageMv: Int?
     var amperageMa: Int?
     var batteryPowerMw: Int?
     var adapterWatts: Int?
-    var adapterName: String?
     var hasBattery: Bool
     var lastUpdated: Date
 
@@ -115,13 +106,11 @@ struct BatteryInfo: Equatable, Sendable {
         ratedCycleCount: nil,
         designCapacityMah: 0,
         maxCapacityMah: 0,
-        currentCapacityMah: 0,
         temperatureCelsius: nil,
         voltageMv: nil,
         amperageMa: nil,
         batteryPowerMw: nil,
         adapterWatts: nil,
-        adapterName: nil,
         hasBattery: false,
         lastUpdated: .distantPast
     )
@@ -203,11 +192,11 @@ enum BatterySnapshotParser {
         let chargerData = smartBatteryProps["ChargerData"] as? [String: Any]
         let dicts: [[String: Any]?] = [smartBatteryProps, smartBatteryData, packBatteryData, smartBatteryPackProps, powerSourceDesc]
 
-        let rawCurrentCap = firstInt(forKeys: ["AppleRawCurrentCapacity", "RemainingCapacity", "CurrentCapacity"], in: dicts) ?? 0
         let rawMaxCap = firstInt(forKeys: ["AppleRawMaxCapacity", "FullChargeCapacity", "NominalChargeCapacity", "MaxCapacity"], in: dicts) ?? 0
         let designCap = firstInt(forKeys: ["DesignCapacity"], in: dicts) ?? 0
 
-        let currentCapRaw = validRawCapacityFallback(rawCurrentCap)
+        let explicitRawCurrent = firstInt(forKeys: ["AppleRawCurrentCapacity", "RemainingCapacity"], in: dicts)
+        let currentCapRaw = explicitRawCurrent
             ?? firstInt(forKeys: ["CurrentCapacity"], in: [smartBatteryData, packBatteryData, smartBatteryProps])
             ?? 0
         let maxCapRaw = validRawCapacityFallback(rawMaxCap)
@@ -241,18 +230,14 @@ enum BatterySnapshotParser {
             ?? boolValue(firstValue(forKeys: ["FullyCharged", "IsCharged"], in: dicts))
             ?? (externalConnected && !isCharging && percentage >= 100)
 
-        let rawTimeToEmpty = firstInt(forKeys: ["AvgTimeToEmpty", "TimeRemaining"], in: dicts)
-        let rawTimeToFull = firstInt(forKeys: ["AvgTimeToFull", "Time to Full Charge"], in: dicts)
-        let iopsTimeToEmpty = intValue(powerSourceDesc?["Time to Empty"])
-
         let timeRemainingMinutes: Int?
         if isCharging {
-            timeRemainingMinutes = (rawTimeToFull ?? 0) > 0 && (rawTimeToFull ?? 65535) < 65535 ? rawTimeToFull : nil
+            timeRemainingMinutes = firstValidMinutes(forKeys: ["AvgTimeToFull", "Time to Full Charge"], in: dicts)
         } else if externalConnected {
             timeRemainingMinutes = nil
         } else {
-            let candidate = iopsTimeToEmpty ?? rawTimeToEmpty
-            timeRemainingMinutes = (candidate ?? 0) > 0 && (candidate ?? 65535) < 65535 ? candidate : nil
+            let iopsTime = intValue(powerSourceDesc?["Time to Empty"]).flatMap { ($0 > 0 && $0 < 65_535) ? $0 : nil }
+            timeRemainingMinutes = iopsTime ?? firstValidMinutes(forKeys: ["AvgTimeToEmpty", "TimeRemaining"], in: dicts)
         }
 
         let cycleCount = firstInt(forKeys: ["CycleCount"], in: dicts) ?? 0
@@ -264,10 +249,30 @@ enum BatterySnapshotParser {
         let amperageMa = firstInt(forKeys: ["InstantAmperage", "Amperage"], in: dicts)
         let batteryPowerMw = firstInt(forKeys: ["BatteryPower"], in: dicts)
 
-        let adapterDict = (smartBatteryProps["AdapterDetails"] as? [String: Any]) ?? adapterDetails
-        let adapterWatts = intValue(adapterDict?["Watts"])
-        let adapterName = (adapterDict?["Name"] as? String) ?? (adapterDict?["Description"] as? String)
-
+        let adapterDicts: [[String: Any]?] = [
+            smartBatteryProps["AdapterDetails"] as? [String: Any],
+            adapterDetails,
+            (smartBatteryProps["AppleRawAdapterDetails"] as? [[String: Any]])?.first,
+            smartBatteryPackProps?["AdapterDetails"] as? [String: Any]
+        ]
+        let rawAdapterWatts = adapterDicts.compactMap { intValue($0?["Watts"]) }.first { $0 > 0 }
+        let adapterWatts: Int? = rawAdapterWatts ?? {
+            for dict in adapterDicts {
+                if let v = intValue(dict?["AdapterVoltage"]), v > 0,
+                   let c = intValue(dict?["Current"]), c > 0 {
+                    let w = Int((Double(v) * Double(c) / 1_000_000.0).rounded())
+                    if w > 0 { return w }
+                }
+            }
+            if externalConnected,
+               let pd = smartBatteryProps["PowerDistribution"] as? [String: Any],
+               let ipdMw = intValue(pd["IPDInputPower"]), ipdMw > 0 {
+                let w = Int((Double(ipdMw) / 1000.0).rounded())
+                if w > 0 { return w }
+            }
+            return nil
+        }()
+        let batteryInstalled = boolValue(smartBatteryProps["BatteryInstalled"]) ?? true
         let computedPowerMw: Int?
         if let batteryPowerMw, batteryPowerMw != 0 {
             computedPowerMw = batteryPowerMw
@@ -276,8 +281,6 @@ enum BatterySnapshotParser {
         } else {
             computedPowerMw = nil
         }
-
-        let batteryInstalled = boolValue(smartBatteryProps["BatteryInstalled"]) ?? true
 
         return BatteryInfo(
             percentage: percentage,
@@ -289,25 +292,23 @@ enum BatterySnapshotParser {
             ratedCycleCount: designCycleCount,
             designCapacityMah: designCapRaw,
             maxCapacityMah: maxCapRaw,
-            currentCapacityMah: currentCapRaw,
             temperatureCelsius: temperatureCelsius,
             voltageMv: voltageMv,
             amperageMa: amperageMa,
             batteryPowerMw: computedPowerMw,
             adapterWatts: adapterWatts,
-            adapterName: adapterName,
             hasBattery: batteryInstalled,
             lastUpdated: now
         )
     }
 
-    /// Converts AppleSmartBattery `Temperature` (centi-Kelvin > 10,000; centi-Celsius 1,500...9,999; deci-Celsius 150...1,499) to Celsius.
+    /// Converts AppleSmartBattery `Temperature` (centi-Kelvin > 10,000; centi-Celsius 500...9,999; deci-Celsius 150...499) to Celsius.
     static func parseTemperatureCelsius(_ value: Any?) -> Double? {
         guard let raw = intValue(value), raw > 0 else { return nil }
         let celsius: Double
         if raw > 10_000 {
             celsius = (Double(raw) / 100.0) - 273.15
-        } else if raw >= 1_500 {
+        } else if raw >= 500 {
             celsius = Double(raw) / 100.0
         } else if raw >= 150 {
             celsius = Double(raw) / 10.0
@@ -316,6 +317,17 @@ enum BatterySnapshotParser {
         }
         guard celsius > -20 && celsius < 120 else { return nil }
         return (celsius * 10.0).rounded() / 10.0
+    }
+
+    private static func firstValidMinutes(forKeys keys: [String], in dictionaries: [[String: Any]?]) -> Int? {
+        for key in keys {
+            for dict in dictionaries {
+                if let val = intValue(dict?[key]), val > 0, val < 65_535 {
+                    return val
+                }
+            }
+        }
+        return nil
     }
 
     private static func firstInt(forKeys keys: [String], in dictionaries: [[String: Any]?]) -> Int? {
@@ -366,20 +378,6 @@ enum DeviceCategory: String, Codable, CaseIterable, Sendable {
     case tablet
     case gamepad
     case other
-
-    var title: String {
-        switch self {
-        case .earbuds: return L("Tai nghe nhét tai", "Earbuds")
-        case .headphones: return L("Tai nghe", "Headphones")
-        case .mouse: return L("Chuột", "Mouse")
-        case .keyboard: return L("Bàn phím", "Keyboard")
-        case .trackpad: return L("Bàn di chuột", "Trackpad")
-        case .phone: return L("Điện thoại", "Phone")
-        case .tablet: return L("Máy tính bảng", "Tablet")
-        case .gamepad: return L("Tay cầm", "Gamepad")
-        case .other: return L("Thiết bị Bluetooth", "Bluetooth Device")
-        }
-    }
 
     var systemImageName: String {
         switch self {
@@ -488,9 +486,26 @@ struct BluetoothDeviceBattery: Identifiable, Equatable, Codable, Sendable {
         "0x201a": ["beats.pill", "hifispeaker"], "0x2600": ["beats.pill", "hifispeaker"]
     ]
 
+    private static let symbolCacheLock = NSLock()
+    private static var resolvedSymbolCache: [String: Bool] = [:]
+
+    private static func isSymbolAvailable(_ name: String) -> Bool {
+        symbolCacheLock.lock()
+        if let cached = resolvedSymbolCache[name] {
+            symbolCacheLock.unlock()
+            return cached
+        }
+        symbolCacheLock.unlock()
+        let ok = NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil
+        symbolCacheLock.lock()
+        resolvedSymbolCache[name] = ok
+        symbolCacheLock.unlock()
+        return ok
+    }
+
     static func symbol(forProductID pid: String) -> String? {
         guard let list = productSymbols[pid.lowercased()] else { return nil }
-        return list.first { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil }
+        return list.first { isSymbolAvailable($0) }
     }
 
     static func symbol(forName name: String) -> String {
@@ -501,7 +516,7 @@ struct BluetoothDeviceBattery: Identifiable, Equatable, Codable, Sendable {
         else if n.contains("airpods") { candidates.append(contentsOf: ["airpods.gen3", "airpods"]) }
         else if n.contains("beats") || n.contains("powerbeats") { candidates.append("beats.headphones") }
         candidates.append("headphones")
-        return candidates.first { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil } ?? "headphones"
+        return candidates.first { isSymbolAvailable($0) } ?? "headphones"
     }
 }
 
@@ -620,6 +635,15 @@ enum HistoryTimeframe: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    var shortTitle: String {
+        switch self {
+        case .sixHours: return L("6 giờ", "6h")
+        case .twentyFourHours: return L("24 giờ", "24h")
+        case .sevenDays: return L("7 ngày", "7d")
+        case .fourteenDays: return L("14 ngày", "14d")
+        }
+    }
+
     var duration: TimeInterval {
         switch self {
         case .sixHours: return 6 * 3600
@@ -663,12 +687,16 @@ struct DailyBatteryUsage: Identifiable, Equatable, Sendable {
     let date: Date
     let chargingMinutes: Double
     let batteryMinutes: Double
-    let averageTemperatureCelsius: Double?
+
+    private static let dayFormatter: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.dateFormat = "dd/MM"
+        return fmt
+    }()
 
     var formattedDate: String {
-        let fmt = DateFormatter()
-        fmt.dateFormat = "dd/MM"
-        return fmt.string(from: date)
+        Self.dayFormatter.string(from: date)
     }
 }
 
@@ -683,13 +711,12 @@ enum BatteryHistoryAnalytics {
 
     static func dailyBreakdown(from samples: [BatteryHistorySample], days: Int = 7, calendar: Calendar = .current) -> [DailyBatteryUsage] {
         let sorted = samples.sorted { $0.timestamp < $1.timestamp }
-        var dayBuckets: [Date: (chargingSec: TimeInterval, batterySec: TimeInterval, temps: [Double])] = [:]
+        var dayBuckets: [Date: (chargingSec: TimeInterval, batterySec: TimeInterval)] = [:]
 
         for i in 0..<sorted.count {
             let cur = sorted[i]
             let day = calendar.startOfDay(for: cur.timestamp)
-            var bucket = dayBuckets[day] ?? (0, 0, [])
-            if let t = cur.temperatureCelsius { bucket.temps.append(t) }
+            var bucket = dayBuckets[day] ?? (0, 0)
             if i + 1 < sorted.count {
                 let next = sorted[i + 1]
                 let dt = next.timestamp.timeIntervalSince(cur.timestamp)
@@ -705,14 +732,10 @@ enum BatteryHistoryAnalytics {
         return (0..<days).reversed().compactMap { offset in
             guard let day = calendar.date(byAdding: .day, value: -offset, to: today) else { return nil }
             let bucket = dayBuckets[day]
-            let avgTemp: Double? = bucket.flatMap { b in
-                b.temps.isEmpty ? nil : b.temps.reduce(0, +) / Double(b.temps.count)
-            }
             return DailyBatteryUsage(
                 date: day,
                 chargingMinutes: (bucket?.chargingSec ?? 0) / 60.0,
-                batteryMinutes: (bucket?.batterySec ?? 0) / 60.0,
-                averageTemperatureCelsius: avgTemp
+                batteryMinutes: (bucket?.batterySec ?? 0) / 60.0
             )
         }
     }

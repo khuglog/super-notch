@@ -69,6 +69,14 @@ final class FileCutMove {
     func cutFromShelf(_ urls: [URL], model: NotchModel) {
         let items = urls.filter { FileManager.default.fileExists(atPath: $0.path) }
         guard !items.isEmpty else { return }
+        guard isListening else {
+            Actions.copyFiles(items)
+            model.flashShelfStatus(
+                L("Đã sao chép (bật Di chuyển ⌘X/⌘V & quyền Trợ năng để cắt)",
+                  "Copied (enable ⌘X/⌘V Move & Accessibility permission to cut)")
+            )
+            return
+        }
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.writeObjects(items as [NSURL])
@@ -123,11 +131,11 @@ final class FileCutMove {
     }
 
     /// Kiểm tra Finder có đang đặt con trỏ trong ô nhập chữ (đổi tên file, tìm kiếm, Go to Folder…) không.
-    private static func isEditingText() -> Bool {
-        let sys = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(sys, 0.15)
+    private static func isEditingText(finderPID: pid_t) -> Bool {
+        let appEl = AXUIElementCreateApplication(finderPID)
+        AXUIElementSetMessagingTimeout(appEl, 0.15)
         var focused: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(sys, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
+        guard AXUIElementCopyAttributeValue(appEl, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
               let el = focused, CFGetTypeID(el) == AXUIElementGetTypeID() else { return false }
         var roleRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(el as! AXUIElement, kAXRoleAttribute as CFString, &roleRef) == .success,
@@ -162,14 +170,16 @@ final class FileCutMove {
 
         let code = event.getIntegerValueField(.keyboardEventKeycode)
         let chars = NSEvent(cgEvent: event)?.charactersIgnoringModifiers?.lowercased()
-        let isX = code == Int64(kVK_ANSI_X) || chars == "x"
-        let isV = code == Int64(kVK_ANSI_V) || chars == "v"
+        let useChars = chars?.first?.isASCII == true
+        let isX = useChars ? (chars == "x") : (code == Int64(kVK_ANSI_X))
+        let isV = useChars ? (chars == "v") : (code == Int64(kVK_ANSI_V))
         guard isX || isV else { return true }
 
-        guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" else {
+        guard let front = NSWorkspace.shared.frontmostApplication,
+              front.bundleIdentifier == "com.apple.finder" else {
             return true
         }
-        guard !Self.isEditingText() else { return true }
+        guard !Self.isEditingText(finderPID: front.processIdentifier) else { return true }
 
         if isX {
             let pb = NSPasteboard.general

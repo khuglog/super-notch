@@ -1,5 +1,5 @@
 // Super Notch — phím tắt toàn hệ thống (đổi được trong Cài đặt).
-// Mặc định: ⌥⌘N ẩn / hiện, ⌃⇧1 → ⌃⇧9 mở thẳng từng mục (8 = Dịch nhanh, 9 = Cửa sổ).
+// Mặc định: ⌥⌘N ẩn / hiện, ⌃⇧1 → ⌃⇧0 mở thẳng 10 mục (4 = Chụp & Quay, 6 = Dịch nhanh, 8 = Màn hình, 0 = Dọn dẹp), ⌃⇧L mở Bảng lớn.
 // Chọn ⌃⇧ + số: Final Cut Pro đã dùng ⌥ + số, ⌃⌥ + số, ⇧⌥ + số, ⌃⌥⌘ + số;
 // Finder dùng ⌃⌘ + số (nhóm theo); macOS dùng ⇧⌘3/4/5 và ⌃ + số.
 
@@ -83,7 +83,14 @@ struct KeyCombo: Equatable {
         case kVK_F11: return "F11"
         case kVK_F12: return "F12"
         default:
-            let s = e.charactersIgnoringModifiers?.uppercased() ?? ""
+            let ansiDigits: [Int: String] = [
+                kVK_ANSI_0: "0", kVK_ANSI_1: "1", kVK_ANSI_2: "2", kVK_ANSI_3: "3", kVK_ANSI_4: "4",
+                kVK_ANSI_5: "5", kVK_ANSI_6: "6", kVK_ANSI_7: "7", kVK_ANSI_8: "8", kVK_ANSI_9: "9",
+            ]
+            if let digit = ansiDigits[Int(e.keyCode)] { return digit }
+            let unmod = e.characters(byApplyingModifiers: [])?.trimmingCharacters(in: .controlCharacters) ?? ""
+            let raw = !unmod.isEmpty ? unmod : (e.charactersIgnoringModifiers ?? "")
+            let s = raw.uppercased()
             return s.isEmpty ? "#\(e.keyCode)" : s
         }
     }
@@ -91,7 +98,7 @@ struct KeyCombo: Equatable {
 
 /// Việc mà một phím tắt làm. Thứ tự này cũng là số id đăng ký với hệ thống.
 enum HotAction: String, CaseIterable, Identifiable {
-    case toggleHidden, media, shelf, clipboard, notes, timer, system, tools, translate, windows, library
+    case toggleHidden, shelf, clipboard, capture, notes, translate, timer, windows, display, system, cleaner, library, captureRegion, captureScroll, captureWindow, captureOCR, recordToggle
     var id: String { rawValue }
 
     var tab: Tab? { Tab(rawValue: rawValue) }
@@ -101,22 +108,43 @@ enum HotAction: String, CaseIterable, Identifiable {
         case .toggleHidden: return L("Ẩn / hiện Super Notch", "Hide / show Super Notch")
         case .translate: return L("Dịch nhanh chữ đang bôi đen", "Translate selected text")
         case .library: return L("Mở bảng lớn (Bộ nhớ tạm, Kệ file)", "Open the big board")
+        case .captureRegion: return L("Chụp vùng màn hình", "Capture screen region")
+        case .captureScroll: return L("Chụp cuộn trang (trang web dài)", "Scrolling capture (long page)")
+        case .captureWindow: return L("Chụp cửa sổ", "Capture window")
+        case .captureOCR: return L("Chụp chữ trên màn hình (OCR)", "Capture screen text (OCR)")
+        case .recordToggle: return L("Bắt đầu / Dừng quay màn hình", "Start / Stop screen recording")
         default: return L("Mở ", "Open ") + (tab?.title ?? "")
         }
     }
 
     static let digitCodes: [Int] = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5,
-                                    kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
+                                    kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9, kVK_ANSI_0]
 
     var defaultCombo: KeyCombo? {
         if self == .toggleHidden {
             return KeyCombo(keyCode: UInt32(kVK_ANSI_N), mods: UInt32(cmdKey | optionKey), label: "N")
         }
         if self == .library {
-            return KeyCombo(keyCode: UInt32(kVK_ANSI_0), mods: UInt32(controlKey | shiftKey), label: "0")
+            return KeyCombo(keyCode: UInt32(kVK_ANSI_L), mods: UInt32(controlKey | shiftKey), label: "L")
         }
-        guard let t = tab, let i = Tab.allCases.firstIndex(of: t), i < Self.digitCodes.count else { return nil }
-        return KeyCombo(keyCode: UInt32(Self.digitCodes[i]), mods: UInt32(controlKey | shiftKey), label: "\(i + 1)")
+        if self == .captureRegion {
+            return KeyCombo(keyCode: UInt32(kVK_ANSI_A), mods: UInt32(controlKey | shiftKey), label: "A")
+        }
+        if self == .captureScroll {
+            return KeyCombo(keyCode: UInt32(kVK_ANSI_S), mods: UInt32(controlKey | shiftKey), label: "S")
+        }
+        if self == .captureWindow {
+            return KeyCombo(keyCode: UInt32(kVK_ANSI_W), mods: UInt32(controlKey | shiftKey), label: "W")
+        }
+        if self == .captureOCR {
+            return KeyCombo(keyCode: UInt32(kVK_ANSI_O), mods: UInt32(controlKey | shiftKey), label: "O")
+        }
+        if self == .recordToggle {
+            return KeyCombo(keyCode: UInt32(kVK_ANSI_R), mods: UInt32(controlKey | shiftKey), label: "R")
+        }
+        guard let t = tab, let i = Tab.permanentTabs.firstIndex(of: t), i < Self.digitCodes.count else { return nil }
+        let label = (i == 9) ? "0" : "\(i + 1)"
+        return KeyCombo(keyCode: UInt32(Self.digitCodes[i]), mods: UInt32(controlKey | shiftKey), label: label)
     }
 
     /// Phím mở mục chỉ chạy khi Cách mở tai thỏ có Phím tắt. Ẩn / hiện và Dịch nhanh luôn chạy.
@@ -125,6 +153,7 @@ enum HotAction: String, CaseIterable, Identifiable {
 
 extension Notification.Name {
     static let rinHotkeysChanged = Notification.Name("SuperNotchHotkeysChanged")
+    static let rinHotkeyRecorderWillStart = Notification.Name("SuperNotchHotkeyRecorderWillStart")
 }
 
 @MainActor
@@ -132,6 +161,7 @@ enum HotkeyCenter {
     private static var refs: [HotAction: EventHotKeyRef] = [:]
     private static var installed = false
     private static var suspended = false
+    private static var activeRecorderAction: HotAction?
     /// Phím đăng ký không được (đang bị app khác giữ bằng phím tắt toàn hệ thống).
     static private(set) var failed: Set<HotAction> = []
 
@@ -197,6 +227,19 @@ enum HotkeyCenter {
         NotificationCenter.default.post(name: .rinHotkeysChanged, object: nil)
     }
 
+    static func beginRecording(_ action: HotAction) {
+        activeRecorderAction = action
+        NotificationCenter.default.post(name: .rinHotkeyRecorderWillStart, object: action.rawValue)
+        suspend(true)
+    }
+
+    static func endRecording(_ action: HotAction) {
+        if activeRecorderAction == action {
+            activeRecorderAction = nil
+            suspend(false)
+        }
+    }
+
     /// Lúc đang ghi phím mới trong Cài đặt thì tạm bỏ mọi phím tắt, để phím vừa bấm tới được ô ghi.
     static func suspend(_ on: Bool) {
         guard suspended != on else { return }
@@ -208,12 +251,6 @@ enum HotkeyCenter {
         let all = HotAction.allCases
         guard index >= 1, index <= all.count else { return }
         AppDelegate.shared?.perform(all[index - 1])
-    }
-
-    /// Phím tắt hiện trong menu thanh menu (chỉ để xem, phím thật do hệ thống bắt).
-    static func menuKey(_ a: HotAction) -> (String, NSEvent.ModifierFlags)? {
-        guard isEnabled(a), let c = combo(a), c.label.count == 1 else { return nil }
-        return (c.label.lowercased(), KeyCombo.cocoaMods(c.mods))
     }
 }
 
@@ -244,7 +281,7 @@ struct KeyRecorder: View {
                 } label: {
                     Image(systemName: "arrow.counterclockwise")
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(WindowIconButtonStyle(size: 24))
                 .help(L("Về phím mặc định", "Reset to default"))
             }
             if let note {
@@ -262,6 +299,9 @@ struct KeyRecorder: View {
         // Chuyển sang app khác hay đóng Cài đặt giữa chừng thì thôi ghi, trả phím tắt lại như cũ.
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in stop() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in stop() }
+        .onReceive(NotificationCenter.default.publisher(for: .rinHotkeyRecorderWillStart)) { note in
+            if (note.object as? String) != action.rawValue { stop() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .rinHotkeysChanged)) { _ in refresh() }
     }
 
@@ -273,7 +313,7 @@ struct KeyRecorder: View {
     private func start() {
         note = nil
         recording = true
-        HotkeyCenter.suspend(true)
+        HotkeyCenter.beginRecording(action)
         let window = NSApp.keyWindow
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
             // Chỉ nhận phím bấm trong cửa sổ Cài đặt, phím ở cửa sổ khác của Super Notch để yên.
@@ -288,7 +328,7 @@ struct KeyRecorder: View {
         monitor = nil
         if recording {
             recording = false
-            HotkeyCenter.suspend(false)
+            HotkeyCenter.endRecording(action)
         }
     }
 

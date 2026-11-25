@@ -1,4 +1,4 @@
-// Super Notch — mục Công cụ: lấy mã màu, khoá bàn phím để lau, báo mất mạng.
+// Super Notch — hạ tầng công cụ: quyền Trợ năng, hộp nhập chữ, menu Sửa, lấy mã màu, khoá bàn phím để lau, báo mất mạng.
 
 import AppKit
 import SwiftUI
@@ -10,35 +10,14 @@ import Carbon.HIToolbox
 enum Access {
     static var trusted: Bool { AXIsProcessTrusted() }
 
-    /// Hiện hộp thoại của macOS mời bật quyền (chỉ hiện khi chưa có quyền).
-    static func prompt() {
-        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
-    }
-
-    static func openSettings() {
-        if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(u)
-        }
-    }
-
     @MainActor
     static func grant(collapseNotch: Bool = true) {
-        if collapseNotch { AppDelegate.shared?.controller.collapse() }
-        prompt()
-        openSettings()
+        PermissionCenter.shared.requestAccessibility(collapseNotch: collapseNotch)
     }
 
     @MainActor
     static func resetAndGrant(collapseNotch: Bool = true) {
-        if let id = Bundle.main.bundleIdentifier {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
-            p.arguments = ["reset", "Accessibility", id]
-            try? p.run()
-            p.waitUntilExit()
-        }
-        grant(collapseNotch: collapseNotch)
+        PermissionCenter.shared.resetAccessibilityAndPrompt(collapseNotch: collapseNotch)
     }
 
     @MainActor
@@ -52,6 +31,9 @@ enum Access {
 @MainActor
 enum Prompt {
     static func text(title: String, message: String, value: String, ok: String, selectBaseName: Bool = false) -> String? {
+        if let ctrl = AppDelegate.shared?.controller, ctrl.model.expanded {
+            ctrl.collapse(restoreFocus: false)
+        }
         let a = NSAlert()
         a.messageText = title
         a.informativeText = message
@@ -129,12 +111,12 @@ final class KeyboardLock {
 
     var locked: Bool { tap != nil }
 
-    /// Trả về false khi chưa có quyền Trợ năng (đã mời bật quyền).
+    /// Trả về false khi chưa có quyền Trợ năng (thu gọn tai thỏ và mở Cài đặt Trợ năng).
     @discardableResult
     func lock() -> Bool {
         guard !locked else { return true }
         guard Access.trusted else {
-            Access.prompt()
+            PermissionCenter.shared.requestAccessibility(collapseNotch: true)
             return false
         }
         let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged]
@@ -147,6 +129,7 @@ final class KeyboardLock {
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: t, enable: true)
         escTimes = []
+        model?.lockEscCount = 0
         AppDelegate.shared?.controller.collapse()
         model?.keyboardLockUntil = Date().addingTimeInterval(Self.minutes * 60)
         AppDelegate.shared?.controller.lockChanged()
@@ -170,6 +153,7 @@ final class KeyboardLock {
         tap = nil
         source = nil
         escTimes = []
+        model?.lockEscCount = 0
         guard model?.keyboardLockUntil != nil else { return }
         model?.keyboardLockUntil = nil
         AppDelegate.shared?.controller.lockChanged()
@@ -307,139 +291,5 @@ final class NetworkWatcher {
                 if Prefs.showNetwork { m.showTransient(.online, seconds: 2.5) }
             }
         }
-    }
-}
-
-// MARK: - Giao diện mục Công cụ
-
-struct ToolsView: View {
-    @ObservedObject var m: NotchModel
-    @ObservedObject private var power = PowerManager.shared
-    @ObservedObject private var settings = PowerSettings.shared
-    @State private var trusted = Access.trusted
-    @AppStorage("finderCutMove") private var finderCutMove = true
-
-    private let awakePresets: [Int] = [15, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 0]
-
-    var body: some View {
-        let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
-        LazyVGrid(columns: cols, spacing: 10) {
-            card(symbol: "eyedropper.halffull", tint: .pink, title: L("Lấy mã màu", "Color Picker"),
-                 detail: m.lastColor.map { L("Vừa lấy \($0) · đã chép", "Picked \($0) · copied") } ?? L("Bấm rồi chọn điểm bất kỳ trên màn hình", "Click, then pick any point on screen")) {
-                if let hex = m.lastColor, let c = ClipParse.color(hex) {
-                    RoundedRectangle(cornerRadius: 5).fill(Color(nsColor: c)).frame(width: 18, height: 18)
-                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.white.opacity(0.3)))
-                }
-                Button(L("Lấy màu", "Pick")) { ColorPick.start(m) }.buttonStyle(PillButton(prominent: true))
-            }
-            card(symbol: "scissors", tint: .mint, title: L("Di chuyển (⌘X/⌘V)", "Move (⌘X/⌘V)"),
-                 detail: trusted
-                    ? L("Finder: ⌘X cắt, ⌘V ở thư mục đích", "Finder: ⌘X to cut, ⌘V at target")
-                    : L("Cần quyền Trợ năng cho Finder", "Needs Accessibility for Finder")) {
-                if trusted {
-                    Button(finderCutMove ? L("Đang bật", "On") : L("Đang tắt", "Off")) {
-                        finderCutMove.toggle()
-                        FileCutMove.shared.refresh()
-                    }
-                    .buttonStyle(PillButton(prominent: finderCutMove))
-                } else {
-                    Button(L("Cấp quyền", "Grant")) { Access.grant() }.buttonStyle(PillButton(prominent: true))
-                }
-            }
-            card(symbol: "keyboard", tint: .indigo, title: L("Lau bàn phím", "Clean Keyboard"),
-                 detail: trusted ? L("Khoá phím \(Int(KeyboardLock.minutes)) phút. Esc 5 lần để mở sớm", "Locks keys for \(Int(KeyboardLock.minutes)) min. Press Esc 5 times to unlock early")
-                                 : L("Cần quyền Trợ năng để khoá phím", "Needs Accessibility access to lock keys")) {
-                if trusted {
-                    Button(L("Khoá phím", "Lock keys")) { KeyboardLock.shared.lock() }.buttonStyle(PillButton(prominent: true))
-                } else {
-                    Button(L("Cấp quyền", "Grant")) { Access.grant() }.buttonStyle(PillButton(prominent: true))
-                }
-            }
-            card(
-                symbol: power.isKeepAwakeActive ? "cup.and.saucer.fill" : "cup.and.saucer",
-                tint: .orange,
-                title: L("Giữ máy thức", "Keep Awake"),
-                detail: power.isKeepAwakeActive
-                    ? L("Bật · \(power.keepAwakeFormattedRemaining)", "On · \(power.keepAwakeFormattedRemaining)")
-                    : L("Ngăn máy tự ngủ", "Keep Mac awake"),
-                detailColor: power.isKeepAwakeActive ? .orange : .white.opacity(0.55)
-            ) {
-                HStack(spacing: 5) {
-                    Menu {
-                        ForEach(awakePresets, id: \.self) { mins in
-                            let dur: KeepAwakeDuration = mins == 0 ? .indefinite : .minutes(mins)
-                            Button {
-                                settings.keepAwakeDuration = dur
-                                if power.isKeepAwakeActive {
-                                    power.startKeepAwake(duration: dur)
-                                }
-                            } label: {
-                                HStack {
-                                    Text(dur.title)
-                                    if settings.keepAwakeDuration == dur {
-                                        Image(systemName: "checkmark")
-                                    }
-                                }
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 3) {
-                            Text(settings.keepAwakeDuration.shortBadge)
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .monospacedDigit()
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 8, weight: .bold))
-                                .opacity(0.75)
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .foregroundStyle(.white.opacity(0.92))
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .background(Capsule().fill(Color.white.opacity(0.14)))
-                    .fixedSize()
-                    .hoverPop(scale: 1.06)
-
-                    Button {
-                        power.toggleKeepAwake()
-                    } label: {
-                        Text(power.isKeepAwakeActive ? L("Dừng", "Stop") : L("Bật", "Start"))
-                    }
-                    .buttonStyle(PillButton(prominent: true, tint: power.isKeepAwakeActive ? Color(red: 0.9, green: 0.26, blue: 0.26) : Color.orange))
-                    .fixedSize()
-                }
-            }
-        }
-        .onAppear { trusted = Access.trusted }
-        .onReceive(DistributedNotificationCenter.default().publisher(for: NSNotification.Name("com.apple.accessibility.api"))) { _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                MainActor.assumeIsolated { trusted = Access.trusted }
-            }
-        }
-    }
-
-    private func card<Trailing: View>(symbol: String, tint: Color, title: String, detail: String,
-                                      detailColor: Color = .white.opacity(0.55),
-                                      @ViewBuilder trailing: () -> Trailing) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: symbol)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(tint)
-                .frame(width: 34, height: 34)
-                .background(Circle().fill(tint.opacity(0.16)))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                Text(detail).font(.system(size: 10.5)).foregroundStyle(detailColor).lineLimit(2)
-                    .monospacedDigit()
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 4)
-            trailing()
-        }
-        .padding(.horizontal, 12)
-        .frame(height: 76)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.07)))
-        .hoverCard(tint: tint)
     }
 }

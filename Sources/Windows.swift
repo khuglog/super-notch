@@ -1,4 +1,4 @@
-// Super Notch — mục Cửa sổ (⌃⇧9): chỉnh nhanh cửa sổ của app đang dùng (nửa, góc, ⅓, ⅔, phóng to, giữa,
+// Super Notch — mục Cửa sổ (trong tab Màn hình ⌃⇧8): chỉnh nhanh cửa sổ của app đang dùng (nửa, góc, ⅓, ⅔, phóng to, giữa,
 // sang màn hình kế bên) và xếp nhiều app cùng lúc (2 app, 3 app, 3 cột, 4 góc, xếp hết), giống menu
 // "Lấp đầy & sắp xếp" ở nút xanh của macOS nhưng bấm một lần là xong, chạy cả trên macOS 14.
 //
@@ -158,7 +158,7 @@ enum WindowSnap {
         guard Access.trusted else {
             if !didPromptThisRun {
                 didPromptThisRun = true
-                Access.prompt()
+                PermissionCenter.shared.promptAccessibilityOnly(collapseNotch: true)
             }
             m.flashToolStatus(L("Cần quyền Trợ năng (nếu đã bật, bấm Đặt lại quyền) · Cài đặt → Quyền riêng tư & Bảo mật → Trợ năng",
                                 "Needs Accessibility (if already on, click Reset access) · Settings → Privacy & Security → Accessibility"))
@@ -191,10 +191,14 @@ enum WindowSnap {
                 return
             }
             let a = axVisible(from), b = axVisible(screens[(i + 1) % screens.count])
-            // Giữ tỉ lệ vị trí và cỡ so với màn hình cũ.
+            guard a.width > 0, a.height > 0, b.width > 0, b.height > 0 else { return }
+            // Giữ tỉ lệ vị trí và cỡ so với màn hình cũ, kẹp gọn trong màn hình đích.
             let rx = (current.minX - a.minX) / a.width, ry = (current.minY - a.minY) / a.height
-            let w = min(current.width / a.width, 1) * b.width, h = min(current.height / a.height, 1) * b.height
-            target = CGRect(x: b.minX + max(rx, 0) * b.width, y: b.minY + max(ry, 0) * b.height, width: w, height: h).integral
+            let w = min(current.width / a.width, 1) * b.width
+            let h = min(current.height / a.height, 1) * b.height
+            let x = min(max(b.minX + rx * b.width, b.minX), max(b.minX, b.maxX - w))
+            let y = min(max(b.minY + ry * b.height, b.minY), max(b.minY, b.maxY - h))
+            target = CGRect(x: x, y: y, width: w, height: h).integral
         } else {
             guard let unit = layout.unit, let s = screen(for: current) else { return }
             target = place(unit, in: axVisible(s))
@@ -212,9 +216,15 @@ enum WindowSnap {
         }
         let limit = layout.count ?? 9
         var picked: [(AXUIElement, CGRect)] = []
+        var axCache: [pid_t: [AXUIElement]] = [:]
         for c in all where screen(for: c.bounds) == s {
+            let list = axCache[c.pid] ?? {
+                let fetched = axWindows(for: c.pid)
+                axCache[c.pid] = fetched
+                return fetched
+            }()
             // Tính theo cửa sổ, không theo app: 2 cửa sổ Finder là 2 ô. Cửa sổ trên cùng (dùng gần nhất) xếp trước.
-            guard let ax = axWindow(pid: c.pid, bounds: c.bounds), isStandard(ax), !bool(ax, "AXFullScreen") else { continue }
+            guard let ax = axWindow(pid: c.pid, bounds: c.bounds, cached: list), isStandard(ax), !bool(ax, "AXFullScreen") else { continue }
             // Hai cửa sổ chồng khít nhau có thể trỏ về cùng một cửa sổ: bỏ bản trùng.
             if picked.contains(where: { CFEqual($0.0, ax) }) { continue }
             picked.append((ax, c.bounds))
@@ -313,14 +323,20 @@ enum WindowSnap {
         return out
     }
 
-    /// Tìm cửa sổ Trợ năng khớp khung với cửa sổ trong danh sách.
-    private static func axWindow(pid: pid_t, bounds: CGRect) -> AXUIElement? {
+    /// Đọc danh sách cửa sổ Trợ năng của một PID.
+    private static func axWindows(for pid: pid_t) -> [AXUIElement] {
         let app = AXUIElementCreateApplication(pid)
         // App đang treo thì đừng để Super Notch chờ theo (mặc định chờ tới 6 giây).
         AXUIElementSetMessagingTimeout(app, 0.5)
         var v: CFTypeRef?
         guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &v) == .success,
-              let list = v as? [AXUIElement] else { return nil }
+              let list = v as? [AXUIElement] else { return [] }
+        return list
+    }
+
+    /// Tìm cửa sổ Trợ năng khớp khung với cửa sổ trong danh sách.
+    private static func axWindow(pid: pid_t, bounds: CGRect, cached: [AXUIElement]? = nil) -> AXUIElement? {
+        let list = cached ?? axWindows(for: pid)
         var best: AXUIElement?
         var bestD = CGFloat.infinity
         for w in list {
@@ -438,13 +454,13 @@ struct SnapTile<Label: View>: View {
     var body: some View {
         Button(action: action) {
             label()
-                .frame(width: width, height: 40)
+                .frame(width: width, height: 36)
                 .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(hovered ? 0.18 : 0.07)))
                 .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Tab.windows.tint.opacity(hovered ? 0.6 : 0), lineWidth: 1))
-                .scaleEffect(hovered ? 1.06 : 1)
+                .scaleEffect(hovered ? 1.02 : 1)
                 .contentShape(RoundedRectangle(cornerRadius: 9))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HoverPlain(scale: 1))
         .overlay(alignment: .top) {
             if hovered, let name {
                 HoverTag(text: name)
@@ -454,17 +470,19 @@ struct SnapTile<Label: View>: View {
             }
         }
         .zIndex(hovered ? 2 : 0)
-        .onHover { inside in withAnimation(.spring(response: 0.25, dampingFraction: 0.75)) { hovered = inside } }
+        .onHover { inside in withAnimation(HoverAnim.chrome) { hovered = inside } }
+        .onDisappear { hovered = false }
+        .accessibilityLabel(name ?? "")
     }
 }
 
 struct WindowsView: View {
     @ObservedObject var m: NotchModel
+    @ObservedObject private var perms = PermissionCenter.shared
     @State private var front = NSWorkspace.shared.frontmostApplication
-    @State private var trusted = Access.trusted
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 if let icon = front?.icon, front?.processIdentifier != getpid() {
                     Image(nsImage: icon).resizable().frame(width: 18, height: 18)
@@ -475,7 +493,7 @@ struct WindowsView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 6)
-                if !trusted {
+                if !perms.accessibilityTrusted {
                     Button(L("Cấp quyền", "Grant")) {
                         Access.grant()
                     }
@@ -484,6 +502,7 @@ struct WindowsView: View {
                         Access.resetAndGrant()
                     }
                     .buttonStyle(PillButton())
+                    .disabled(perms.isResettingAccessibility)
                     .help(L("Dùng khi bạn đã bật Super Notch trong Trợ năng nhưng app vẫn báo thiếu quyền (do cài bản mới)",
                             "Use if Super Notch is already enabled in Accessibility but still asks for permission after an update"))
                 }
@@ -516,18 +535,19 @@ struct WindowsView: View {
                         .zIndex(1)
                     }
                 }
-                Rectangle().fill(Color.white.opacity(0.1)).frame(width: 1, height: 104)
+                Rectangle().fill(Color.white.opacity(0.1)).frame(width: 1, height: 94)
                 VStack(alignment: .leading, spacing: 6) {
                     caption(L("Xếp nhiều cửa sổ", "Arrange several windows"))
                     ForEach([Array(MultiLayout.allCases.prefix(4)), Array(MultiLayout.allCases.dropFirst(4))], id: \.first) { row in
                         HStack(spacing: 5) {
                             ForEach(row) { l in
-                                SnapTile(name: nil, width: 66, action: { WindowSnap.arrange(l, model: m) }) {
+                                SnapTile(name: nil, width: 76, action: { WindowSnap.arrange(l, model: m) }) {
                                     VStack(spacing: 3) {
                                         TilesGlyph(slots: l.glyphSlots, width: 26, height: 17, tint: Tab.windows.tint)
                                         Text(l.title).font(.system(size: 9.5, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
                                             .foregroundStyle(.white.opacity(0.8))
                                     }
+                                    .padding(.horizontal, 4)
                                 }
                             }
                         }
@@ -537,22 +557,15 @@ struct WindowsView: View {
         }
         .onAppear {
             front = NSWorkspace.shared.frontmostApplication
-            trusted = Access.trusted
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)) { _ in
             front = NSWorkspace.shared.frontmostApplication
-            trusted = Access.trusted
-        }
-        .onReceive(DistributedNotificationCenter.default().publisher(for: NSNotification.Name("com.apple.accessibility.api"))) { _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                MainActor.assumeIsolated { trusted = Access.trusted }
-            }
         }
     }
 
     private var statusText: String {
         if let s = m.toolStatus { return s }
-        guard trusted else { return L("Cần quyền Trợ năng để chỉnh cửa sổ", "Needs Accessibility access to move windows") }
+        guard perms.accessibilityTrusted else { return L("Cần quyền Trợ năng để chỉnh cửa sổ", "Needs Accessibility access to move windows") }
         guard let f = front, f.processIdentifier != getpid() else { return L("Bấm vào app muốn chỉnh trước", "Click the app you want to adjust first") }
         return L("Đang chỉnh: \(f.localizedName ?? "")", "Adjusting: \(f.localizedName ?? "")")
     }

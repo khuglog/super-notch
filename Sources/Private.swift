@@ -9,7 +9,7 @@
 
 import AppKit
 import SwiftUI
-import LocalAuthentication
+@preconcurrency import LocalAuthentication
 import CryptoKit
 import Security
 import UniformTypeIdentifiers
@@ -28,6 +28,8 @@ final class PrivateVault {
     /// Số đếm bộ nhớ tạm lúc vừa chép một mục riêng tư: khoá lại mà bộ nhớ tạm vẫn là mục đó thì xoá đi.
     private var copiedChangeCount: Int?
     private var observers: [NSObjectProtocol] = []
+    private var unlockGeneration = 0
+    private var isUnlocking = false
 
     static let autoLockMinutes: Double = 3
 
@@ -54,7 +56,7 @@ final class PrivateVault {
     // MARK: Mở / khoá
 
     func unlock() {
-        guard let m = model, !m.privateUnlocked else { return }
+        guard let m = model, !m.privateUnlocked, !isUnlocking else { return }
         let ctx = LAContext()
         ctx.localizedFallbackTitle = L("Dùng mật khẩu máy", "Use Mac password")
         // Vân tay vừa quét xong thì dùng luôn cho khoá trong chip bảo mật, không hỏi lần hai.
@@ -64,6 +66,9 @@ final class PrivateVault {
             setStatus(L("Máy chưa đặt mật khẩu đăng nhập nên không khoá được", "This Mac has no login password, so Private can\'t be locked"))
             return
         }
+        isUnlocking = true
+        unlockGeneration += 1
+        let gen = unlockGeneration
         m.privateStatus = nil
         // Chỉ một bước: vân tay (Touch ID), không có hoặc không đọc được thì mật khẩu máy. Không đụng tới Keychain.
         ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: L("mở Bộ nhớ tạm riêng tư", "open the private clipboard")) { ok, error in
@@ -71,8 +76,13 @@ final class PrivateVault {
             let box = ContextBox(ctx)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    if ok { PrivateVault.shared.didUnlock(box.ctx) }
-                    else if !cancelled { PrivateVault.shared.setStatus(L("Chưa mở được, thử lại nha", "Couldn\'t unlock, please try again")) }
+                    guard PrivateVault.shared.unlockGeneration == gen else { return }
+                    if ok {
+                        PrivateVault.shared.didUnlock(box.ctx, generation: gen)
+                    } else {
+                        PrivateVault.shared.isUnlocking = false
+                        if !cancelled { PrivateVault.shared.setStatus(L("Chưa mở được, thử lại nha", "Couldn\'t unlock, please try again")) }
+                    }
                 }
             }
         }
@@ -87,22 +97,24 @@ final class PrivateVault {
         DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: w)
     }
 
-    private func didUnlock(_ ctx: LAContext) {
+    private func didUnlock(_ ctx: LAContext, generation: Int) {
         // Giải mã ở luồng nền (mỗi mục một phép tính trong chip bảo mật), xong mới đưa lên giao diện.
         let meta = Self.meta()
         let files = Self.itemFiles()
         let box = ContextBox(ctx)
         DispatchQueue.global(qos: .userInitiated).async {
             let (plains, failed) = PrivateVault.decryptAll(box.ctx, meta: meta, files: files)
-            let out = PlainBox(plains)
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { PrivateVault.shared.finishUnlock(out.v, failed: failed) }
+                MainActor.assumeIsolated {
+                    PrivateVault.shared.finishUnlock(plains, failed: failed, generation: generation)
+                }
             }
         }
     }
 
-    private func finishUnlock(_ plains: [Data], failed: Int) {
-        guard let m = model else { return }
+    private func finishUnlock(_ plains: [Data], failed: Int, generation: Int) {
+        isUnlocking = false
+        guard unlockGeneration == generation, let m = model else { return }
         var bad = failed
         var list: [ClipItem] = []
         for d in plains {
@@ -131,12 +143,23 @@ final class PrivateVault {
 
     func lock() {
         lockWork?.cancel()
-        guard let m = model, m.privateUnlocked else { return }
-        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
-            m.privateUnlocked = false
-            m.privateClips = []
+        unlockGeneration += 1
+        isUnlocking = false
+        guard let m = model else { return }
+        if m.privateUnlocked {
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+                m.privateUnlocked = false
+                m.privateClips = []
+            }
+            if m.clipFilter == .vault {
+                m.clipSelection = nil
+                m.clipMulti = []
+                m.clipAnchor = nil
+            }
+        } else if m.clipFilter == .vault {
+            m.clipMulti = []
+            m.clipAnchor = nil
         }
-        if m.clipFilter == .vault { m.clipSelection = nil }
         m.privateStatus = nil
         // Mục riêng tư vừa chép mà vẫn nằm trong bộ nhớ tạm thì xoá đi, khoá rồi không dán ra được nữa.
         let pb = NSPasteboard.general
@@ -372,11 +395,6 @@ final class PrivateVault {
     }
 }
 
-private final class PlainBox: @unchecked Sendable {
-    let v: [Data]
-    init(_ v: [Data]) { self.v = v }
-}
-
 private final class ContextBox: @unchecked Sendable {
     let ctx: LAContext
     init(_ c: LAContext) { ctx = c }
@@ -459,8 +477,9 @@ struct VaultLockButton: View {
         Button { PrivateVault.shared.lock() } label: {
             HStack(spacing: 4) {
                 Image(systemName: "lock.fill").font(.system(size: 10, weight: .bold))
-                Text(L("Khoá", "Lock")).font(.system(size: 10.5, weight: .semibold))
+                Text(L("Khoá", "Lock")).font(.system(size: 10.5, weight: .semibold)).lineLimit(1)
             }
+            .fixedSize()
             .padding(.horizontal, 9)
             .frame(height: 26)
             .background(Capsule().fill(Color.white.opacity(0.12)))

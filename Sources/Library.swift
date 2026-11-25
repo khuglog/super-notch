@@ -77,9 +77,10 @@ struct ShelfChips: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: symbol).font(.system(size: 9.5, weight: .semibold))
-                Text(title).font(.system(size: 11, weight: .semibold))
+                Text(title).font(.system(size: 11, weight: .semibold)).lineLimit(1)
                 Text("\(count)").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(.white.opacity(on ? 0.75 : 0.45))
             }
+            .fixedSize()
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
             .background(Capsule().fill(on ? Color.white.opacity(0.24) : Color.white.opacity(0.07)))
@@ -140,6 +141,7 @@ enum ShelfRename {
             if m.shelfSelection.remove(u) != nil { m.shelfSelection.insert(dest) }
             if m.shelfAnchor == u { m.shelfAnchor = dest }
             m.saveShelfNow()
+            FileInfo.forget()
             m.flashShelfStatus(L("Đã đổi tên thành \(clean)", "Renamed to \(clean)"))
         } catch {
             m.flashShelfStatus(L("Không đổi tên được: \(error.localizedDescription)", "Couldn\'t rename: \(error.localizedDescription)"))
@@ -156,12 +158,7 @@ struct ShelfFrameKey: PreferenceKey {
 }
 
 /// Trạng thái khung chọn, dùng chung giữa chỗ trống ở hàng trên và chỗ trống trong hàng thẻ.
-@MainActor
-final class MarqueeState: ObservableObject {
-    @Published var rect: CGRect?
-    var base: Set<URL> = []
-    var frames: [URL: CGRect] = [:]
-}
+typealias MarqueeState = SelectionMarqueeState<URL>
 
 /// Kéo khung ở chỗ trống để chọn nhiều file; giữ ⌘ hoặc ⇧ thì cộng thêm vào vùng chọn cũ.
 /// Bấm chỗ trống (không kéo) thì bỏ chọn. `root` = vùng ngoài cùng: đặt hệ toạ độ, vẽ khung, gom vị trí thẻ.
@@ -170,57 +167,21 @@ struct ShelfMarquee: ViewModifier {
     let space: String
     @ObservedObject var state: MarqueeState
     var root = true
-    /// Nới vùng bắt kéo khung ra ngoài khung của view (lề của tai thỏ quanh nội dung), để kéo từ sát mép cũng được.
     var outset = EdgeInsets()
 
     func body(content: Content) -> some View {
-        let caught = content.background(
-            Color.white.opacity(0.001)
-                .contentShape(Rectangle())
-                .gesture(drag)
-                .padding(EdgeInsets(top: -outset.top, leading: -outset.leading,
-                                    bottom: -outset.bottom, trailing: -outset.trailing))
+        content.modifier(
+            MarqueeSelectModifier<URL, ShelfFrameKey>(
+                space: space,
+                state: state,
+                root: root,
+                outset: outset,
+                selection: $m.shelfSelection,
+                marqueeActive: $m.marqueeActive,
+                canBegin: { true },
+                snapshotVisibleIDs: { Set(m.visibleShelf) }
+            )
         )
-        if root {
-            caught
-                .overlay(alignment: .topLeading) {
-                    if let r = state.rect, r.width > 2 || r.height > 2 {
-                        RoundedRectangle(cornerRadius: 4)
-                            .fill(Color.accentColor.opacity(0.18))
-                            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.accentColor.opacity(0.85), lineWidth: 1))
-                            .frame(width: r.width, height: r.height)
-                            .offset(x: r.minX, y: r.minY)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .coordinateSpace(name: space)
-                .onPreferenceChange(ShelfFrameKey.self) { f in state.frames = f }
-        } else {
-            caught
-        }
-    }
-
-    private var drag: some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .named(space))
-            .onChanged { v in
-                if state.rect == nil {
-                    let mods = NSEvent.modifierFlags
-                    state.base = mods.contains(.command) || mods.contains(.shift) ? m.shelfSelection : []
-                    m.marqueeActive = true
-                }
-                let r = CGRect(x: min(v.startLocation.x, v.location.x), y: min(v.startLocation.y, v.location.y),
-                               width: abs(v.location.x - v.startLocation.x), height: abs(v.location.y - v.startLocation.y))
-                state.rect = r
-                var sel = state.base
-                if r.width > 2 || r.height > 2 {
-                    for (u, f) in state.frames where f.intersects(r) && m.shelf.contains(u) { sel.insert(u) }
-                }
-                if sel != m.shelfSelection { m.shelfSelection = sel }
-            }
-            .onEnded { _ in
-                state.rect = nil
-                m.marqueeActive = false
-            }
     }
 }
 
@@ -239,7 +200,8 @@ enum FileInfo {
     static func info(_ u: URL) -> Entry {
         let now = Date()
         if let e = cache[u], now.timeIntervalSince(e.at) < 3 { return e }
-        let e = Entry(exists: FileManager.default.fileExists(atPath: u.path), size: size(u), kind: ShelfKind.of(u), at: now)
+        let (exists, sizeText) = inspectFile(u)
+        let e = Entry(exists: exists, size: sizeText, kind: ShelfKind.of(u), at: now)
         if cache.count > 400 { cache.removeAll() }
         cache[u] = e
         return e
@@ -249,11 +211,18 @@ enum FileInfo {
     static func forget() { cache.removeAll() }
 
     static func size(_ u: URL) -> String {
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: u.path, isDirectory: &isDir) else { return L("Không còn", "Missing") }
-        if isDir.boolValue { return L("Thư mục", "Folders") }
-        let n = (try? FileManager.default.attributesOfItem(atPath: u.path)[.size] as? Int64) ?? 0
-        return ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
+        inspectFile(u).size
+    }
+
+    private static func inspectFile(_ u: URL) -> (exists: Bool, size: String) {
+        guard let vals = try? u.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey]) else {
+            return (false, L("Không còn", "Missing"))
+        }
+        if vals.isDirectory == true {
+            return (true, L("Thư mục", "Folders"))
+        }
+        let n = Int64(vals.fileSize ?? 0)
+        return (true, ByteCountFormatter.string(fromByteCount: n, countStyle: .file))
     }
 }
 
@@ -516,17 +485,11 @@ struct LibraryView: View {
                 if !targets.isEmpty {
                     Button("AirDrop") { Actions.airDrop(targets) }.buttonStyle(PillButton(prominent: true))
                     Button(L("Sao chép", "Copy")) { Actions.copyFiles(targets) }.buttonStyle(PillButton())
-                    Menu {
+                    NotchPillMenu(title: L("Xử lý", "Process")) {
                         ForEach(ShelfTools.ops(for: targets), id: \.self) { op in
                             Button(op.title) { ShelfTools.run(op, on: targets, m: m) }
                         }
-                    } label: {
-                        Text(L("Xử lý", "Process")).font(.system(size: 11, weight: .semibold))
                     }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(Capsule().fill(Color.white.opacity(0.12)))
                     .disabled(m.shelfBusy)
                     if sel.isEmpty {
                         Button(L("Xoá kệ", "Clear Shelf")) { m.clearShelf() }.buttonStyle(PillButton())
@@ -559,13 +522,33 @@ final class LibraryPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
     override func cancelOperation(_ sender: Any?) {
-        MainActor.assumeIsolated { LibraryWindow.shared.close() }
+        MainActor.assumeIsolated {
+            if let m = model {
+                if m.libraryTab == .clipboard && !m.clipMulti.isEmpty {
+                    ClipSelect.clear(m)
+                    return
+                }
+                if m.libraryTab == .shelf && !m.shelfSelection.isEmpty {
+                    m.shelfSelection = []
+                    return
+                }
+            }
+            LibraryWindow.shared.close()
+        }
     }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let handled = MainActor.assumeIsolated { () -> Bool in
-            guard let m = model, m.libraryTab == .shelf, !(firstResponder is NSTextView) else { return false }
+            guard let m = model, !(firstResponder is NSTextView) else { return false }
             let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
             guard mods == .command, let ch = event.charactersIgnoringModifiers?.lowercased() else { return false }
+            if m.libraryTab == .clipboard {
+                if ch == "a" {
+                    ClipSelect.selectAll(m)
+                    return true
+                }
+                return false
+            }
+            guard m.libraryTab == .shelf else { return false }
             switch ch {
             case "a":
                 m.shelfSelection = Set(m.visibleShelf)
@@ -603,6 +586,10 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
 
     var isFrontmost: Bool { panel?.isVisible == true && !closing }
 
+    func lowerLevel() {
+        panel?.level = .normal
+    }
+
     func show(_ m: NotchModel) {
         if panel == nil {
             // Có ba nút đỏ / vàng / xanh như cửa sổ thường (và ⌘W để đóng), thanh tiêu đề trong suốt
@@ -633,10 +620,11 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
         } else if let p = panel, p.contentView == nil {
             // Lần đóng trước đã bỏ giao diện cho nhẹ máy: dựng lại (tự chạy hiệu ứng mở).
             p.contentView = Self.makeHost(m)
-        } else if panel?.isVisible == false {
+        } else if closing || panel?.isVisible == false {
             NotificationCenter.default.post(name: .rinLibraryWillOpen, object: nil)
         }
         closing = false
+        panel?.level = .floating
         panel?.orderFrontRegardless()
         panel?.makeKey()
     }
@@ -653,7 +641,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
         guard let f = screen?.visibleFrame else { return }
-        let w = min(max(f.width * 0.7, 760), 1280), h = min(max(f.height * 0.75, 480), 860)
+        let w = min(max(f.width * 0.7, 820), 1280), h = min(max(f.height * 0.75, 480), 860)
         p.setFrame(CGRect(x: f.midX - w / 2, y: f.midY - h / 2, width: w, height: h), display: false)
     }
 

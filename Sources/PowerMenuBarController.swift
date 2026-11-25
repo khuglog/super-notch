@@ -6,6 +6,12 @@ import SwiftUI
 
 @MainActor
 final class PowerMenuBarController: NSObject, NSPopoverDelegate {
+    private struct PinnedDeviceSignature: Equatable {
+        let id: String
+        let formattedPercentage: String
+        let resolvedSymbol: String
+    }
+
     private struct RenderSignature: Equatable {
         let percentage: Int
         let isCharging: Bool
@@ -13,7 +19,7 @@ final class PowerMenuBarController: NSObject, NSPopoverDelegate {
         let isFullyCharged: Bool
         let adapterWatts: Int?
         let timeRemainingMinutes: Int?
-        let pinnedDevices: [BluetoothDeviceBattery]
+        let pinnedDevices: [PinnedDeviceSignature]
         let style: MenuBarIconStyle
         let displayMode: MenuBarDisplayMode
         let colorMode: MenuBarColorMode
@@ -151,7 +157,6 @@ final class PowerMenuBarController: NSObject, NSPopoverDelegate {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 150_000_000)
-                guard !Task.isCancelled else { return }
                 self?.updateStatusItemIcon()
             }
         }
@@ -223,7 +228,13 @@ final class PowerMenuBarController: NSObject, NSPopoverDelegate {
             isFullyCharged: battery.isFullyCharged,
             adapterWatts: battery.adapterWatts,
             timeRemainingMinutes: battery.timeRemainingMinutes,
-            pinnedDevices: pinned,
+            pinnedDevices: pinned.map {
+                PinnedDeviceSignature(
+                    id: $0.id,
+                    formattedPercentage: $0.formattedPercentage,
+                    resolvedSymbol: $0.resolvedSymbol
+                )
+            },
             style: settings.menuBarIconStyle,
             displayMode: settings.menuBarDisplayMode,
             colorMode: settings.menuBarColorMode,
@@ -328,12 +339,7 @@ struct PowerMenuBarIconView: View {
     }
 
     private var timeRemainingText: String {
-        guard let mins = battery.timeRemainingMinutes, mins > 0, mins < 60 * 48 else {
-            return battery.isFullyCharged ? L("Đầy", "Full") : "--"
-        }
-        let h = mins / 60
-        let m = mins % 60
-        return h > 0 ? "\(h)h \(m)m" : "\(m)m"
+        battery.formattedTimeRemaining ?? (battery.isFullyCharged ? L("Đầy", "Full") : "--")
     }
 
     var body: some View {
@@ -573,7 +579,7 @@ struct PowerMenuBarPopoverView: View {
             actionMenuCard
         }
         .padding(12)
-        .frame(width: 316)
+        .frame(width: 328)
         .background(.regularMaterial)
         .onAppear {
             sliderIndex = Double(awakePresets.firstIndex(of: settings.keepAwakeDurationMinutes) ?? 3)
@@ -640,23 +646,23 @@ struct PowerMenuBarPopoverView: View {
                     .foregroundStyle(.green)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.green.opacity(0.12)))
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(WindowRowButtonStyle(cornerRadius: 7))
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.green.opacity(0.12)))
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             } else if let ov = power.chargeOverride, ov.isActive {
                 HStack(spacing: 6) {
                     Image(systemName: "bolt.circle.fill").font(.system(size: 12, weight: .semibold)).foregroundStyle(.orange)
                     Text(L("Đang tạm vượt giới hạn \(ov.previousLimitPercentage)%", "Temporarily overriding \(ov.previousLimitPercentage)% limit"))
                         .font(.system(size: 11, weight: .medium))
+                        .monospacedDigit()
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
                     Button(L("Khôi phục", "Restore")) {
                         power.cancelTemporaryChargeOverride()
                     }
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(.orange)
-                    .buttonStyle(.plain)
+                    .glassButton()
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
@@ -679,11 +685,11 @@ struct PowerMenuBarPopoverView: View {
                     Image(systemName: isBatteryInfoExpanded ? "chevron.up" : "chevron.down")
                         .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .buttonStyle(WindowRowButtonStyle(cornerRadius: 0))
 
             if isBatteryInfoExpanded {
                 Divider().padding(.horizontal, 12)
@@ -703,6 +709,7 @@ struct PowerMenuBarPopoverView: View {
             }
         }
         .background(cardBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private var expandableEnergyAppsCard: some View {
@@ -720,11 +727,11 @@ struct PowerMenuBarPopoverView: View {
                     Image(systemName: isEnergyAppsExpanded ? "chevron.up" : "chevron.down")
                         .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .buttonStyle(WindowRowButtonStyle(cornerRadius: 0))
 
             if isEnergyAppsExpanded {
                 Divider().padding(.horizontal, 12)
@@ -755,27 +762,38 @@ struct PowerMenuBarPopoverView: View {
             }
         }
         .background(cardBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private var connectedDevicesCard: some View {
         let devices = power.visiblePopoverDevices
         return VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "airpodspro").foregroundStyle(.secondary)
-                Text(L("Thiết bị đã kết nối", "Connected Devices")).font(.system(size: 13, weight: .medium))
-                Spacer()
-                Button { power.refreshBluetooth() } label: {
-                    Image(systemName: "arrow.clockwise").font(.system(size: 11)).foregroundStyle(.secondary)
-                }.buttonStyle(.plain)
+            HStack(spacing: 0) {
                 Button {
                     withAnimation(.easeInOut(duration: 0.18)) { isDevicesExpanded.toggle() }
                 } label: {
-                    Image(systemName: isDevicesExpanded ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                }.buttonStyle(.plain)
+                    HStack(spacing: 8) {
+                        Image(systemName: "airpodspro").foregroundStyle(.secondary)
+                        Text(L("Thiết bị đã kết nối", "Connected Devices")).font(.system(size: 13, weight: .medium))
+                        Spacer()
+                        Image(systemName: isDevicesExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                    }
+                    .padding(.leading, 12)
+                    .padding(.trailing, 6)
+                    .padding(.vertical, 10)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(WindowRowButtonStyle(cornerRadius: 0))
+                .help(isDevicesExpanded ? L("Thu gọn danh sách thiết bị", "Collapse devices") : L("Mở rộng danh sách thiết bị", "Expand devices"))
+
+                Button { power.refreshBluetooth() } label: {
+                    Image(systemName: "arrow.clockwise").font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                .buttonStyle(WindowIconButtonStyle(size: 22))
+                .help(L("Làm mới thiết bị Bluetooth", "Refresh Bluetooth devices"))
+                .padding(.trailing, 8)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
 
             if isDevicesExpanded {
                 Divider().padding(.horizontal, 12)
@@ -788,7 +806,7 @@ struct PowerMenuBarPopoverView: View {
                             settings.showBluetoothInPopover = true
                             power.refreshBluetooth()
                         }
-                        .font(.caption.weight(.semibold)).buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                        .glassButton()
                     }
                     .padding(12)
                 } else if devices.isEmpty {
@@ -800,7 +818,7 @@ struct PowerMenuBarPopoverView: View {
                             onDismiss?()
                             AppDelegate.shared?.showSettings(section: .devices)
                         }
-                        .font(.caption.weight(.semibold)).buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                        .glassButton()
                     }
                     .padding(12)
                 } else {
@@ -812,6 +830,7 @@ struct PowerMenuBarPopoverView: View {
             }
         }
         .background(cardBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private func deviceRow(_ device: BluetoothDeviceBattery) -> some View {
@@ -823,7 +842,7 @@ struct PowerMenuBarPopoverView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(device.name).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
                     if let sub = device.subBatterySummary {
-                        Text(sub).font(.system(size: 10)).foregroundStyle(.secondary)
+                        Text(sub).font(.system(size: 10)).monospacedDigit().foregroundStyle(.secondary)
                     }
                 }
                 Spacer()
@@ -853,7 +872,7 @@ struct PowerMenuBarPopoverView: View {
                 Image(systemName: power.isKeepAwakeActive ? "cup.and.saucer.fill" : "cup.and.saucer")
                     .foregroundStyle(power.isKeepAwakeActive ? .orange : .primary.opacity(0.75))
                     .frame(width: 18)
-                Text(L("Giữ máy thức", "Keep Awake")).font(.system(size: 13, weight: .medium))
+                Text(L("Giữ máy thức", "Keep Awake")).font(.system(size: 13, weight: .medium)).lineLimit(1)
                 Spacer(minLength: 4)
                 keepAwakeBadge
                 Button {
@@ -864,17 +883,17 @@ struct PowerMenuBarPopoverView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: power.isKeepAwakeActive ? "stop.fill" : "play.fill").font(.system(size: 8.5, weight: .bold))
-                        Text(power.isKeepAwakeActive ? L("Dừng", "Stop") : L("Bắt đầu", "Start")).font(.system(size: 11, weight: .semibold))
+                        Text(power.isKeepAwakeActive ? L("Dừng", "Stop") : L("Bắt đầu", "Start"))
+                            .font(.system(size: 11, weight: .semibold))
+                            .lineLimit(1)
                     }
-                    .foregroundStyle(power.isKeepAwakeActive ? Color.red : Color.orange)
-                    .padding(.horizontal, 9).padding(.vertical, 4)
-                    .background(Capsule().fill(power.isKeepAwakeActive ? Color.red.opacity(0.13) : Color.orange.opacity(0.14)))
+                    .fixedSize()
                 }
-                .buttonStyle(.plain)
+                .glassButton()
             }
 
             HStack(spacing: 8) {
-                Text(L("15p", "15m")).font(.system(size: 10, weight: .medium, design: .rounded)).foregroundStyle(.secondary)
+                Text(L("15p", "15m")).font(.system(size: 10, weight: .medium, design: .rounded)).monospacedDigit().foregroundStyle(.secondary)
                 Slider(value: $sliderIndex, in: 0...Double(awakePresets.count - 1), step: 1) { editing in
                     isDraggingSlider = editing
                     if !editing {
@@ -913,6 +932,8 @@ struct PowerMenuBarPopoverView: View {
         Text(text)
             .font(.system(size: 11, weight: .semibold, design: .rounded))
             .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
             .foregroundStyle(tint)
             .padding(.horizontal, 7).padding(.vertical, 2)
             .background(Capsule().fill(active ? Color.orange.opacity(0.14) : Color.primary.opacity(0.07)))
@@ -963,15 +984,16 @@ struct PowerMenuBarPopoverView: View {
                     Image(systemName: "power").foregroundStyle(.red).frame(width: 18)
                     Text(L("Thoát Super Notch", "Quit Super Notch")).font(.system(size: 13, weight: .medium))
                     Spacer()
-                    Text("v\(AppInfo.version)").font(.caption2).foregroundStyle(.secondary)
+                    Text("v\(AppInfo.version)").font(.caption2).monospacedDigit().foregroundStyle(.secondary)
                 }
                 .contentShape(Rectangle())
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(WindowRowButtonStyle(cornerRadius: 0))
         }
         .background(cardBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private func actionRow(icon: String, title: String, showChevron: Bool, action: @escaping () -> Void) -> some View {
@@ -988,7 +1010,7 @@ struct PowerMenuBarPopoverView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(WindowRowButtonStyle(cornerRadius: 0))
     }
 
     private func infoRow(_ label: String, value: String) -> some View {

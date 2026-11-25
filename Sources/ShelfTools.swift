@@ -30,8 +30,6 @@ enum ShelfOp: Hashable, Sendable {
         }
     }
 
-    var needsImage: Bool { self != .zip && self != .pdf }
-
     static let imageOps: [ShelfOp] = [
         .convert(UTType.jpeg.identifier), .convert(UTType.png.identifier), .convert(UTType.heic.identifier),
         .compress, .resize(3840), .resize(1920), .resize(1280), .half, .removeBackground,
@@ -41,18 +39,21 @@ enum ShelfOp: Hashable, Sendable {
 enum ShelfError: Error { case cannotRead, cannotWrite, noSubject, unsupported }
 
 enum ShelfTools {
+    private static let ciContext = CIContext()
+
     // MARK: Chạy (luồng nền) và báo kết quả lên kệ
 
     @MainActor
     static func run(_ op: ShelfOp, on urls: [URL], m: NotchModel) {
         let files = urls.filter { FileManager.default.fileExists(atPath: $0.path) }
-        guard !files.isEmpty else { return }
+        guard !files.isEmpty, !m.shelfBusy else { return }
         m.shelfStatus = L("Đang xử lý…", "Processing…")
         m.shelfBusy = true
         Task.detached(priority: .userInitiated) {
             let r = ShelfTools.work(op, files)
             await MainActor.run {
                 m.shelfBusy = false
+                FileInfo.forget()
                 if !r.outputs.isEmpty {
                     m.addToShelf(r.outputs)
                     m.shelfSelection = Set(r.outputs)
@@ -97,8 +98,6 @@ enum ShelfTools {
                 outs.append(out)
                 before += fileSize(u)
                 after += fileSize(out)
-            } catch ShelfError.noSubject {
-                failed += 1
             } catch {
                 failed += 1
             }
@@ -219,7 +218,7 @@ enum ShelfTools {
         guard let obs = req.results?.first, !obs.allInstances.isEmpty else { throw ShelfError.noSubject }
         let buffer = try obs.generateMaskedImage(ofInstances: obs.allInstances, from: handler, croppedToInstancesExtent: false)
         let ci = CIImage(cvPixelBuffer: buffer)
-        guard let out = CIContext().createCGImage(ci, from: ci.extent) else { throw ShelfError.cannotWrite }
+        guard let out = Self.ciContext.createCGImage(ci, from: ci.extent) else { throw ShelfError.cannotWrite }
         return out
     }
 
@@ -275,6 +274,7 @@ enum ShelfTools {
         // Hai file trùng tên ở hai thư mục khác nhau: đặt lối tắt tên riêng trong thư mục tạm,
         // không thì file sau đè file trước trong file nén.
         let names = files.map(\.lastPathComponent)
+        var usedSymlink = false
         if Set(names).count != names.count {
             let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("supernotch-zip-\(UUID().uuidString)")
             do { try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true) } catch { return ([], L("Không nén được", "Couldn\'t compress")) }
@@ -291,9 +291,17 @@ enum ShelfTools {
                     i += 1
                 }
                 used.insert(name)
-                let link = tmp.appendingPathComponent(name)
-                do { try FileManager.default.createSymbolicLink(at: link, withDestinationURL: f) } catch { return ([], L("Không nén được", "Couldn\'t compress")) }
-                links.append(link)
+                let staged = tmp.appendingPathComponent(name)
+                let isDir = (try? f.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+                if !isDir, (try? FileManager.default.linkItem(at: f, to: staged)) != nil {
+                    links.append(staged)
+                } else if (try? FileManager.default.copyItem(at: f, to: staged)) != nil {
+                    links.append(staged)
+                } else {
+                    do { try FileManager.default.createSymbolicLink(at: staged, withDestinationURL: f) } catch { return ([], L("Không nén được", "Couldn\'t compress")) }
+                    usedSymlink = true
+                    links.append(staged)
+                }
             }
             groups = [(tmp.path, links)]
         }
@@ -301,8 +309,8 @@ enum ShelfTools {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
             p.currentDirectoryURL = URL(fileURLWithPath: dir)
-            // "./tên" để tên bắt đầu bằng "-" không bị hiểu là tuỳ chọn. Thư mục tạm thì phải đi theo lối tắt (bỏ -y).
-            let follow = staging == nil ? ["-y"] : []
+            // "./tên" để tên bắt đầu bằng "-" không bị hiểu là tuỳ chọn. Chỉ bỏ -y khi buộc phải dùng symlink qua ổ đĩa khác.
+            let follow = (staging == nil || !usedSymlink) ? ["-y"] : []
             p.arguments = ["-r", "-q"] + follow + [out.path] + items.map { "./" + $0.lastPathComponent }
                 + ["-x", "*.DS_Store", "-x", "*/__MACOSX/*"]
             p.standardOutput = FileHandle.nullDevice

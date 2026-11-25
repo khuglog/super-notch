@@ -30,16 +30,21 @@ enum Selection {
         return (s, settable.boolValue ? el : nil)
     }
 
+    private static var fallbackSeq = 0
+
     /// App không cho đọc qua Trợ năng (Chrome, app Electron…): bấm ⌘C giúp rồi trả bộ nhớ tạm như cũ.
     static func copyFallback(_ done: @escaping @MainActor (String?) -> Void) {
         let pb = NSPasteboard.general
         let saved = snapshot(pb)
         let before = pb.changeCount
+        fallbackSeq += 1
+        let seq = fallbackSeq
         ClipboardWatcher.shared?.pause(seconds: 3)
         // Đợi buông ⌃⇧ của phím Dịch nhanh, không thì app nhận thành ⌃⇧C.
         waitForModifiersUp(tries: 30) {
+            guard seq == fallbackSeq else { done(nil); return }
             postKey(kVK_ANSI_C, flags: .maskCommand)
-            poll(pb, before: before, saved: saved, tries: 24, done: done)
+            poll(pb, before: before, saved: saved, seq: seq, tries: 24, done: done)
         }
     }
 
@@ -54,22 +59,28 @@ enum Selection {
 
     /// Hỏi bộ nhớ tạm mỗi 50 ms, tối đa khoảng 1,2 giây (app chậm như Chrome, Electron chép trễ).
     private static func poll(_ pb: NSPasteboard, before: Int, saved: [[NSPasteboard.PasteboardType: Data]],
-                             tries: Int, done: @escaping @MainActor (String?) -> Void) {
+                             seq: Int, tries: Int, done: @escaping @MainActor (String?) -> Void) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
             MainActor.assumeIsolated {
-                if pb.changeCount != before {
+                guard seq == fallbackSeq else { done(nil); return }
+                let cur = pb.changeCount
+                if cur != before {
                     let text = pb.string(forType: .string)
-                    restore(pb, saved)
-                    ClipboardWatcher.shared?.ignore(pb.changeCount)
+                    if pb.changeCount == cur {
+                        restore(pb, saved)
+                        ClipboardWatcher.shared?.ignore(pb.changeCount)
+                    }
                     done(text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? text : nil)
                 } else if tries > 0 {
-                    poll(pb, before: before, saved: saved, tries: tries - 1, done: done)
+                    poll(pb, before: before, saved: saved, seq: seq, tries: tries - 1, done: done)
                 } else {
                     done(nil)
-                    // Phòng app chép quá trễ: vẫn trả bộ nhớ tạm cũ nếu nó đổi trong 1,5 giây sau đó.
+                    // Phòng app chép quá trễ: vẫn trả bộ nhớ tạm cũ nếu nó đổi ngay sau đó (và chưa có copy mới nào khác).
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                         MainActor.assumeIsolated {
-                            guard pb.changeCount != before else { return }
+                            guard seq == fallbackSeq else { return }
+                            let lateCount = pb.changeCount
+                            guard lateCount != before, lateCount == before + 1 else { return }
                             restore(pb, saved)
                             ClipboardWatcher.shared?.ignore(pb.changeCount)
                         }
@@ -80,11 +91,26 @@ enum Selection {
     }
 
     static func snapshot(_ pb: NSPasteboard) -> [[NSPasteboard.PasteboardType: Data]] {
-        (pb.pasteboardItems ?? []).map { item in
+        let maxTotal = 25 * 1024 * 1024
+        var total = 0
+        var out: [[NSPasteboard.PasteboardType: Data]] = []
+        for item in pb.pasteboardItems ?? [] {
             var d: [NSPasteboard.PasteboardType: Data] = [:]
-            for t in item.types { if let data = item.data(forType: t) { d[t] = data } }
-            return d
+            var hasPNG = false
+            for t in item.types {
+                if t.rawValue.hasPrefix("dyn.") { continue }
+                if t == .png { hasPNG = true }
+            }
+            for t in item.types {
+                if t.rawValue.hasPrefix("dyn.") { continue }
+                if hasPNG && t == .tiff { continue }
+                guard let data = item.data(forType: t), total + data.count <= maxTotal else { continue }
+                total += data.count
+                d[t] = data
+            }
+            if !d.isEmpty { out.append(d) }
         }
+        return out
     }
 
     static func restore(_ pb: NSPasteboard, _ snap: [[NSPasteboard.PasteboardType: Data]]) {
@@ -133,7 +159,7 @@ struct TargetLanguage: Identifiable, Hashable {
     static func name(_ code: String?) -> String {
         guard let code else { return L("Tự nhận", "Detect") }
         if let t = all.first(where: { $0.code == code }), code != "auto" { return t.name }
-        return Locale(identifier: "vi").localizedString(forIdentifier: code)?.capitalized ?? code
+        return Locale(identifier: appIsVietnamese ? "vi" : "en").localizedString(forIdentifier: code)?.capitalized ?? code
     }
 }
 
@@ -234,6 +260,8 @@ final class TranslateModel: ObservableObject {
     func translate() {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else {
+            busy = false
+            requestID += 1
             output = ""
             return
         }
@@ -247,6 +275,8 @@ final class TranslateModel: ObservableObject {
             targetCode = target
         }
         if detected == targetCode {
+            busy = false
+            requestID += 1
             output = text
             status = L("Đoạn này đã là \(TargetLanguage.name(targetCode)), chọn ngôn ngữ khác ở trên nếu muốn.", "This is already \(TargetLanguage.name(targetCode)); pick another language above if you like.")
             return
@@ -255,6 +285,8 @@ final class TranslateModel: ObservableObject {
         status = nil
         showLanguageHelp = false
         guard Self.engineAvailable else {
+            busy = false
+            requestID += 1
             status = L("Bộ dịch có sẵn của Mac cần macOS 15 trở lên. Bấm Mở Google Dịch để dịch đoạn này.", "The Mac\'s built-in translator needs macOS 15 or later. Click Open Google Translate to translate this.")
             return
         }
@@ -310,7 +342,8 @@ final class TranslateModel: ObservableObject {
         let saved = Selection.snapshot(pb)
         pb.clearContents()
         pb.setString(output, forType: .string)
-        ClipboardWatcher.shared?.ignore(pb.changeCount)
+        let injectedChange = pb.changeCount
+        ClipboardWatcher.shared?.ignore(injectedChange)
         AppDelegate.shared?.controller.collapse()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
             // Tai thỏ còn giữ phím thì ⌘V sẽ rơi vào Super Notch: thôi, để bản dịch trong bộ nhớ tạm cho người dùng tự dán.
@@ -323,6 +356,7 @@ final class TranslateModel: ObservableObject {
             Selection.postKey(kVK_ANSI_V, flags: .maskCommand)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
                 MainActor.assumeIsolated {
+                    guard pb.changeCount == injectedChange else { return }
                     Selection.restore(pb, saved)
                     ClipboardWatcher.shared?.ignore(pb.changeCount)
                 }
@@ -426,18 +460,20 @@ struct TranslationRunner: View {
 struct TranslateView: View {
     @ObservedObject var m: NotchModel
     @ObservedObject var t = TranslateModel.shared
-    @State private var trusted = Access.trusted
+    @ObservedObject private var perms = PermissionCenter.shared
 
     var body: some View {
         Group {
-            if t.needsPermission && !trusted {
+            if t.needsPermission && !perms.accessibilityTrusted {
                 permissionCard
             } else {
                 content
             }
         }
         .background(runner)
-        .onAppear { trusted = Access.trusted }
+        .onChange(of: perms.accessibilityTrusted) { _, granted in
+            if granted { t.needsPermission = false }
+        }
     }
 
     @ViewBuilder private var runner: some View {
@@ -461,15 +497,16 @@ struct TranslateView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
                     Button(L("Mở Cài đặt Trợ năng", "Open Accessibility Settings")) {
-                        AppDelegate.shared?.controller.collapse()
-                        // Gọi xin quyền một lần để Super Notch có tên trong danh sách Trợ năng.
-                        Access.prompt()
-                        Access.openSettings()
+                        PermissionCenter.shared.requestAccessibility(collapseNotch: true)
                     }
                     .buttonStyle(PillButton(prominent: true))
-                    Button(L("Đã bật rồi", "Already on")) {
-                        trusted = Access.trusted
-                        if trusted { t.needsPermission = false }
+                    Button(L("Đặt lại & cấp lại", "Reset & Re-grant")) {
+                        Access.resetAndGrant(collapseNotch: true)
+                    }
+                    .buttonStyle(PillButton())
+                    Button(L("Kiểm tra lại", "Check again")) {
+                        PermissionCenter.shared.refresh()
+                        if perms.accessibilityTrusted { t.needsPermission = false }
                     }
                     .buttonStyle(PillButton())
                     Button(L("Tự gõ chữ để dịch", "Type text to translate")) { t.needsPermission = false }
@@ -518,7 +555,7 @@ struct TranslateView: View {
                     .labelsHidden()
                     .controlSize(.small)
                     .frame(maxWidth: 190, alignment: .leading)
-                    .hoverPop(scale: 1.05)
+                    .hoverPop(scale: 1.03)
                     .onChange(of: t.target) { t.translate() }
                     ZStack(alignment: .topLeading) {
                         ScrollView(.vertical, showsIndicators: false) {
@@ -546,7 +583,7 @@ struct TranslateView: View {
                     .font(.system(size: 11)).foregroundStyle(.white.opacity(0.55)).lineLimit(2)
                 Spacer(minLength: 4)
                 if t.showLanguageHelp {
-                    Button(L("Ngôn ngữ dịch", "Target language")) { TranslateModel.openLanguageSettings() }.buttonStyle(PillButton())
+                    Button(L("Ngôn ngữ dịch", "Translation Languages")) { TranslateModel.openLanguageSettings() }.buttonStyle(PillButton())
                 }
                 if !TranslateModel.engineAvailable {
                     Button(L("Mở Google Dịch", "Open Google Translate")) { t.openGoogle() }.buttonStyle(PillButton(prominent: true))
@@ -558,17 +595,14 @@ struct TranslateView: View {
                     Button(L("Thay chỗ chọn", "Replace selection")) { t.replaceSelection() }.buttonStyle(PillButton(prominent: true))
                 }
                 if !LibraryWindow.shared.isFrontmost {
-                    Button {
+                    NotchMiniIconButton(
+                        symbol: "arrow.up.left.and.arrow.down.right",
+                        size: 26,
+                        iconSize: 11,
+                        help: L("Mở bảng lớn", "Open Big Board")
+                    ) {
                         AppDelegate.shared?.showLibrary(.translate)
-                    } label: {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 11, weight: .bold))
-                            .frame(width: 26, height: 26)
-                            .background(Circle().fill(Color.white.opacity(0.09)))
-                            .contentShape(Circle())
                     }
-                    .buttonStyle(HoverPlain())
-                    .help(L("Mở bảng lớn", "Open Big Board"))
                 }
             }
         }

@@ -118,7 +118,8 @@ final class FullscreenWatcher {
         if AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &win) != .success || win == nil {
             guard AXUIElementCopyAttributeValue(app, kAXMainWindowAttribute as CFString, &win) == .success, win != nil else { return nil }
         }
-        let w = win as! AXUIElement
+        guard let winRef = win, CFGetTypeID(winRef) == AXUIElementGetTypeID() else { return nil }
+        let w = winRef as! AXUIElement
         AXUIElementSetMessagingTimeout(w, 0.25)
         var fs: CFTypeRef?
         guard AXUIElementCopyAttributeValue(w, "AXFullScreen" as CFString, &fs) == .success,
@@ -129,7 +130,8 @@ final class FullscreenWatcher {
         var pos = CGPoint.zero, size = CGSize.zero
         if AXUIElementCopyAttributeValue(w, kAXPositionAttribute as CFString, &posV) == .success,
            AXUIElementCopyAttributeValue(w, kAXSizeAttribute as CFString, &sizeV) == .success,
-           let pv = posV, let sv = sizeV {
+           let pv = posV, let sv = sizeV,
+           CFGetTypeID(pv) == AXValueGetTypeID(), CFGetTypeID(sv) == AXValueGetTypeID() {
             AXValueGetValue(pv as! AXValue, .cgPoint, &pos)
             AXValueGetValue(sv as! AXValue, .cgSize, &size)
             let r = CGRect(origin: pos, size: size)

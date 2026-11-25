@@ -640,6 +640,7 @@ final class ClipboardWatcher {
         if let id = front?.bundleIdentifier, Prefs.clipExcluded.contains(id) { return }
 
         var kind: ClipKind?
+        var capturedImageData: Data?
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
             kind = .files(urls)
         } else if let s = pb.string(forType: .string), !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -650,13 +651,19 @@ final class ClipboardWatcher {
             if let t = imgTypes.first(where: { $0 == .png }) ?? imgTypes.first(where: { $0 == .tiff }) ?? imgTypes.first,
                let d = pb.data(forType: t), let img = ClipImage.make(data: d, persist: true) {
                 kind = .image(img)
+                capturedImageData = d
             }
         }
         guard let kind else { return }
         let item = ClipItem(kind: kind, sourceID: front?.bundleIdentifier, sourceName: front?.localizedName)
         add(item)
         PasteStack.shared.collect(item)
-        m.showCopiedToast(item)
+        if let imgData = capturedImageData,
+           SystemScreenshotWatcher.shared.shouldConsumeClipboardImage(frontBundleID: front?.bundleIdentifier) {
+            CaptureEngine.shared.ingestSystemClipboardImage(imgData)
+        } else {
+            m.showCopiedToast(item)
+        }
     }
 
     /// Hỏi bộ nhớ tạm ngay, không chờ nhịp 0,6 giây (Copy liên tục cần mục vừa chép trước khi ⌘V).
@@ -694,6 +701,17 @@ final class ClipboardWatcher {
         pb.setString(s, forType: .string)
         ignore(pb.changeCount)
         add(ClipItem(kind: .text(s), sourceID: Bundle.main.bundleIdentifier, sourceName: source))
+        flash(m.clips.first?.id)
+    }
+
+    /// Super Notch tự chép ảnh (ảnh chụp màn hình, chỉnh sửa): đưa vào bộ nhớ tạm và lịch sử mà không hiện banner thừa.
+    func copyImage(_ data: Data, source: String = "Super Notch") {
+        guard let ci = ClipImage.make(data: data, persist: true) else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        ci.put(on: pb)
+        ignore(pb.changeCount)
+        add(ClipItem(kind: .image(ci), sourceID: Bundle.main.bundleIdentifier, sourceName: source))
         flash(m.clips.first?.id)
     }
 
@@ -848,7 +866,7 @@ struct ClipboardView: View {
                 } else {
                 HStack(spacing: 5) {
                     Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(.white.opacity(0.5))
-                    TextField("", text: $m.clipSearch, prompt: Text(L("Tìm, @link @code @tên-app", "Search, @link @code @app-name")).foregroundColor(.white.opacity(0.35)))
+                    TextField("", text: $m.clipSearch, prompt: Text(L("Tìm, @link @code @app", "Search, @link @code @app")).foregroundColor(.white.opacity(0.35)))
                         .textFieldStyle(.plain)
                         .font(.system(size: 12))
                     if !m.clipSearch.isEmpty {
@@ -856,6 +874,7 @@ struct ClipboardView: View {
                             Image(systemName: "xmark.circle.fill").foregroundStyle(.white.opacity(0.5))
                         }
                         .buttonStyle(HoverPlain())
+                        .help(L("Xoá từ khoá tìm kiếm", "Clear search"))
                     }
                 }
                 .padding(.horizontal, 9)
@@ -873,30 +892,24 @@ struct ClipboardView: View {
                 if m.clipFilter == .vault && m.privateUnlocked { VaultLockButton() }
                 StackToggleButton(m: m)
                 if m.clipFilter == .recent && !m.clips.isEmpty {
-                    Button {
+                    NotchMiniIconButton(
+                        symbol: "trash",
+                        size: 26,
+                        iconSize: 11,
+                        help: L("Xoá lịch sử (mục đã ghim vẫn giữ)", "Clear history (pinned items are kept)")
+                    ) {
                         ClipboardWatcher.shared?.clearHistory()
-                    } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 11, weight: .bold))
-                            .frame(width: 26, height: 26)
-                            .background(Circle().fill(Color.white.opacity(0.09)))
-                            .contentShape(Circle())
                     }
-                    .buttonStyle(HoverPlain())
-                    .help(L("Xoá lịch sử (mục đã ghim vẫn giữ)", "Clear history (pinned items are kept)"))
                 }
                 }
-                Button {
+                NotchMiniIconButton(
+                    symbol: "arrow.up.left.and.arrow.down.right",
+                    size: 26,
+                    iconSize: 11,
+                    help: L("Mở bảng lớn (\(HotkeyCenter.combo(.library)?.display ?? "⌃⇧L"))", "Open Big Board (\(HotkeyCenter.combo(.library)?.display ?? "⌃⇧L"))")
+                ) {
                     AppDelegate.shared?.showLibrary(.clipboard)
-                } label: {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 11, weight: .bold))
-                        .frame(width: 26, height: 26)
-                        .background(Circle().fill(Color.white.opacity(0.09)))
-                        .contentShape(Circle())
                 }
-                .buttonStyle(HoverPlain())
-                .help(L("Mở bảng lớn (\(HotkeyCenter.combo(.library)?.display ?? "⌃⇧0"))", "Open Big Board (\(HotkeyCenter.combo(.library)?.display ?? "⌃⇧0"))"))
             }
             if m.clipFilter == .vault && !m.privateUnlocked {
                 VaultLockedView(m: m)
@@ -966,12 +979,13 @@ struct ClipChips: View {
         chip(L("Tất cả", "All"), count: m.clips.count, on: m.clipFilter == .recent && m.clipCategory == nil && m.clipApp == nil, symbol: "square.grid.2x2") {
             m.clipFilter = .recent; m.clipCategory = nil; m.clipApp = nil
         }
-        chip("Ghim", count: m.pins.count, on: m.clipFilter == .pinned, symbol: "pin.fill") {
+        chip(L("Ghim", "Pinned"), count: m.pins.count, on: m.clipFilter == .pinned, symbol: "pin.fill") {
             m.clipFilter = .pinned; m.clipCategory = nil; m.clipApp = nil
         }
         VaultChip(m: m)
+        let catCounts = categoryCounts
         ForEach(ClipCategory.allCases, id: \.self) { c in
-            let n = m.clips.filter { $0.category == c }.count
+            let n = catCounts[c, default: 0]
             if n > 0 {
                 chip(c.title, count: n, on: m.clipCategory == c, symbol: c.symbol) {
                     m.clipFilter = .recent
@@ -1000,6 +1014,7 @@ struct ClipChips: View {
                         Text("\(a.count)").font(.system(size: 10, weight: .semibold)).monospacedDigit()
                             .foregroundStyle(.white.opacity(m.clipApp == a.id ? 0.8 : 0.45))
                     }
+                    .fixedSize()
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(Capsule().fill(m.clipApp == a.id ? Color.white.opacity(0.24) : Color.white.opacity(0.07)))
@@ -1022,6 +1037,14 @@ struct ClipChips: View {
             .prefix(large ? 20 : 8).map { $0 }
     }
 
+    private var categoryCounts: [ClipCategory: Int] {
+        var counts: [ClipCategory: Int] = [:]
+        for item in m.clips {
+            counts[item.category, default: 0] += 1
+        }
+        return counts
+    }
+
     private func chip(_ title: String, count: Int, on: Bool, symbol: String, action: @escaping () -> Void) -> some View {
         Button {
             m.clipSelection = nil
@@ -1029,9 +1052,10 @@ struct ClipChips: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: symbol).font(.system(size: 9.5, weight: .semibold))
-                Text(title).font(.system(size: 11, weight: .semibold))
+                Text(title).font(.system(size: 11, weight: .semibold)).lineLimit(1)
                 Text("\(count)").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(.white.opacity(on ? 0.75 : 0.45))
             }
+            .fixedSize()
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
             .background(Capsule().fill(on ? Color.white.opacity(0.24) : Color.white.opacity(0.07)))
@@ -1147,12 +1171,13 @@ struct ClipCard: View, Equatable {
             }
             .animation(HoverAnim.bounce, value: picked)
             .animation(HoverAnim.bounce, value: picking)
-            .scaleEffect(hover ? 1.03 : 1)
-            .shadow(color: .black.opacity(hover ? 0.4 : 0), radius: hover ? 8 : 0, y: hover ? 3 : 0)
+            .scaleEffect(hover ? 1.015 : 1)
+            .shadow(color: .black.opacity(hover ? 0.28 : 0), radius: hover ? 6 : 0, y: hover ? 2 : 0)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .onHover { h in withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) { hover = h } }
+        .buttonStyle(HoverPlain(scale: 1))
+        .onHover { h in withAnimation(HoverAnim.chrome) { hover = h } }
+        .onDisappear { hover = false }
         .animation(.easeOut(duration: 0.15), value: flash)
         .contextMenu {
             if picked && multiCount > 1 { ClipSelectionMenu(m: m) }
@@ -1173,7 +1198,7 @@ struct ClipCard: View, Equatable {
         case .files(let urls):
             VStack(spacing: 6) {
                 FileThumb(url: urls[0]).frame(width: 60, height: 46)
-                Text(urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) file")
+                Text(urls.count == 1 ? urls[0].lastPathComponent : L("\(urls.count) file", "\(urls.count) files"))
                     .font(.system(size: 10.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
             }
             .padding(.top, 12).padding(.horizontal, 8)
@@ -1257,6 +1282,7 @@ struct ClipCard: View, Equatable {
     private static let agoFormatter: RelativeDateTimeFormatter = {
         let f = RelativeDateTimeFormatter()
         f.unitsStyle = .short
+        f.locale = Locale(identifier: appIsVietnamese ? "vi" : "en")
         return f
     }()
     static func ago(_ d: Date) -> String {
@@ -1282,7 +1308,7 @@ struct ClipCard: View, Equatable {
 
     @ViewBuilder private func menu(pinned: Bool) -> some View {
         Button(L("Sao chép", "Copy")) { ClipboardWatcher.shared?.restore(item) }
-        Button(pinned ? L("Bỏ ghim", "Unpin") : "Ghim") { ClipboardWatcher.shared?.togglePin(item) }
+        Button(pinned ? L("Bỏ ghim", "Unpin") : L("Ghim", "Pin")) { ClipboardWatcher.shared?.togglePin(item) }
         Button(L("Chuyển vào Riêng tư 🔒", "Move to Private 🔒")) { PrivateVault.shared.add(item) }
         Button(item.name == nil ? L("Đặt tên…", "Name…") : L("Đổi tên…", "Rename…")) {
             if let n = Prompt.text(title: item.name == nil ? L("Đặt tên cho mục này", "Name this item") : L("Đổi tên", "Rename"),
@@ -1346,13 +1372,14 @@ struct StackToggleButton: View {
             .frame(minWidth: 26, minHeight: 26)
             .background(Capsule().fill(on || hovered ? Color.orange.opacity(hovered ? 0.3 : 0.22) : Color.white.opacity(0.09)))
             .overlay(Capsule().strokeBorder(Color.orange.opacity(hovered ? 0.6 : 0), lineWidth: 1))
-            .scaleEffect(hovered ? 1.1 : 1)
-            .shadow(color: Color.orange.opacity(hovered ? 0.45 : 0), radius: hovered ? 8 : 0)
+            .scaleEffect(hovered ? NotchTokens.pillHoverScale : 1)
+            .shadow(color: Color.orange.opacity(hovered ? 0.28 : 0), radius: hovered ? 5 : 0)
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HoverPlain(scale: 1))
         .help(on ? L("Tắt Copy liên tục (hoặc nhấn ⌃ hai lần)", "Turn off Paste Stack (or press ⌃ twice)") : L("Copy nhiều thứ rồi ⌘V dán lần lượt (hoặc nhấn ⌃ hai lần)", "Copy several things, then ⌘V pastes them one by one (or press ⌃ twice)"))
         .onHover { inside in withAnimation(HoverAnim.bounce) { hovered = inside } }
+        .onDisappear { hovered = false }
     }
 }
 
@@ -1382,20 +1409,21 @@ struct VaultChip: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: m.privateUnlocked ? "lock.open.fill" : "lock.fill").font(.system(size: 9.5, weight: .semibold))
-                Text(L("Riêng tư", "Private")).font(.system(size: 11, weight: .semibold))
+                Text(L("Riêng tư", "Private")).font(.system(size: 11, weight: .semibold)).lineLimit(1)
                 Text("\(m.privateCount)").font(.system(size: 10, weight: .semibold)).monospacedDigit()
                     .foregroundStyle(.white.opacity(on ? 0.75 : 0.45))
             }
+            .fixedSize()
             .foregroundStyle(targeted || m.privateFlash ? Color.orange : Color.white)
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
             .background(Capsule().fill(targeted || m.privateFlash ? Color.orange.opacity(0.3)
                                        : (on ? Color.white.opacity(0.24) : Color.white.opacity(hovered ? 0.14 : 0.07))))
             .overlay(Capsule().strokeBorder(Color.orange.opacity(targeted ? 0.9 : 0), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
-            .scaleEffect(targeted ? 1.15 : (hovered || m.privateFlash ? 1.1 : 1))
+            .scaleEffect(targeted ? 1.04 : (hovered || m.privateFlash ? NotchTokens.pillHoverScale : 1))
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HoverPlain(scale: 1))
         .help(L("Bộ nhớ tạm riêng tư, khoá bằng vân tay · kéo thẻ thả vào đây để cất · chuột phải để khoá ngay", "Private clipboard, locked with Touch ID · drop a card here to store it · right-click to lock now"))
         .contextMenu {
             if m.privateUnlocked {
@@ -1408,6 +1436,7 @@ struct VaultChip: View {
             }
         }
         .onHover { inside in withAnimation(HoverAnim.bounce) { hovered = inside } }
+        .onDisappear { hovered = false; targeted = false }
         .animation(HoverAnim.bounce, value: targeted)
         .animation(HoverAnim.bounce, value: m.privateFlash)
         .onDrop(of: [UTType.rinClip], isTargeted: $targeted) { providers in

@@ -31,14 +31,11 @@ final class PowerManager: ObservableObject {
     @Published private(set) var isUpdatingLowPowerMode: Bool = false
 
     @Published private(set) var isKeepAwakeActive: Bool = false
-    @Published private(set) var keepAwakeStartedAt: Date?
     @Published private(set) var keepAwakeEndsAt: Date?
-    @Published private(set) var keepAwakeRemainingSeconds: TimeInterval?
-
-    @Published private(set) var activeAlert: ActiveAlertPresentation?
 
     /// Callbacks bound to NotchModel / AppDelegate once UI is ready.
     var onPowerStateAlert: (@MainActor (_ pluggedIn: Bool, _ battery: BatteryInfo, _ config: PowerSourceAlertConfig) -> Void)?
+    var onBatteryUpdated: (@MainActor (_ battery: BatteryInfo) -> Void)?
     var onAlertBanner: (@MainActor (_ alert: ActiveAlertPresentation) -> Void)?
     var onAlertDismissed: (@MainActor () -> Void)?
     var onBluetoothConnected: (@MainActor (_ device: BluetoothDeviceBattery) -> Void)?
@@ -56,6 +53,7 @@ final class PowerManager: ObservableObject {
     private var knownConnectedBTIDs: Set<String> = []
     private var initializedBTDevices = false
     private var lastDefaultAudioDevice: AudioDeviceID = 0
+    private var audioListenerBlock: AudioObjectPropertyListenerBlock?
     private var started = false
 
     private let chargeOverrideDefaultsKey = "pm.chargeOverrideState"
@@ -121,7 +119,14 @@ final class PowerManager: ObservableObject {
         energyService.stopMonitoring()
         systemService.stopLowPowerObserver()
         systemService.stopNotificationDismisser()
+        SystemSoundPlayer.shared.stop()
+        BorderGlowController.shared.hide()
         stopKeepAwake()
+        if let block = audioListenerBlock {
+            var addr = Self.defaultOutputDeviceAddress
+            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &addr, DispatchQueue.main, block)
+            audioListenerBlock = nil
+        }
         for obs in workspaceObservers {
             NSWorkspace.shared.notificationCenter.removeObserver(obs)
         }
@@ -146,6 +151,9 @@ final class PowerManager: ObservableObject {
         chargeLimitStatus.isSupported
             && chargeLimitStatus.isEnabled
             && chargeOverride?.isActive != true
+            && battery.isPluggedIn
+            && !battery.isFullyCharged
+            && battery.percentage < 100
     }
 
     var batteryStatusLabel: String {
@@ -168,17 +176,14 @@ final class PowerManager: ObservableObject {
         settings.orderedPinnedDevices(from: bluetoothDevices).filter { $0.isConnected }
     }
 
-    var keepAwakeFormattedRemaining: String {
+    func keepAwakeFormattedRemaining(at date: Date = Date()) -> String {
         guard isKeepAwakeActive else { return "" }
-        guard let rem = keepAwakeRemainingSeconds else { return "∞" }
-        let total = max(0, Int(rem.rounded(.down)))
-        let h = total / 3600
-        let m = (total % 3600) / 60
-        let s = total % 60
-        if h > 0 {
-            return String(format: "%d:%02d:%02d", h, m, s)
-        }
-        return String(format: "%02d:%02d", m, s)
+        guard let endsAt = keepAwakeEndsAt else { return "∞" }
+        return formatClock(max(0, endsAt.timeIntervalSince(date)))
+    }
+
+    var keepAwakeFormattedRemaining: String {
+        keepAwakeFormattedRemaining(at: Date())
     }
 
     // MARK: - Appearance & System Dismisser
@@ -221,6 +226,7 @@ final class PowerManager: ObservableObject {
         evaluateChargeOverrideEnd(info)
         evaluateAlerts(info)
         evaluateKeepAwakeLowBatteryGuard(info)
+        onBatteryUpdated?(info)
         onMenuBarUpdate?()
     }
 
@@ -314,15 +320,7 @@ final class PowerManager: ObservableObject {
         SystemSoundPlayer.shared.play(option)
     }
 
-    func dismissActiveAlert() {
-        activeAlert = nil
-        SystemSoundPlayer.shared.stop()
-        BorderGlowController.shared.hide()
-        onAlertDismissed?()
-    }
-
     private func presentAlert(_ presentation: ActiveAlertPresentation, sound: AlertSoundOption, showNotch: Bool) {
-        activeAlert = presentation
         SystemSoundPlayer.shared.play(sound)
 
         if presentation.showBorderGlow {
@@ -335,16 +333,6 @@ final class PowerManager: ObservableObject {
 
         if showNotch {
             onAlertBanner?(presentation)
-        }
-
-        if !presentation.isPersistent {
-            let id = presentation.id
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) { [weak self] in
-                MainActor.assumeIsolated {
-                    guard let self, self.activeAlert?.id == id else { return }
-                    self.activeAlert = nil
-                }
-            }
         }
     }
 
@@ -360,8 +348,10 @@ final class PowerManager: ObservableObject {
         let currentConnectedIDs = Set(devices.filter(\.isConnected).map(\.id))
 
         if !initializedBTDevices {
-            initializedBTDevices = true
-            knownConnectedBTIDs = currentConnectedIDs
+            knownConnectedBTIDs.formUnion(currentConnectedIDs)
+            if bluetoothService.hasCompletedInitialFullScan {
+                initializedBTDevices = true
+            }
         } else {
             let newlyConnected = devices.filter { $0.isConnected && !knownConnectedBTIDs.contains($0.id) }
             knownConnectedBTIDs = currentConnectedIDs
@@ -418,7 +408,7 @@ final class PowerManager: ObservableObject {
         chargeOverride = nil
         let target = settings.chargeLimitPercentage < 100 ? settings.chargeLimitPercentage : 80
         chargeLimitStatus = chargeLimitService.setEnabled(enabled, targetLimit: target)
-        refreshChargeLimitStatus()
+        onMenuBarUpdate?()
         _ = batteryService.refreshNow()
     }
 
@@ -432,12 +422,12 @@ final class PowerManager: ObservableObject {
         settings.chargeLimitEnabled = true
         chargeOverride = nil
         chargeLimitStatus = chargeLimitService.setEnabled(true, targetLimit: snapped)
-        refreshChargeLimitStatus()
+        onMenuBarUpdate?()
         _ = batteryService.refreshNow()
     }
 
     func activateTemporaryChargeOverride() {
-        guard chargeLimitStatus.isSupported else { return }
+        guard canActivateTemporaryChargeOverride else { return }
         let prevEnabled = chargeLimitStatus.isEnabled
         let prevPct = chargeLimitStatus.limitPercentage
 
@@ -460,8 +450,10 @@ final class PowerManager: ObservableObject {
             settings.chargeLimitEnabled = true
             settings.chargeLimitPercentage = existing.previousLimitPercentage
             chargeLimitStatus = chargeLimitService.setEnabled(true, targetLimit: existing.previousLimitPercentage)
+        } else {
+            refreshChargeLimitStatus()
         }
-        refreshChargeLimitStatus()
+        onMenuBarUpdate?()
         _ = batteryService.refreshNow()
     }
 
@@ -504,10 +496,6 @@ final class PowerManager: ObservableObject {
         }
     }
 
-    func toggleLowPowerMode() {
-        setLowPowerMode(!isLowPowerModeEnabled)
-    }
-
     // MARK: - Keep Awake
 
     func startKeepAwake(duration: KeepAwakeDuration? = nil) {
@@ -522,13 +510,10 @@ final class PowerManager: ObservableObject {
 
         let now = Date()
         isKeepAwakeActive = true
-        keepAwakeStartedAt = now
         if let secs = target.totalSeconds {
             keepAwakeEndsAt = now.addingTimeInterval(secs)
-            keepAwakeRemainingSeconds = secs
         } else {
             keepAwakeEndsAt = nil
-            keepAwakeRemainingSeconds = nil
         }
 
         startKeepAwakeTimer()
@@ -542,9 +527,7 @@ final class PowerManager: ObservableObject {
         sleepService.deactivate()
         if isKeepAwakeActive {
             isKeepAwakeActive = false
-            keepAwakeStartedAt = nil
             keepAwakeEndsAt = nil
-            keepAwakeRemainingSeconds = nil
             onKeepAwakeChanged?(false, nil)
             onMenuBarUpdate?()
         }
@@ -568,17 +551,12 @@ final class PowerManager: ObservableObject {
 
     private func startKeepAwakeTimer() {
         keepAwakeTimer?.invalidate()
-        keepAwakeTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        keepAwakeTimer = nil
+        guard let endsAt = keepAwakeEndsAt else { return }
+        let remaining = max(0.1, endsAt.timeIntervalSinceNow)
+        keepAwakeTimer = Timer.scheduledTimer(withTimeInterval: remaining, repeats: false) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, self.isKeepAwakeActive else { return }
-                if let endsAt = self.keepAwakeEndsAt {
-                    let rem = endsAt.timeIntervalSinceNow
-                    if rem <= 0 {
-                        self.stopKeepAwake()
-                    } else {
-                        self.keepAwakeRemainingSeconds = rem
-                    }
-                }
+                self?.stopKeepAwake()
             }
         }
     }
@@ -607,32 +585,34 @@ final class PowerManager: ObservableObject {
         workspaceObservers.append(contentsOf: [sleepObs, offObs])
     }
 
-    private func observeAudioOutputChanges() {
-        var dev: AudioDeviceID = 0
-        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
-        var addr = AudioObjectPropertyAddress(
+    private static var defaultOutputDeviceAddress: AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDefaultOutputDevice,
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain
         )
+    }
+
+    private func observeAudioOutputChanges() {
+        var dev: AudioDeviceID = 0
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        var addr = Self.defaultOutputDeviceAddress
         if AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &dev) == noErr {
             lastDefaultAudioDevice = dev
         }
-        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &addr, DispatchQueue.main) { [weak self] _, _ in
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
             MainActor.assumeIsolated {
                 self?.handleDefaultAudioDeviceChanged()
             }
         }
+        audioListenerBlock = block
+        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &addr, DispatchQueue.main, block)
     }
 
     private func handleDefaultAudioDeviceChanged() {
         var dev: AudioDeviceID = 0
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
-        var addr = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
+        var addr = Self.defaultOutputDeviceAddress
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &dev) == noErr,
               dev != lastDefaultAudioDevice else { return }
         lastDefaultAudioDevice = dev

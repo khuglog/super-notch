@@ -21,7 +21,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .battery: return L("Pin & Sạc", "Battery & Charging")
         case .alerts: return L("Cảnh báo", "Alerts")
         case .devices: return L("Thiết bị", "Devices")
-        case .tools: return L("Công cụ & Phím tắt", "Tools & Shortcuts")
+        case .tools: return L("Tiện ích & Phím tắt", "Utilities & Shortcuts")
         case .app: return L("Thông tin & Cập nhật", "About & Updates")
         }
     }
@@ -61,8 +61,13 @@ struct SettingsView: View {
     @ObservedObject private var power = PowerManager.shared
     @ObservedObject private var settings = PowerSettings.shared
     @ObservedObject private var router = SettingsRouter.shared
+    @ObservedObject private var perms = PermissionCenter.shared
+    @ObservedObject private var captureSettings = CaptureSettings.shared
+    @ObservedObject private var recordingSettings = RecordingSettings.shared
+    @ObservedObject private var displaySettings = DisplaySettings.shared
+    @ObservedObject private var displayManager = DisplayManager.shared
+    @ObservedObject private var cleanerSettings = CleanerSettings.shared
 
-    @State private var axTrusted = Access.trusted
     @State private var login = SMAppService.mainApp.status == .enabled
     @State private var languageChoice: AppLanguageChoice = {
         let cur = UserDefaults.standard.string(forKey: "appLanguage")
@@ -106,7 +111,7 @@ struct SettingsView: View {
             ScrollView(.vertical, showsIndicators: true) {
                 VStack(alignment: .leading, spacing: 14) {
                     sectionHeader
-                    if !axTrusted && (router.section == .notch || router.section == .alerts || router.section == .tools) {
+                    if !perms.accessibilityTrusted && (router.section == .notch || router.section == .alerts || router.section == .tools) {
                         accessibilityBanner
                     }
                     sectionContent
@@ -117,15 +122,18 @@ struct SettingsView: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
         }
-        .frame(width: 840, height: 640)
+        .frame(minWidth: 780, maxWidth: .infinity, minHeight: 540, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
-        .onReceive(Timer.publish(every: 1.5, on: .main, in: .common).autoconnect()) { _ in
-            let now = Access.trusted
-            if now != axTrusted {
-                axTrusted = now
-                FileCutMove.shared.refresh()
-                PasteStack.shared.refresh()
+        .onAppear {
+            if defaultTab == "media" {
+                defaultTab = "last"
+            } else if let migrated = Tab.migrated(rawValue: defaultTab), migrated.rawValue != defaultTab {
+                defaultTab = migrated.rawValue
             }
+            perms.setInteractiveMonitoring(true)
+        }
+        .onDisappear {
+            perms.setInteractiveMonitoring(false)
         }
     }
 
@@ -140,11 +148,12 @@ struct SettingsView: View {
                         .font(.system(size: 14, weight: .bold, design: .rounded))
                     Text("v\(AppInfo.version)")
                         .font(.system(size: 11))
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
                 }
             }
             .padding(.horizontal, 8)
-            .padding(.top, 20)
+            .padding(.top, 40)
             .padding(.bottom, 10)
 
             ForEach(SettingsSection.allCases) { item in
@@ -169,7 +178,7 @@ struct SettingsView: View {
                         .fill(selected ? Color.accentColor.opacity(0.18) : Color.clear))
                     .contentShape(RoundedRectangle(cornerRadius: 9))
                 }
-                .buttonStyle(HoverPlain())
+                .buttonStyle(WindowRowButtonStyle(cornerRadius: 9))
             }
 
             Spacer(minLength: 0)
@@ -185,11 +194,14 @@ struct SettingsView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
             }
-            .buttonStyle(HoverPlain())
+            .buttonStyle(WindowRowButtonStyle(cornerRadius: 9))
         }
-        .padding(12)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 12)
         .frame(width: 224)
+        .frame(maxHeight: .infinity, alignment: .top)
         .background(Color.primary.opacity(0.035))
+        .ignoresSafeArea(.container, edges: .top)
     }
 
     private var sectionHeader: some View {
@@ -230,7 +242,7 @@ struct SettingsView: View {
         sectionCard(L("Quyền Trợ năng (⌘X/⌘V, Cửa sổ, Tự đóng cảnh báo pin macOS)", "Accessibility Access (⌘X/⌘V, Windows, Auto-dismiss macOS battery alerts)")) {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).padding(.top, 2)
-                Text(L("Đường dẫn: Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Trợ năng → bật Super Notch. Nếu đã có trong danh sách mà chưa chạy, hãy dùng Đặt lại & cấp lại.",
+                Text(perms.lastGrantHint ?? L("Đường dẫn: Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Trợ năng → bật Super Notch. Nếu đã có trong danh sách mà chưa chạy, hãy dùng Đặt lại & cấp lại.",
                        "Path: System Settings → Privacy & Security → Accessibility → turn on Super Notch. If already listed, use Reset & re-grant."))
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
@@ -247,9 +259,10 @@ struct SettingsView: View {
                 Button {
                     Access.resetAndGrant(collapseNotch: false)
                 } label: {
-                    Label(L("Đặt lại & cấp lại", "Reset & re-grant"), systemImage: "arrow.clockwise")
+                    Label(perms.isResettingAccessibility ? L("Đang đặt lại…", "Resetting…") : L("Đặt lại & cấp lại", "Reset & re-grant"), systemImage: "arrow.clockwise")
                 }
                 .glassButton()
+                .disabled(perms.isResettingAccessibility)
 
                 Button {
                     Access.revealAppInFinder()
@@ -339,7 +352,7 @@ struct SettingsView: View {
                 settingControlRow(L("Rê chuột lên tai thỏ thì mở", "On hover, open")) {
                     Picker("", selection: $defaultTab) {
                         Text(L("Mục dùng gần nhất", "Last used")).tag("last")
-                        ForEach(Tab.allCases) { t in Text(t.title).tag(t.rawValue) }
+                        ForEach(Tab.permanentTabs) { t in Text(t.title).tag(t.rawValue) }
                     }
                     .labelsHidden()
                     .frame(width: 185)
@@ -388,6 +401,7 @@ struct SettingsView: View {
                 .noteText()
             Divider()
             settingToggleRow(L("Hiện lúc rảnh", "Show when idle"), isOn: $showIdlePill)
+                .onChange(of: showIdlePill) { AppDelegate.shared?.controller.syncPanelVisibility(immediateHide: true) }
             Divider()
             settingToggleRow(L("Tự ẩn tai thỏ khi app toàn màn hình", "Hide notch in full screen apps"), isOn: $hideInFullscreen)
                 .onChange(of: hideInFullscreen) { AppDelegate.shared?.controller.layout() }
@@ -423,10 +437,11 @@ struct SettingsView: View {
                                 .font(.system(size: 17))
                                 .foregroundStyle(selected ? Color.green : Color.secondary.opacity(0.4))
                         }
-                        .contentShape(Rectangle())
+                        .padding(.horizontal, 6)
                         .padding(.vertical, 4)
+                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(WindowRowButtonStyle(cornerRadius: 8))
                     if style != MenuBarIconStyle.allCases.last { Divider() }
                 }
 
@@ -564,26 +579,28 @@ struct SettingsView: View {
                         Image(systemName: dev.resolvedSymbol).foregroundStyle(.cyan).frame(width: 20)
                         Text(dev.name).font(.system(size: 13, weight: .medium))
                         Text(dev.isConnected ? dev.formattedPercentage : L("Ngắt kết nối", "Offline"))
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).monospacedDigit().foregroundStyle(.secondary)
                         Spacer()
                         Button {
                             settings.movePinnedDevice(id: dev.id, direction: -1, allDevices: power.bluetoothDevices)
                         } label: { Image(systemName: "arrow.up") }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(WindowIconButtonStyle(size: 24))
+                        .help(L("Đưa thiết bị lên trên", "Move device up"))
                         .disabled(index == 0)
 
                         Button {
                             settings.movePinnedDevice(id: dev.id, direction: 1, allDevices: power.bluetoothDevices)
                         } label: { Image(systemName: "arrow.down") }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(WindowIconButtonStyle(size: 24))
+                        .help(L("Đưa thiết bị xuống dưới", "Move device down"))
                         .disabled(index == pinned.count - 1)
 
                         Button {
                             settings.togglePinDevice(dev.id)
                         } label: {
-                            Image(systemName: "pin.slash.fill").foregroundStyle(.red)
+                            Image(systemName: "pin.slash.fill")
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(WindowIconButtonStyle(size: 24, destructive: true))
                         .help(L("Bỏ ghim", "Unpin"))
                     }
                 }
@@ -618,12 +635,14 @@ struct SettingsView: View {
                             } label: {
                                 Text(limit == 100 ? L("Tắt", "Off") : "\(limit)%")
                                     .font(.system(size: 12, weight: .semibold))
+                                    .monospacedDigit()
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 5)
                                     .background(Capsule().fill(selected ? Color.green.opacity(0.24) : Color.primary.opacity(0.08)))
                                     .foregroundStyle(selected ? Color.green : Color.primary)
+                                    .contentShape(Capsule())
                             }
-                            .buttonStyle(HoverPlain())
+                            .buttonStyle(HoverPlain(scale: NotchTokens.pillHoverScale))
                         }
                     }
                 }
@@ -717,8 +736,8 @@ struct SettingsView: View {
                 .onChange(of: settings.keepAwakeAllowScreenSaver) {
                     power.restartKeepAwakeAssertionIfActive()
                 }
-            Text(L("Bật/tắt nhanh Giữ máy thức ở tab Công cụ trên Tai thỏ hoặc biểu tượng pin trên Thanh Menu.",
-                   "Start or stop Keep Awake quickly from Notch → Tools or the Menu Bar battery icon."))
+            Text(L("Bật/tắt nhanh Giữ máy thức ở tab Hẹn giờ trên Tai thỏ hoặc biểu tượng pin trên Thanh Menu.",
+                   "Start or stop Keep Awake quickly from Notch → Timer or the Menu Bar battery icon."))
                 .noteText()
         }
     }
@@ -792,9 +811,10 @@ struct SettingsView: View {
                             let id = rule.id
                             settings.alertRules.removeAll { $0.id == id }
                         } label: {
-                            Image(systemName: "trash").foregroundStyle(.red)
+                            Image(systemName: "trash")
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(WindowIconButtonStyle(size: 24, destructive: true))
+                        .help(L("Xoá quy tắc cảnh báo", "Delete alert rule"))
                     }
 
                     // Row 2: Color presets + Sound picker + Sound preview
@@ -810,7 +830,7 @@ struct SettingsView: View {
                                         .frame(width: 15, height: 15)
                                         .overlay(Circle().strokeBorder(.white, lineWidth: rule.colorPreset == preset ? 2 : 0))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(HoverPlain(scale: 1.06))
                             }
                         }
 
@@ -828,7 +848,7 @@ struct SettingsView: View {
                         } label: {
                             Image(systemName: "speaker.wave.2.fill")
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(WindowIconButtonStyle(size: 24))
                         .help(L("Nghe thử âm thanh", "Preview sound"))
                     }
 
@@ -894,7 +914,8 @@ struct SettingsView: View {
                     } label: {
                         Image(systemName: "speaker.wave.2.fill")
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(WindowIconButtonStyle(size: 24))
+                    .help(L("Nghe thử âm thanh cảnh báo", "Preview alert sound"))
                 }
             }
         }
@@ -942,7 +963,7 @@ struct SettingsView: View {
                                     Text(dev.isConnected ? L("Đang kết nối", "Connected") : L("Chưa kết nối", "Disconnected"))
                                         .foregroundStyle(dev.isConnected ? .green : .secondary)
                                     if let sub = dev.subBatterySummary {
-                                        Text("· \(sub)").foregroundStyle(.secondary)
+                                        Text("· \(sub)").monospacedDigit().foregroundStyle(.secondary)
                                     }
                                 }
                                 .font(.system(size: 11))
@@ -967,7 +988,7 @@ struct SettingsView: View {
                                 .padding(.vertical, 4)
                                 .background(Capsule().fill(pref.isPinnedToMenuBar ? Color.teal.opacity(0.16) : Color.primary.opacity(0.06)))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(HoverPlain(scale: 1.03))
                         }
 
                         HStack(spacing: 16) {
@@ -1037,8 +1058,9 @@ struct SettingsView: View {
                         Button {
                             excluded.removeAll { $0 == id }
                             Prefs.clipExcluded = excluded
-                        } label: { Image(systemName: "minus.circle").foregroundStyle(.red) }
-                        .buttonStyle(.borderless)
+                        } label: { Image(systemName: "minus.circle") }
+                        .buttonStyle(WindowIconButtonStyle(size: 24, destructive: true))
+                        .help(L("Xoá khỏi danh sách bỏ qua", "Remove from ignore list"))
                     }
                 }
             }
@@ -1057,7 +1079,7 @@ struct SettingsView: View {
                     }
                 }
                 .glassButton()
-                if let backupNote { Text(backupNote).font(.system(size: 11)).foregroundStyle(.green) }
+                if let backupNote { Text(backupNote).font(.system(size: 11)).monospacedDigit().foregroundStyle(.green) }
             }
         }
 
@@ -1070,6 +1092,14 @@ struct SettingsView: View {
             .onChange(of: finderCutMove) { FileCutMove.shared.refresh() }
         }
 
+        captureSettingsCard
+
+        recordingSettingsCard
+
+        displaySettingsCard
+
+        cleanerSettingsCard
+
         sectionCard(L("Phím tắt", "Shortcuts")) {
             ForEach(HotAction.allCases) { a in
                 HStack(alignment: .center) {
@@ -1081,6 +1111,471 @@ struct SettingsView: View {
             }
             Text(L("Bấm vào ô rồi nhấn tổ hợp mới. ⌫ để tắt phím đó, Esc để huỷ.", "Click a box, then press new keys. ⌫ disables, Esc cancels."))
                 .noteText()
+        }
+
+        permissionsDashboardCard
+    }
+
+    @ViewBuilder
+    private var captureSettingsCard: some View {
+        sectionCard(L("Chụp màn hình", "Screenshot Capture")) {
+            settingToggleRow(
+                L("Đồng bộ với Chụp màn hình hệ thống (⌘⇧3 / ⌘⇧4 / ⌘⇧5)", "Sync with macOS System Screenshots (⌘⇧3 / ⌘⇧4 / ⌘⇧5)"),
+                subtitle: L("Tự nhận ảnh chụp macOS lên thanh công cụ Tai thỏ (Sửa / Ghim / Kệ) và đồng bộ thư mục lưu, định dạng, bóng đổ.",
+                          "Automatically shows macOS screenshots on the Notch toolbar (Edit / Pin / Shelf) and syncs folder, format & shadow."),
+                isOn: $captureSettings.syncWithSystemScreenshots
+            )
+
+            Divider()
+
+            settingControlRow(
+                L("Thư mục lưu ảnh", "Save location"),
+                subtitle: captureSettings.saveDirectoryURL.path
+            ) {
+                HStack(spacing: 6) {
+                    Button(L("Chọn…", "Choose…")) {
+                        let p = NSOpenPanel()
+                        p.canChooseFiles = false
+                        p.canChooseDirectories = true
+                        p.canCreateDirectories = true
+                        p.directoryURL = captureSettings.saveDirectoryURL
+                        if p.runModal() == .OK, let u = p.url {
+                            captureSettings.saveDirectoryPath = u.path
+                        }
+                    }
+                    .glassButton()
+
+                    Button(L("Mở", "Open")) {
+                        NSWorkspace.shared.open(captureSettings.saveDirectoryURL)
+                    }
+                    .glassButton()
+                }
+            }
+
+            Divider()
+
+            settingControlRow(L("Định dạng file ảnh", "Image format")) {
+                Picker("", selection: $captureSettings.imageFormat) {
+                    ForEach(CaptureFormat.allCases) { f in Text(f.title).tag(f) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 190)
+            }
+
+            Divider()
+
+            settingControlRow(L("Hẹn giờ mặc định (Toàn màn hình)", "Default timer (Full screen)")) {
+                Picker("", selection: $captureSettings.delaySeconds) {
+                    Text(L("Tắt", "Off")).tag(0)
+                    Text("3s").tag(3)
+                    Text("5s").tag(5)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 190)
+            }
+
+            Divider()
+
+            settingToggleRow(L("Tự sao chép vào Bộ nhớ tạm", "Auto-copy to Clipboard"), isOn: $captureSettings.autoCopyToClipboard)
+            Divider()
+            settingToggleRow(L("Tự lưu và thêm vào Kệ file", "Auto-save and add to Shelf"), isOn: $captureSettings.autoAddToShelf)
+            Divider()
+            settingToggleRow(L("Mở thẳng Trình chỉnh sửa sau khi chụp", "Open Editor immediately after capture"), isOn: $captureSettings.openEditorDirectly)
+            Divider()
+            settingToggleRow(L("Chụp kèm bóng đổ cửa sổ", "Include window shadow"), isOn: $captureSettings.windowShadow)
+            Divider()
+            settingToggleRow(L("Chụp kèm con trỏ chuột", "Include mouse cursor"), isOn: $captureSettings.includeCursor)
+            Divider()
+            settingToggleRow(L("Phát âm thanh khi chụp", "Play shutter sound"), isOn: $captureSettings.playShutterSound)
+        }
+        .onAppear { captureSettings.syncFromSystemPreferences() }
+    }
+
+    @ViewBuilder
+    private var recordingSettingsCard: some View {
+        sectionCard(L("Quay màn hình", "Screen Recording")) {
+            settingControlRow(
+                L("Thư mục lưu video", "Save location"),
+                subtitle: recordingSettings.saveDirectoryURL.path
+            ) {
+                HStack(spacing: 6) {
+                    Button(L("Chọn…", "Choose…")) {
+                        let p = NSOpenPanel()
+                        p.canChooseFiles = false
+                        p.canChooseDirectories = true
+                        p.canCreateDirectories = true
+                        p.directoryURL = recordingSettings.saveDirectoryURL
+                        if p.runModal() == .OK, let u = p.url {
+                            recordingSettings.saveDirectoryPath = u.path
+                        }
+                    }
+                    .glassButton()
+
+                    Button(L("Mở", "Open")) {
+                        NSWorkspace.shared.open(recordingSettings.saveDirectoryURL)
+                    }
+                    .glassButton()
+                }
+            }
+
+            Divider()
+
+            settingControlRow(L("Bộ mã hoá phần cứng", "Hardware codec")) {
+                Picker("", selection: $recordingSettings.codec) {
+                    ForEach(RecordingCodec.allCases) { c in Text(c.title).tag(c) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 210)
+            }
+
+            Divider()
+
+            settingControlRow(L("Tần số khung hình", "Frame rate")) {
+                Picker("", selection: $recordingSettings.fps) {
+                    ForEach(RecordingFPS.allCases) { f in Text(f.title).tag(f) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 190)
+            }
+
+            Divider()
+
+            settingControlRow(L("Đếm ngược (Toàn màn hình)", "Countdown (Full screen)")) {
+                Picker("", selection: $recordingSettings.countdownSeconds) {
+                    Text(L("Tắt", "Off")).tag(0)
+                    Text("3s").tag(3)
+                    Text("5s").tag(5)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 190)
+            }
+
+            Divider()
+
+            settingToggleRow(L("Thu âm thanh hệ thống (ScreenCaptureKit)", "Capture system audio (ScreenCaptureKit)"), isOn: $recordingSettings.captureSystemAudio)
+            Divider()
+            settingToggleRow(L("Thu âm từ Micro", "Capture microphone"), isOn: $recordingSettings.captureMicrophone)
+            Divider()
+            settingToggleRow(L("Hiển thị con trỏ chuột", "Show mouse cursor"), isOn: $recordingSettings.showCursor)
+            Divider()
+            settingToggleRow(L("Hiện khung Webcam nổi khi quay", "Show floating Webcam overlay"), isOn: $recordingSettings.showWebcam)
+
+            if recordingSettings.showWebcam {
+                Divider()
+                settingControlRow(L("Kích thước & khung Webcam", "Webcam size & shape")) {
+                    HStack(spacing: 8) {
+                        Picker("", selection: $recordingSettings.webcamSize) {
+                            ForEach(WebcamSize.allCases) { s in Text(s.title).tag(s) }
+                        }
+                        .labelsHidden()
+                        .frame(width: 96)
+
+                        Picker("", selection: $recordingSettings.webcamShape) {
+                            ForEach(WebcamShape.allCases) { sh in Text(sh.title).tag(sh) }
+                        }
+                        .labelsHidden()
+                        .frame(width: 108)
+                    }
+                }
+            }
+
+            Divider()
+            settingToggleRow(L("Hiệu ứng vòng tròn khi click chuột", "Click ripple highlight"), isOn: $recordingSettings.showClickHighlight)
+            Divider()
+            settingToggleRow(
+                L("Hiển thị phím tắt đang bấm (Keystroke HUD)", "Keystroke HUD overlay"),
+                subtitle: L("Chỉ hiện các tổ hợp phím & phím chức năng, cần quyền Trợ năng.", "Displays modifier shortcuts & special keys only; needs Accessibility."),
+                isOn: $recordingSettings.showKeystrokes
+            )
+            Divider()
+            settingToggleRow(L("Tự thêm video mới vào Kệ file", "Auto-add finished recordings to Shelf"), isOn: $recordingSettings.autoAddToShelf)
+            Divider()
+            settingToggleRow(L("Mở thẳng trình cắt & xuất GIF sau khi dừng", "Open Trim & GIF editor after stopping"), isOn: $recordingSettings.openEditorAfterStop)
+        }
+    }
+
+    @ViewBuilder
+    var displaySettingsCard: some View {
+        sectionCard(L("Màn hình & Hiển thị (BetterDisplay)", "Displays & BetterDisplay Controls")) {
+            settingToggleRow(
+                L("Điều khiển phần cứng màn hình rời qua DDC/CI", "Hardware DDC/CI control for external monitors"),
+                subtitle: L("Cho phép chỉnh độ sáng, loa, độ tương phản và ngõ vào qua cáp USB-C / HDMI / DisplayPort.",
+                          "Enables brightness, volume, contrast and input switching over USB-C / HDMI / DisplayPort."),
+                isOn: $displaySettings.enableDDC
+            )
+
+            Divider()
+
+            settingToggleRow(
+                L("Đồng bộ phím sáng bàn phím cho màn hình rời dưới con trỏ", "Sync brightness keys to external display under pointer"),
+                subtitle: perms.accessibilityTrusted
+                    ? L("Khi con trỏ chuột đang ở màn hình rời, phím sáng F1/F2 chỉnh trực tiếp màn hình đó.",
+                        "When the cursor is on an external monitor, brightness keys adjust that display.")
+                    : L("Yêu cầu quyền Trợ năng để bắt phím sáng phần cứng.",
+                        "Requires Accessibility access to intercept hardware brightness keys."),
+                isOn: $displaySettings.syncBrightnessKeysToExternal
+            )
+
+            Divider()
+
+            settingToggleRow(
+                L("Mặc định chỉ hiển thị độ phân giải HiDPI", "Filter to HiDPI resolutions by default"),
+                isOn: $displaySettings.preferHiDPIOnly
+            )
+
+            Divider()
+
+            settingControlRow(
+                L("Giới hạn Giảm sáng sâu tối đa", "Max Extra Dim depth"),
+                subtitle: L("Lớp phủ chỉ làm tối hiển thị, tự loại khỏi ảnh chụp & video.",
+                          "Software dim overlay is automatically excluded from captures & recordings.")
+            ) {
+                Picker("", selection: $displaySettings.maxExtraDim) {
+                    Text("60%").tag(0.60)
+                    Text("75%").tag(0.75)
+                    Text("85%").tag(0.85)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 190)
+            }
+
+            Divider()
+
+            HStack(spacing: 8) {
+                Button {
+                    displayManager.refreshDisplays(probeDDC: true)
+                } label: {
+                    Label(L("Quét lại màn hình", "Rescan Displays"), systemImage: "arrow.clockwise")
+                }
+                .glassButton()
+
+                Button {
+                    displayManager.resetAllOverlays()
+                } label: {
+                    Label(L("Tắt Giảm sáng & Màu ấm", "Reset Dim & Tint"), systemImage: "sun.max")
+                }
+                .glassButton()
+
+                if !VirtualDisplayManager.shared.virtualDisplays.isEmpty || !DisplayPiPManager.shared.activeDisplayIDs.isEmpty {
+                    Button(role: .destructive) {
+                        DisplayPiPManager.shared.closeAll()
+                        VirtualDisplayManager.shared.destroyAll()
+                        displayManager.refreshDisplays()
+                    } label: {
+                        Text(L("Đóng PiP & Màn hình ảo", "Close PiP & Virtual"))
+                    }
+                    .glassButton()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    var cleanerSettingsCard: some View {
+        sectionCard(L("Dọn dẹp & Gỡ ứng dụng (CleanMyMac)", "Cleaner & Uninstaller (CleanMyMac)")) {
+            settingToggleRow(
+                L("Chuyển tệp dọn dẹp vào Thùng rác (Khuyên dùng)", "Move cleaned files to Trash by default (Recommended)"),
+                subtitle: L("Khi tắt tuỳ chọn này, hệ thống sẽ xoá trực tiếp tệp rác sau khi hỏi xác nhận.",
+                          "When disabled, junk items are deleted permanently after confirmation."),
+                isOn: $cleanerSettings.moveToTrashByDefault
+            )
+
+            Divider()
+
+            settingToggleRow(
+                L("Quét cả bộ nhớ đệm Xcode & công cụ lập trình", "Include Xcode & developer tool caches"),
+                subtitle: L("DerivedData, Simulator, SwiftPM, Homebrew, npm/pnpm/yarn, CocoaPods, pip, Cargo, Gradle.",
+                          "DerivedData, Simulator, SwiftPM, Homebrew, npm/pnpm/yarn, CocoaPods, pip, Cargo, Gradle."),
+                isOn: $cleanerSettings.includeDeveloperCaches
+            )
+            .onChange(of: cleanerSettings.includeDeveloperCaches) { _, newValue in
+                CleanerManager.shared.handleDeveloperCachesSettingChanged(enabled: newValue)
+            }
+
+            Divider()
+
+            settingToggleRow(
+                L("Tự động quét khi mở mục Dọn dẹp", "Auto-scan when opening Cleaner tab"),
+                isOn: $cleanerSettings.autoScanOnOpen
+            )
+
+            Divider()
+
+            settingToggleRow(
+                L("Cảnh báo tệp thừa khi xoá ứng dụng ngoài app", "Alert for leftovers when an app is moved to Trash"),
+                subtitle: L("Theo dõi /Applications và ~/Applications, gợi ý dọn file thừa trong ~/Library.",
+                          "Watches Applications folders and offers one-click cleanup for orphaned ~/Library files."),
+                isOn: $cleanerSettings.watchAppTrashLeftovers
+            )
+
+            Divider()
+
+            settingControlRow(
+                L("Ngưỡng tệp lớn tối thiểu", "Large file minimum size")
+            ) {
+                Picker("", selection: $cleanerSettings.largeFileMinMB) {
+                    Text("50 MB").tag(50)
+                    Text("100 MB").tag(100)
+                    Text("250 MB").tag(250)
+                    Text("500 MB").tag(500)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 240)
+                .onChange(of: cleanerSettings.largeFileMinMB) { _, _ in
+                    CleanerManager.shared.handleLargeFileSettingsChanged()
+                }
+            }
+
+            Divider()
+
+            settingControlRow(
+                L("Đánh dấu là tệp cũ sau", "Mark file as old after")
+            ) {
+                Picker("", selection: $cleanerSettings.oldFileDays) {
+                    Text(L("30 ngày", "30d")).tag(30)
+                    Text(L("90 ngày", "90d")).tag(90)
+                    Text(L("180 ngày", "180d")).tag(180)
+                    Text(L("1 năm", "1y")).tag(365)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 240)
+                .onChange(of: cleanerSettings.oldFileDays) { _, _ in
+                    CleanerManager.shared.handleLargeFileSettingsChanged()
+                }
+            }
+
+            Divider()
+
+            HStack(spacing: 8) {
+                Button {
+                    CleanerDetailWindow.shared.show()
+                } label: {
+                    Label(L("Mở cửa sổ Dọn dẹp", "Open Cleaner Window"), systemImage: "sparkles")
+                }
+                .glassButton(prominent: true)
+
+                Button {
+                    CleanerManager.shared.openFullDiskAccessSettings()
+                } label: {
+                    Label(L("Quyền Toàn ổ đĩa…", "Full Disk Access…"), systemImage: "lock.shield")
+                }
+                .glassButton()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var permissionsDashboardCard: some View {
+        sectionCard(L("Quyền hệ thống", "System Permissions")) {
+            HStack {
+                Text(L("Kiểm tra trạng thái quyền thực tế từ macOS và mở đúng mục Cài đặt khi cần.",
+                       "Live macOS TCC permission status and direct links to each System Settings pane."))
+                    .noteText()
+                Spacer()
+                Button {
+                    perms.refresh()
+                } label: {
+                    Label(L("Kiểm tra lại", "Refresh"), systemImage: "arrow.clockwise")
+                }
+                .glassButton()
+            }
+
+            if perms.isAdHocSigned {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "signature").foregroundStyle(.orange).padding(.top, 2)
+                    Text(L("Bản hiện tại đang ký ad-hoc: mỗi lần build lại, macOS xem như chữ ký mới nên công tắc Trợ năng/Ghi màn hình cũ có thể hiển thị bật nhưng không còn hiệu lực. Chạy scripts/setup_dev_cert.sh một lần để giữ quyền ổn định qua các lần build.",
+                           "Current build is ad-hoc signed: each rebuild changes the signature, so previously enabled toggles may look on while macOS rejects them. Run scripts/setup_dev_cert.sh once to keep permissions across rebuilds."))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.orange.opacity(0.1)))
+            }
+
+            ForEach(PermissionKind.allCases) { kind in
+                let st = perms.state(for: kind)
+                HStack(spacing: 10) {
+                    Image(systemName: kind.symbol)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(st.isGranted ? .green : .accentColor)
+                        .frame(width: 24, height: 24)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill((st.isGranted ? Color.green : Color.accentColor).opacity(0.14)))
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(kind.title).font(.system(size: 13, weight: .medium))
+                        Text(kind.detail)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    Text(st.badgeText)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(st.tint.opacity(0.16)))
+                        .foregroundStyle(st.tint)
+
+                    HStack(spacing: 6) {
+                        if st == .granted {
+                            Button(L("Mở", "Open")) {
+                                perms.openSettings(for: kind, collapseNotch: false)
+                            }
+                            .glassButton()
+                        } else if case .perTarget = st {
+                            Button(L("Mở Cài đặt", "Open Settings")) {
+                                perms.openSettings(for: kind, collapseNotch: false)
+                            }
+                            .glassButton()
+                        } else {
+                            if kind == .accessibility || kind == .screenRecording {
+                                Button(L("Đặt lại", "Reset")) {
+                                    if kind == .accessibility {
+                                        perms.resetAccessibilityAndPrompt(collapseNotch: false)
+                                    } else {
+                                        perms.resetScreenRecordingAndPrompt(collapseNotch: false)
+                                    }
+                                }
+                                .glassButton()
+                            }
+                            if kind == .screenRecording || kind == .fullDiskAccess {
+                                Button(L("Khởi động lại", "Relaunch")) {
+                                    PermissionCenter.relaunchApp()
+                                }
+                                .glassButton()
+                                .help(L("macOS chỉ áp dụng quyền Ghi màn hình / Ổ đĩa đầy đủ sau khi mở lại app",
+                                        "macOS only applies Screen Recording / Full Disk Access after relaunching"))
+                            }
+                            if st == .notAsked {
+                                Button(L("Yêu cầu", "Request")) {
+                                    perms.request(kind: kind, collapseNotch: false)
+                                }
+                                .glassButton(prominent: false)
+                            } else {
+                                Button(L("Cấp quyền", "Grant")) {
+                                    perms.request(kind: kind, collapseNotch: false)
+                                }
+                                .glassButton(prominent: true)
+                            }
+                        }
+                    }
+                    .layoutPriority(1)
+                }
+                if kind != PermissionKind.allCases.last { Divider() }
+            }
         }
     }
 
@@ -1184,13 +1679,13 @@ struct SettingsView: View {
         }
 
         sectionCard(L("Hỗ trợ & Chẩn đoán", "Support & Diagnostics")) {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Button { AppDelegate.shared?.showTips(.start) } label: {
                     Label(L("Mẹo dùng", "Tips"), systemImage: "questionmark.circle")
                 }.glassButton()
 
                 Button { AppDelegate.shared?.showAbout() } label: {
-                    Label(L("Cửa sổ Giới thiệu", "About Window"), systemImage: "info.circle")
+                    Label(L("Giới thiệu", "About"), systemImage: "info.circle")
                 }.glassButton()
 
                 Button { AppDelegate.shared?.showBug() } label: {
@@ -1233,7 +1728,7 @@ struct SettingsView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(Color.accentColor)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(WindowIconButtonStyle(size: 24))
                 .help(L("Mở liên kết", "Open"))
             }
             if let copyID {
@@ -1252,7 +1747,7 @@ struct SettingsView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(isCopied ? Color.green : .secondary)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(WindowIconButtonStyle(size: 24))
                 .help(L("Sao chép", "Copy"))
             }
         }
@@ -1348,13 +1843,6 @@ struct SettingsView: View {
     }
 
     private func relaunchApp() {
-        let appURL = Bundle.main.bundleURL
-        let cfg = NSWorkspace.OpenConfiguration()
-        cfg.createsNewApplicationInstance = true
-        NSWorkspace.shared.openApplication(at: appURL, configuration: cfg) { _, _ in
-            Task { @MainActor in
-                NSApplication.shared.terminate(nil)
-            }
-        }
+        PermissionCenter.relaunchApp()
     }
 }

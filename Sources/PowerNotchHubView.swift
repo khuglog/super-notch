@@ -5,7 +5,7 @@ import SwiftUI
 
 // MARK: - Sub-tabs bên trong mục Hệ thống & Pin trên Tai thỏ
 
-enum SystemHubSubTab: String, CaseIterable, Identifiable {
+enum SystemHubSubTab: String, CaseIterable, NotchSubTabItem {
     case overview
     case devices
     case history
@@ -74,39 +74,20 @@ struct PowerSystemHubView: View {
 
     private var subTabBar: some View {
         HStack(spacing: 6) {
-            ForEach(SystemHubSubTab.allCases) { tab in
-                let selected = subTab == tab
-                Button {
-                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                        subTab = tab
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: tab.symbol)
-                            .font(.system(size: 10.5, weight: .semibold))
-                        Text(tab.title)
-                            .font(.system(size: 11, weight: .semibold))
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(selected ? Color.cyan.opacity(0.24) : Color.white.opacity(0.07)))
-                    .overlay(Capsule().strokeBorder(selected ? Color.cyan.opacity(0.45) : Color.clear, lineWidth: 1))
-                    .foregroundStyle(selected ? Color.cyan : .white.opacity(0.75))
-                }
-                .buttonStyle(HoverPlain())
-            }
+            NotchSubTabBar(items: SystemHubSubTab.allCases, selection: $subTab, tint: .cyan)
             Spacer(minLength: 0)
             if power.isKeepAwakeActive {
-                HStack(spacing: 4) {
-                    Image(systemName: "cup.and.saucer.fill")
-                    Text(power.keepAwakeFormattedRemaining).monospacedDigit()
+                TimelineView(.periodic(from: .now, by: power.keepAwakeEndsAt != nil ? 1.0 : 3600.0)) { ctx in
+                    HStack(spacing: 4) {
+                        Image(systemName: "cup.and.saucer.fill")
+                        Text(power.keepAwakeFormattedRemaining(at: ctx.date)).monospacedDigit()
+                    }
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.orange.opacity(0.18)))
                 }
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(.orange)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Capsule().fill(Color.orange.opacity(0.18)))
             }
             if power.isLowPowerModeEnabled {
                 HStack(spacing: 3) {
@@ -127,7 +108,7 @@ struct PowerSystemHubView: View {
     private var overviewContent: some View {
         HStack(spacing: 10) {
             batteryOverviewCard
-                .frame(width: 288)
+                .frame(width: 256)
             systemPerfGrid
         }
     }
@@ -158,10 +139,12 @@ struct PowerSystemHubView: View {
                     if let rem = b.formattedTimeRemaining {
                         Text(b.isCharging ? L("Đầy sau \(rem)", "Full in \(rem)") : L("Còn \(rem)", "\(rem) left"))
                             .font(.system(size: 10))
+                            .monospacedDigit()
                             .foregroundStyle(.white.opacity(0.6))
                     } else if let aw = b.adapterWatts, b.isPluggedIn {
                         Text(L("Sạc \(aw)W", "\(aw)W Adapter"))
                             .font(.system(size: 10))
+                            .monospacedDigit()
                             .foregroundStyle(.white.opacity(0.6))
                     }
                 }
@@ -176,6 +159,8 @@ struct PowerSystemHubView: View {
                     } label: {
                         Text(power.chargeOverride?.isActive == true ? L("Khôi phục", "Restore") : L("Sạc 100%", "Top Up"))
                             .font(.system(size: 10, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize()
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
                             .background(Capsule().fill(Color.orange.opacity(0.24)))
@@ -248,12 +233,18 @@ struct PowerSystemHubView: View {
                 colors: [Color.purple, Color.pink]
             )
             VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(L("Mạng & Nhiệt", "Net & Therm")).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.white.opacity(0.55))
-                    Spacer()
+                HStack(spacing: 4) {
+                    Text(L("Mạng & Nhiệt", "Net / Therm"))
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.55))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Spacer(minLength: 2)
                     Text(therm.0)
                         .font(.system(size: 9.5, weight: .semibold))
-                        .padding(.horizontal, 6)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 5.5)
                         .padding(.vertical, 2)
                         .background(Capsule().fill(therm.1.opacity(0.2)))
                         .foregroundStyle(therm.1)
@@ -301,10 +292,15 @@ struct PowerSystemHubView: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.6))
                     Spacer()
-                    Button { power.refreshBluetooth() } label: {
-                        Image(systemName: "arrow.clockwise").font(.system(size: 10.5))
+                    NotchMiniIconButton(
+                        symbol: "arrow.clockwise",
+                        size: 22,
+                        iconSize: 10,
+                        foreground: .white.opacity(0.8),
+                        help: L("Làm mới thiết bị Bluetooth", "Refresh Bluetooth devices")
+                    ) {
+                        power.refreshBluetooth()
                     }
-                    .buttonStyle(HoverPlain())
                 }
                 ScrollView(.vertical, showsIndicators: true) {
                     if power.sortedBluetoothDevices.isEmpty {
@@ -322,14 +318,11 @@ struct PowerSystemHubView: View {
                                         .frame(width: 18)
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(dev.name).font(.system(size: 11.5, weight: .medium)).lineLimit(1)
-                                        if dev.leftBattery != nil || dev.rightBattery != nil || dev.caseBattery != nil {
-                                            Text([
-                                                dev.leftBattery.map { "L \($0)%" },
-                                                dev.rightBattery.map { "R \($0)%" },
-                                                dev.caseBattery.map { L("Hộp \($0)%", "Case \($0)%") }
-                                            ].compactMap { $0 }.joined(separator: " · "))
-                                            .font(.system(size: 9.5))
-                                            .foregroundStyle(.white.opacity(0.55))
+                                        if let sub = dev.subBatterySummary {
+                                            Text(sub)
+                                                .font(.system(size: 9.5))
+                                                .monospacedDigit()
+                                                .foregroundStyle(.white.opacity(0.55))
                                         }
                                     }
                                     Spacer(minLength: 0)
@@ -362,10 +355,15 @@ struct PowerSystemHubView: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.6))
                     Spacer()
-                    Button { power.refreshEnergyConsumers() } label: {
-                        Image(systemName: "arrow.clockwise").font(.system(size: 10.5))
+                    NotchMiniIconButton(
+                        symbol: "arrow.clockwise",
+                        size: 22,
+                        iconSize: 10,
+                        foreground: .white.opacity(0.8),
+                        help: L("Làm mới danh sách app tiêu tốn năng lượng", "Refresh top energy consumers")
+                    ) {
+                        power.refreshEnergyConsumers()
                     }
-                    .buttonStyle(HoverPlain())
                 }
                 ScrollView(.vertical, showsIndicators: true) {
                     if power.topEnergyApps.isEmpty {
@@ -417,21 +415,23 @@ struct PowerSystemHubView: View {
 
                 if chartMode != .daily {
                     Picker("", selection: $timeframe) {
-                        ForEach(HistoryTimeframe.allCases) { tf in Text(tf.rawValue).tag(tf) }
+                        ForEach(HistoryTimeframe.allCases) { tf in Text(tf.shortTitle).tag(tf) }
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-                    .frame(width: 185)
+                    .frame(width: 210)
                 }
 
                 Spacer(minLength: 0)
 
                 Button {
-                    AppDelegate.shared?.controller.collapse()
+                    AppDelegate.shared?.controller.collapse(restoreFocus: false)
                     BatteryHistoryWindow.shared.show()
                 } label: {
                     Label(L("Biểu đồ lớn", "Expand"), systemImage: "arrow.up.left.and.arrow.down.right")
                         .font(.system(size: 11, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize()
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
                         .background(Capsule().fill(Color.cyan.opacity(0.22)))
@@ -481,9 +481,9 @@ struct PowerSystemHubView: View {
             } else {
                 Chart {
                     ForEach(days) { d in
-                        BarMark(x: .value("Day", d.formattedDate), y: .value("Min", d.batteryMinutes / 60.0))
+                        BarMark(x: .value("Day", d.formattedDate), y: .value("Hours", d.batteryMinutes / 60.0))
                             .foregroundStyle(.cyan)
-                        BarMark(x: .value("Day", d.formattedDate), y: .value("Min", d.chargingMinutes / 60.0))
+                        BarMark(x: .value("Day", d.formattedDate), y: .value("Hours", d.chargingMinutes / 60.0))
                             .foregroundStyle(.green)
                     }
                 }
@@ -499,8 +499,11 @@ struct PowerSystemHubView: View {
             if tempSamples.count < 2 {
                 chartEmptyPlaceholder
             } else {
+                let unit = settings.useFahrenheit ? "°F" : "°C"
                 Chart(tempSamples) { s in
-                    LineMark(x: .value("T", s.timestamp), y: .value("Temp", s.temperatureCelsius ?? 30))
+                    let c = s.temperatureCelsius ?? 30
+                    let tempVal = settings.useFahrenheit ? (c * 9.0 / 5.0 + 32.0) : c
+                    LineMark(x: .value("T", s.timestamp), y: .value(unit, tempVal))
                         .interpolationMethod(.catmullRom)
                         .foregroundStyle(.orange)
                 }
@@ -542,9 +545,19 @@ final class BatteryHistoryWindow {
 
     func show() {
         if panel == nil {
-            panel = Panel { AnyView(BatteryHistoryDetailView()) }
+            panel = Panel(
+                title: L("Super Notch · Biểu đồ Pin 14 ngày", "Super Notch · 14-Day Battery History"),
+                resizable: true,
+                minSize: NSSize(width: 680, height: 480),
+                defaultSize: NSSize(width: 780, height: 560),
+                autosaveName: "SuperNotchBatteryHistory"
+            ) { AnyView(BatteryHistoryDetailView()) }
         }
         panel?.show(attention: false)
+    }
+
+    func lowerLevel() {
+        panel?.lowerLevel()
     }
 }
 
@@ -554,6 +567,15 @@ struct BatteryHistoryDetailView: View {
     @State private var timeframe: HistoryTimeframe = .twentyFourHours
     @State private var showClearConfirm = false
 
+    private func displayTemp(_ celsius: Double) -> Double {
+        settings.useFahrenheit ? (celsius * 9.0 / 5.0 + 32.0) : celsius
+    }
+
+    private func formatTemp(_ celsius: Double) -> String {
+        let unit = settings.useFahrenheit ? "°F" : "°C"
+        return String(format: "%.1f%@", displayTemp(celsius), unit)
+    }
+
     var body: some View {
         let filtered = power.filteredHistory(timeframe: timeframe)
         let daily = power.dailyUsage(days: 7)
@@ -561,36 +583,44 @@ struct BatteryHistoryDetailView: View {
         let avgTempVal = avgTemp.isEmpty ? nil : avgTemp.reduce(0, +) / Double(avgTemp.count)
         let minPct = filtered.map(\.percentage).min()
         let maxPct = filtered.map(\.percentage).max()
+        let tempUnit = settings.useFahrenheit ? "°F" : "°C"
 
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
+            HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L("Lịch sử & Phân tích Pin", "Battery History & Analytics"))
                         .font(.system(size: 20, weight: .bold, design: .rounded))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                     Text(L("Lưu trữ tối đa 14 ngày · loại bỏ khoảng ngủ máy > 15 phút", "Retains up to 14 days · excludes sleep gaps > 15 min"))
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
-                Picker("", selection: $timeframe) {
-                    ForEach(HistoryTimeframe.allCases) { tf in Text(tf.title).tag(tf) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 280)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
-                Button(role: .destructive) {
-                    showClearConfirm = true
-                } label: {
-                    Label(L("Xoá lịch sử", "Clear"), systemImage: "trash")
+                HStack(spacing: 10) {
+                    Picker("", selection: $timeframe) {
+                        ForEach(HistoryTimeframe.allCases) { tf in Text(tf.title).tag(tf) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+
+                    Button(role: .destructive) {
+                        showClearConfirm = true
+                    } label: {
+                        Label(L("Xoá lịch sử", "Clear"), systemImage: "trash")
+                    }
+                    .glassButton()
                 }
-                .glassButton()
+                .layoutPriority(1)
             }
 
             HStack(spacing: 10) {
                 kpiBox(L("Mức pin hiện tại", "Current"), "\(power.battery.percentage)%", .green)
                 kpiBox(L("Thấp / Cao nhất", "Min / Max"), (minPct != nil && maxPct != nil) ? "\(minPct!)% – \(maxPct!)%" : "--", .blue)
-                kpiBox(L("Nhiệt độ TB", "Avg Temp"), avgTempVal.map { String(format: "%.1f°C", $0) } ?? "--", .orange)
+                kpiBox(L("Nhiệt độ TB", "Avg Temp"), avgTempVal.map { formatTemp($0) } ?? "--", .orange)
                 kpiBox(L("Số mẫu đã ghi", "Samples"), "\(filtered.count)", .purple)
             }
 
@@ -600,7 +630,7 @@ struct BatteryHistoryDetailView: View {
                     Text(L("Chưa đủ điểm dữ liệu cho khung thời gian này.", "Not enough data points for this timeframe."))
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 140)
+                        .frame(maxWidth: .infinity, minHeight: 140, maxHeight: .infinity)
                 } else {
                     Chart(filtered) { s in
                         AreaMark(x: .value("Time", s.timestamp), y: .value("Level", s.percentage))
@@ -612,7 +642,7 @@ struct BatteryHistoryDetailView: View {
                             .foregroundStyle(.green)
                     }
                     .chartYScale(domain: 0...100)
-                    .frame(height: 150)
+                    .frame(minHeight: 140, maxHeight: .infinity)
                 }
             }
             .padding(12)
@@ -633,33 +663,35 @@ struct BatteryHistoryDetailView: View {
                         L("Dùng pin", "Battery"): Color.blue,
                         L("Cắm sạc", "Plugged"): Color.green
                     ])
-                    .frame(height: 130)
+                    .frame(minHeight: 125, maxHeight: .infinity)
                 }
                 .padding(12)
                 .softCard(cornerRadius: 14)
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(L("Nhiệt độ pin (°C)", "Battery Temperature (°C)")).font(.system(size: 12.5, weight: .semibold))
+                    Text(L("Nhiệt độ pin (\(tempUnit))", "Battery Temperature (\(tempUnit))")).font(.system(size: 12.5, weight: .semibold))
                     let tempData = filtered.filter { $0.temperatureCelsius != nil }
                     if tempData.count < 2 {
                         Text(L("Chưa đủ mẫu nhiệt độ", "Not enough temperature samples"))
                             .font(.system(size: 12)).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, minHeight: 130)
+                            .frame(maxWidth: .infinity, minHeight: 125, maxHeight: .infinity)
                     } else {
                         Chart(tempData) { s in
-                            LineMark(x: .value("Time", s.timestamp), y: .value("°C", s.temperatureCelsius ?? 30))
+                            LineMark(x: .value("Time", s.timestamp), y: .value(tempUnit, displayTemp(s.temperatureCelsius ?? 30)))
                                 .interpolationMethod(.catmullRom)
                                 .foregroundStyle(.orange)
                         }
-                        .frame(height: 130)
+                        .frame(minHeight: 125, maxHeight: .infinity)
                     }
                 }
                 .padding(12)
                 .softCard(cornerRadius: 14)
             }
         }
-        .padding(18)
-        .frame(width: 760, height: 550)
+        .padding(.horizontal, 18)
+        .padding(.top, 38)
+        .padding(.bottom, 18)
+        .frame(minWidth: 680, maxWidth: .infinity, minHeight: 480, maxHeight: .infinity)
         .alert(L("Xoá toàn bộ lịch sử pin?", "Clear all battery history?"), isPresented: $showClearConfirm) {
             Button(L("Xoá", "Clear"), role: .destructive) { power.clearHistory() }
             Button(L("Huỷ", "Cancel"), role: .cancel) {}
