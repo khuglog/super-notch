@@ -421,7 +421,16 @@ final class NotchModel: ObservableObject {
     init() {
         let d = UserDefaults.standard
         if let paths = d.stringArray(forKey: "shelf") {
-            shelf = paths.map { URL(fileURLWithPath: $0) }
+            let loaded = paths.map { URL(fileURLWithPath: $0) }
+            if !d.bool(forKey: "shelfNewestFirstMigrated") {
+                shelf = loaded.reversed()
+                d.set(shelf.map(\.path), forKey: "shelf")
+                d.set(true, forKey: "shelfNewestFirstMigrated")
+            } else {
+                shelf = loaded
+            }
+        } else {
+            d.set(true, forKey: "shelfNewestFirstMigrated")
         }
         if let data = d.data(forKey: "notes"), let list = try? JSONDecoder().decode([NoteItem].self, from: data) {
             notes = list
@@ -540,9 +549,13 @@ final class NotchModel: ObservableObject {
     }
 
 
-    // Kệ file
+    // Kệ file (mới nhất đứng đầu)
     func addToShelf(_ urls: [URL]) {
-        for u in urls where !shelf.contains(u) { shelf.append(u) }
+        var seen = Set<URL>()
+        let incoming = urls.filter { seen.insert($0).inserted }
+        guard !incoming.isEmpty else { return }
+        shelf.removeAll { seen.contains($0) }
+        shelf.insert(contentsOf: incoming, at: 0)
         saveShelf()
     }
     /// File tải xong tự lên kệ: kệ quá 60 file thì bớt file cũ nhất (file không còn trước, rồi file trong Tải về).
@@ -551,14 +564,15 @@ final class NotchModel: ObservableObject {
         guard shelf.count > limit else { return }
         var list = shelf
         let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0].standardizedFileURL.path
-        // Lượt 1: file không còn. Lượt 2: file trong Tải về. Đi từ cũ nhất (đầu danh sách).
+        // Lượt 1: file không còn. Lượt 2: file trong Tải về. Đi từ cũ nhất (cuối danh sách).
         for pass in 0..<2 {
-            var i = 0
-            while list.count > limit, i < list.count {
+            var i = list.count - 1
+            while list.count > limit, i >= 0 {
                 let u = list[i]
                 let drop = pass == 0 ? !FileManager.default.fileExists(atPath: u.path)
                                      : u.standardizedFileURL.path.hasPrefix(downloads + "/")
-                if drop { list.remove(at: i) } else { i += 1 }
+                if drop { list.remove(at: i) }
+                i -= 1
             }
         }
         guard list.count != shelf.count else { return }
@@ -2397,6 +2411,9 @@ struct TimerView: View {
                     ForEach(awakePresets, id: \.self) { mins in
                         let dur: KeepAwakeDuration = mins == 0 ? .indefinite : .minutes(mins)
                         let selected = settings.keepAwakeDuration == dur
+                        let fillColor: Color = selected ? Color.orange.opacity(0.28) : Color.white.opacity(0.08)
+                        let strokeColor: Color = selected ? Color.orange.opacity(0.55) : Color.clear
+                        let textColor: Color = selected ? Color.orange : Color.white.opacity(0.9)
                         Button {
                             settings.keepAwakeDuration = dur
                             if power.isKeepAwakeActive {
@@ -2407,9 +2424,9 @@ struct TimerView: View {
                                 .font(.system(size: 11, weight: .semibold))
                                 .monospacedDigit()
                                 .frame(width: 62, height: 26)
-                                .background(Capsule().fill(selected ? Color.orange.opacity(0.28) : Color.white.opacity(0.08)))
-                                .overlay(Capsule().strokeBorder(selected ? Color.orange.opacity(0.55) : Color.clear, lineWidth: 1))
-                                .foregroundStyle(selected ? Color.orange : .white.opacity(0.9))
+                                .background(Capsule().fill(fillColor))
+                                .overlay(Capsule().strokeBorder(strokeColor, lineWidth: 1))
+                                .foregroundStyle(textColor)
                                 .contentShape(Capsule())
                         }
                         .buttonStyle(HoverPlain())
@@ -2785,23 +2802,41 @@ struct ShelfView: View {
                     }
                 }
                 GeometryReader { geo in
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        // Lazy: kệ nhiều file thì chỉ dựng thẻ đang thấy (ảnh xem trước, thông tin file).
-                        LazyHStack(spacing: 10) {
-                            // File đang tải đứng đầu hàng; tải xong tự thành file trên kệ (tắt được trong Cài đặt).
-                            ForEach(m.downloadItems) { d in
-                                DownloadCard(item: d)
-                                    .transition(.scale(scale: 0.85).combined(with: .opacity))
+                    ScrollViewReader { proxy in
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            // Lazy: kệ nhiều file thì chỉ dựng thẻ đang thấy (ảnh xem trước, thông tin file).
+                            LazyHStack(spacing: 10) {
+                                // File đang tải đứng đầu hàng; tải xong tự thành file trên kệ (tắt được trong Cài đặt).
+                                ForEach(m.downloadItems) { d in
+                                    DownloadCard(item: d)
+                                        .id(d.id)
+                                        .transition(.scale(scale: 0.85).combined(with: .opacity))
+                                }
+                                ForEach(list, id: \.self) { url in
+                                    ShelfItem(url: url, m: m, selected: m.shelfSelection.contains(url), space: "shelfArea")
+                                        .id(url)
+                                }
                             }
-                            ForEach(list, id: \.self) { url in
-                                ShelfItem(url: url, m: m, selected: m.shelfSelection.contains(url), space: "shelfArea")
+                            .animation(.spring(response: 0.35, dampingFraction: 0.85), value: m.downloadItems.map(\.id))
+                            .padding(Self.rowPad)
+                            .frame(minWidth: geo.size.width, minHeight: geo.size.height, alignment: .topLeading)
+                            // Kéo khung ở chỗ trống để chọn nhiều, bấm chỗ trống để bỏ chọn.
+                            .modifier(ShelfMarquee(m: m, space: "shelfArea", state: marquee, root: false))
+                        }
+                        .onChange(of: m.shelf.first) { _, newFirst in
+                            if let first = newFirst, m.visibleShelf.first == first {
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                                    proxy.scrollTo(first, anchor: .leading)
+                                }
                             }
                         }
-                        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: m.downloadItems.map(\.id))
-                        .padding(Self.rowPad)
-                        .frame(minWidth: geo.size.width, minHeight: geo.size.height, alignment: .topLeading)
-                        // Kéo khung ở chỗ trống để chọn nhiều, bấm chỗ trống để bỏ chọn.
-                        .modifier(ShelfMarquee(m: m, space: "shelfArea", state: marquee, root: false))
+                        .onChange(of: m.downloadItems.first?.id) { _, newID in
+                            if let firstID = newID {
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                                    proxy.scrollTo(firstID, anchor: .leading)
+                                }
+                            }
+                        }
                     }
                 }
                 .frame(height: ShelfItem.height + Self.rowPad * 2)

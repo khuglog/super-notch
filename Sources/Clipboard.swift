@@ -1032,9 +1032,14 @@ struct ClipChips: View {
             guard let id = c.sourceID else { continue }
             counts[id, default: (c.sourceName ?? id, 0)].1 += 1
         }
-        return counts.map { (id: $0.key, name: $0.value.0, count: $0.value.1) }
-            .sorted { $0.count != $1.count ? $0.count > $1.count : $0.name < $1.name }
-            .prefix(large ? 20 : 8).map { $0 }
+        var result: [(id: String, name: String, count: Int)] = counts.map { entry in
+            (id: entry.key, name: entry.value.0, count: entry.value.1)
+        }
+        result.sort { lhs, rhs in
+            lhs.count != rhs.count ? lhs.count > rhs.count : lhs.name < rhs.name
+        }
+        let limit = large ? 20 : 8
+        return result.count > limit ? Array(result.prefix(limit)) : result
     }
 
     private var categoryCounts: [ClipCategory: Int] {

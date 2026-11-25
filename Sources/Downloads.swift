@@ -193,7 +193,7 @@ final class DownloadWatcher {
         }
         let live = entries.values.filter { now - $0.lastChange <= Self.staleAfter }
         // Thẻ ở Kệ file: hiện cả file đang tạm dừng (để bấm Tiếp tục / Huỷ), chỉ ẩn khỏi dạng gọn.
-        let items = entries.values.sorted { $0.started < $1.started }.map { e -> DownloadItem in
+        let items = entries.values.sorted { $0.started > $1.started }.map { e -> DownloadItem in
             let p = e.progress
             let frac: Double? = p.totalUnitCount > 0 ? min(Double(p.completedUnitCount) / Double(p.totalUnitCount), 1) : nil
             var remain: Double?
@@ -207,7 +207,7 @@ final class DownloadWatcher {
                                 copying: e.isCopy, receiving: e.operation == .receiving, source: e.source)
         }
         if m.downloadItems != items { m.downloadItems = items }
-        guard let first = live.min(by: { $0.started < $1.started }) else {
+        guard let first = live.max(by: { $0.started < $1.started }) else {
             m.downloads = nil
             setSampler(fast: entries.isEmpty ? nil : false)
             return

@@ -524,7 +524,10 @@ struct DisplayHubView: View {
     }
 
     private func refreshRateChip(hz: Int, active: Bool, displayID: CGDirectDisplayID) -> some View {
-        Button {
+        let fillColor: Color = active ? Tab.display.tint.opacity(0.24) : Color.white.opacity(0.08)
+        let strokeColor: Color = active ? Tab.display.tint.opacity(0.55) : Color.white.opacity(0.1)
+        let textColor: Color = active ? Tab.display.tint : Color.white.opacity(0.75)
+        return Button {
             dm.applyRefreshRate(hz, for: displayID)
         } label: {
             Text("\(hz)Hz")
@@ -534,9 +537,9 @@ struct DisplayHubView: View {
                 .fixedSize()
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(Capsule().fill(active ? Tab.display.tint.opacity(0.24) : Color.white.opacity(0.08)))
-                .overlay(Capsule().strokeBorder(active ? Tab.display.tint.opacity(0.55) : Color.white.opacity(0.1), lineWidth: 1))
-                .foregroundStyle(active ? Tab.display.tint : .white.opacity(0.75))
+                .background(Capsule().fill(fillColor))
+                .overlay(Capsule().strokeBorder(strokeColor, lineWidth: 1))
+                .foregroundStyle(textColor)
                 .contentShape(Capsule())
         }
         .buttonStyle(HoverPlain(scale: 1.03))
@@ -558,7 +561,10 @@ struct DisplayHubView: View {
     }
 
     private func rotationChip(deg: Int, active: Bool, canRotate: Bool, displayID: CGDirectDisplayID) -> some View {
-        Button {
+        let fillColor: Color = active ? Color.orange.opacity(0.24) : Color.white.opacity(0.08)
+        let strokeColor: Color = active ? Color.orange.opacity(0.55) : Color.white.opacity(0.1)
+        let textColor: Color = active ? Color.orange : Color.white.opacity(canRotate ? 0.78 : 0.35)
+        return Button {
             dm.setRotation(deg, for: displayID)
         } label: {
             Text("\(deg)°")
@@ -568,9 +574,9 @@ struct DisplayHubView: View {
                 .fixedSize()
                 .padding(.horizontal, 7)
                 .padding(.vertical, 4)
-                .background(Capsule().fill(active ? Color.orange.opacity(0.24) : Color.white.opacity(0.08)))
-                .overlay(Capsule().strokeBorder(active ? Color.orange.opacity(0.55) : Color.white.opacity(0.1), lineWidth: 1))
-                .foregroundStyle(active ? Color.orange : .white.opacity(canRotate ? 0.78 : 0.35))
+                .background(Capsule().fill(fillColor))
+                .overlay(Capsule().strokeBorder(strokeColor, lineWidth: 1))
+                .foregroundStyle(textColor)
                 .contentShape(Capsule())
         }
         .buttonStyle(HoverPlain(scale: 1.03))

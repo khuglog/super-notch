@@ -208,30 +208,32 @@ private struct PillButtonBody: View {
     var body: some View {
         let accent = tint ?? Color.accentColor
         let activeHover = hovered && enabled
-        configuration.label
-            .font(.system(size: compact ? 10.5 : 11, weight: .semibold))
+        let idleOpacity: Double = configuration.isPressed
+            ? NotchTokens.pillPressedFill
+            : (activeHover ? NotchTokens.pillHoverFill : NotchTokens.pillIdleFill)
+        let fillColor: Color = prominent ? accent : Color.white.opacity(idleOpacity)
+        let strokeColor: Color = Color.white.opacity(activeHover ? NotchTokens.pillHoverStroke : 0)
+        let hoverScale: CGFloat = compact ? NotchTokens.pillCompactHoverScale : NotchTokens.pillHoverScale
+        let scale: CGFloat = configuration.isPressed ? NotchTokens.pillPressedScale : (activeHover ? hoverScale : 1)
+        let shadowColor: Color = (prominent ? accent : Color.white).opacity(activeHover ? 0.25 : 0)
+        let shadowRadius: CGFloat = activeHover ? 4 : 0
+        let fontSize: CGFloat = compact ? 10.5 : 11
+        let hPad: CGFloat = compact ? 8 : 11
+        let vPad: CGFloat = compact ? 5 : 6
+        return configuration.label
+            .font(.system(size: fontSize, weight: .semibold))
             .monospacedDigit()
             .lineLimit(1)
             .fixedSize()
-            .padding(.horizontal, compact ? 8 : 11)
-            .padding(.vertical, compact ? 5 : 6)
-            .background(
-                Capsule().fill(
-                    prominent
-                        ? accent
-                        : Color.white.opacity(
-                            configuration.isPressed
-                                ? NotchTokens.pillPressedFill
-                                : (activeHover ? NotchTokens.pillHoverFill : NotchTokens.pillIdleFill)
-                        )
-                )
-            )
-            .overlay(Capsule().strokeBorder(Color.white.opacity(activeHover ? NotchTokens.pillHoverStroke : 0), lineWidth: 1))
+            .padding(.horizontal, hPad)
+            .padding(.vertical, vPad)
+            .background(Capsule().fill(fillColor))
+            .overlay(Capsule().strokeBorder(strokeColor, lineWidth: 1))
             .brightness(prominent && activeHover ? 0.08 : 0)
             .foregroundStyle(.white)
             .opacity(enabled ? 1 : 0.45)
-            .scaleEffect(configuration.isPressed ? NotchTokens.pillPressedScale : (activeHover ? (compact ? NotchTokens.pillCompactHoverScale : NotchTokens.pillHoverScale) : 1))
-            .shadow(color: (prominent ? accent : Color.white).opacity(activeHover ? 0.25 : 0), radius: activeHover ? 4 : 0)
+            .scaleEffect(scale)
+            .shadow(color: shadowColor, radius: shadowRadius)
             .contentShape(Capsule())
             .onHover { inside in withAnimation(HoverAnim.bounce) { hovered = inside } }
             .onDisappear { hovered = false }
