@@ -67,6 +67,7 @@ struct SettingsView: View {
     @ObservedObject private var displaySettings = DisplaySettings.shared
     @ObservedObject private var displayManager = DisplayManager.shared
     @ObservedObject private var cleanerSettings = CleanerSettings.shared
+    @ObservedObject private var handoff = HandoffCenter.shared
 
     @State private var login = SMAppService.mainApp.status == .enabled
     @State private var languageChoice: AppLanguageChoice = {
@@ -84,6 +85,10 @@ struct SettingsView: View {
     @AppStorage("showHeadphones") private var showHeadphones = true
     @AppStorage("showNetwork") private var showNetwork = true
     @AppStorage("showCopyToast") private var showCopyToast = true
+    @AppStorage("handoffClipboard") private var handoffClipboard = true
+    @AppStorage("handoffNotifications") private var handoffNotifications = true
+    @AppStorage("handoffDeviceAlerts") private var handoffDeviceAlerts = true
+    @AppStorage("handoffAppActivity") private var handoffAppActivity = true
     @AppStorage("showDownloads") private var showDownloads = true
     @AppStorage("downloadsToShelf") private var downloadsToShelf = true
     @AppStorage("stackDoubleControl") private var stackDoubleControl = true
@@ -892,6 +897,24 @@ struct SettingsView: View {
             settingToggleRow(L("Mất mạng và có mạng lại", "Internet lost / back"), isOn: $showNetwork)
             Divider()
             settingToggleRow(L("\"Đã chép\" trên tai thỏ mỗi lần copy", "\"Copied\" banner on every copy"), isOn: $showCopyToast)
+            Divider()
+            settingToggleRow(L("Handoff & Bộ nhớ tạm chung (copy từ iPhone / iPad)", "Handoff & Universal Clipboard (copy from iPhone / iPad)"), isOn: $handoffClipboard)
+            Divider()
+            settingToggleRow(L("Thông báo Handoff trên Tai thỏ", "Handoff notifications on Notch"), isOn: $handoffNotifications)
+            Divider()
+            settingToggleRow(
+                L("Thiết bị Continuity (Camera iPhone, Sidecar, Phản chiếu)", "Continuity devices (iPhone Camera, Sidecar, Mirroring)"),
+                isOn: $handoffDeviceAlerts,
+                disabled: !handoffNotifications
+            )
+            Divider()
+            settingToggleRow(
+                L("Ứng dụng Handoff đang mở trên iPhone / iPad (cần Trợ năng)", "Active Handoff app on iPhone / iPad (needs Accessibility)"),
+                isOn: $handoffAppActivity,
+                disabled: !handoffNotifications
+            )
+            .onChange(of: handoffNotifications) { HandoffCenter.shared.refreshObservers() }
+            .onChange(of: handoffAppActivity) { HandoffCenter.shared.refreshObservers() }
         }
     }
 
@@ -1019,6 +1042,89 @@ struct SettingsView: View {
                 }
             }
         }
+
+        sectionCard(L("Thiết bị Handoff & Continuity (iCloud)", "Handoff & Continuity Devices (iCloud)")) {
+            HStack(spacing: 8) {
+                Text(L("Tự nhận iPhone / iPad cùng tài khoản iCloud khi copy (Universal Clipboard), dùng Camera Continuity, Sidecar hoặc Phản chiếu iPhone.",
+                       "Detects iPhone / iPad on the same iCloud account for Universal Clipboard, Continuity Camera, Sidecar, and iPhone Mirroring."))
+                    .noteText()
+                Spacer(minLength: 8)
+                Button {
+                    HandoffCenter.openSystemHandoffSettings()
+                } label: {
+                    Label(L("Cài đặt Handoff…", "Handoff Settings…"), systemImage: "gearshape")
+                }
+                .glassButton()
+                Button {
+                    handoff.refreshDevices()
+                } label: {
+                    Label(L("Làm mới", "Refresh"), systemImage: "arrow.clockwise")
+                }
+                .glassButton()
+            }
+
+            if handoff.nearbyDevices.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L("Chưa phát hiện thiết bị Continuity Camera / Sidecar đang hoạt động.", "No active Continuity Camera / Sidecar devices detected right now."))
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Text(L("Universal Clipboard (copy từ iPhone / iPad) vẫn tự động hoạt động miễn hai máy dùng chung iCloud, bật Wi-Fi và Bluetooth.",
+                           "Universal Clipboard (copy from iPhone / iPad) still works automatically whenever devices share the same iCloud account with Wi-Fi and Bluetooth on."))
+                        .noteText()
+                }
+                .padding(.vertical, 8)
+            } else {
+                ForEach(handoff.nearbyDevices) { dev in
+                    HStack(spacing: 10) {
+                        Image(systemName: dev.kind.symbol)
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(HandoffCenter.accentColor)
+                            .frame(width: 28, height: 28)
+                            .background(Circle().fill(HandoffCenter.accentColor.opacity(0.14)))
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(dev.name).font(.system(size: 13, weight: .semibold))
+                                Text(dev.kind.displayLabel)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill(Color.primary.opacity(0.08)))
+                                    .foregroundStyle(.secondary)
+                            }
+                            HStack(spacing: 6) {
+                                if dev.hasCamera { handoffBadge(L("Camera", "Camera"), active: dev.isCameraInUse) }
+                                if dev.hasMicrophone { handoffBadge(L("Micro", "Mic"), active: false) }
+                                if dev.isSidecar { handoffBadge("Sidecar", active: true) }
+                                if dev.isWired { handoffBadge(L("Có dây", "Wired"), active: false) }
+                            }
+                        }
+                        Spacer()
+                        if dev.isCameraInUse {
+                            Text(L("Đang dùng", "In Use"))
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.green)
+                        } else {
+                            Text(L("Sẵn sàng", "Ready"))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(11)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.045)))
+                }
+            }
+        }
+    }
+
+    private func handoffBadge(_ text: String, active: Bool) -> some View {
+        Text(text)
+            .font(.system(size: 10, weight: .semibold))
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(active ? HandoffCenter.accentColor.opacity(0.2) : Color.primary.opacity(0.07)))
+            .foregroundStyle(active ? HandoffCenter.accentColor : .secondary)
     }
 
     // MARK: 7. Công cụ & Phím tắt

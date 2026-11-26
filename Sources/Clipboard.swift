@@ -156,6 +156,8 @@ enum ClipCategory: String, CaseIterable {
 
 struct ClipItem: Identifiable, Equatable {
     static func == (lhs: ClipItem, rhs: ClipItem) -> Bool { lhs.id == rhs.id }
+    static let handoffSourceID = "com.apple.handoff"
+
     var id = UUID()
     var kind: ClipKind
     var date = Date()
@@ -164,14 +166,32 @@ struct ClipItem: Identifiable, Equatable {
     var linkTitle: String?
     /// Tên người dùng tự đặt (chuột phải → Đặt tên), tìm được bằng tên này.
     var name: String?
+    var isHandoff: Bool = false
+    var handoffDeviceName: String? = nil
+    var handoffDeviceKind: HandoffDeviceKind? = nil
     let category: ClipCategory
 
-    init(kind: ClipKind, date: Date = Date(), sourceID: String? = nil, sourceName: String? = nil, id: UUID = UUID()) {
+    var handoffSymbol: String { (handoffDeviceKind ?? .unknown).copySymbol }
+    var handoffDeviceSymbol: String { (handoffDeviceKind ?? .unknown).symbol }
+
+    init(
+        kind: ClipKind,
+        date: Date = Date(),
+        sourceID: String? = nil,
+        sourceName: String? = nil,
+        id: UUID = UUID(),
+        isHandoff: Bool = false,
+        handoffDeviceName: String? = nil,
+        handoffDeviceKind: HandoffDeviceKind? = nil
+    ) {
         self.id = id
         self.kind = kind
         self.date = date
         self.sourceID = sourceID
         self.sourceName = sourceName
+        self.isHandoff = isHandoff
+        self.handoffDeviceName = handoffDeviceName
+        self.handoffDeviceKind = handoffDeviceKind
         switch kind {
         case .files: category = .file
         case .image: category = .image
@@ -214,8 +234,9 @@ struct ClipItem: Identifiable, Equatable {
     func matches(_ query: String) -> Bool {
         let words = query.split(whereSeparator: { $0 == " " }).map { ClipParse.fold(String($0)) }
         guard !words.isEmpty else { return true }
-        let hay = ClipParse.fold([name ?? "", preview, text ?? "", linkTitle ?? "", sourceName ?? ""].joined(separator: " "))
-        let app = ClipParse.fold(sourceName ?? "")
+        let handoffExtra = isHandoff ? "handoff icloud \(handoffDeviceKind?.displayLabel ?? "") \(handoffDeviceName ?? "")" : ""
+        let hay = ClipParse.fold([name ?? "", preview, text ?? "", linkTitle ?? "", sourceName ?? "", handoffExtra].joined(separator: " "))
+        let app = ClipParse.fold([sourceName ?? "", handoffExtra].joined(separator: " "))
         for w in words {
             if w.hasPrefix("@") {
                 let tag = String(w.dropFirst())
@@ -453,6 +474,9 @@ struct StoredClip: Codable {
     var sourceName: String?
     var linkTitle: String?
     var name: String?
+    var isHandoff: Bool?
+    var handoffDeviceName: String?
+    var handoffDeviceKind: String?
     var type: String
     var text: String?
     var paths: [String]?
@@ -477,7 +501,18 @@ enum ClipStore {
     private static var pinsFile: URL { dir.appendingPathComponent("pins.json") }
 
     static func encode(_ c: ClipItem, inlineImage: Bool) -> StoredClip? {
-        var s = StoredClip(id: c.id, date: c.date, sourceID: c.sourceID, sourceName: c.sourceName, linkTitle: c.linkTitle, name: c.name, type: "text")
+        var s = StoredClip(
+            id: c.id,
+            date: c.date,
+            sourceID: c.sourceID,
+            sourceName: c.sourceName,
+            linkTitle: c.linkTitle,
+            name: c.name,
+            isHandoff: c.isHandoff ? true : nil,
+            handoffDeviceName: c.handoffDeviceName,
+            handoffDeviceKind: c.handoffDeviceKind?.rawValue,
+            type: "text"
+        )
         switch c.kind {
         case .text(let t): s.text = t
         case .files(let urls): s.type = "files"; s.paths = urls.map(\.path)
@@ -515,7 +550,16 @@ enum ClipStore {
             else { return nil }
         default: return nil
         }
-        var item = ClipItem(kind: kind, date: s.date, sourceID: s.sourceID, sourceName: s.sourceName, id: s.id)
+        var item = ClipItem(
+            kind: kind,
+            date: s.date,
+            sourceID: s.sourceID,
+            sourceName: s.sourceName,
+            id: s.id,
+            isHandoff: s.isHandoff ?? false,
+            handoffDeviceName: s.handoffDeviceName,
+            handoffDeviceKind: s.handoffDeviceKind.flatMap { HandoffDeviceKind(rawValue: $0) }
+        )
         item.linkTitle = s.linkTitle
         item.name = s.name
         return item
@@ -600,6 +644,19 @@ final class ClipboardWatcher {
     private var pausedUntil: Date?
     private var timer: Timer?
 
+    private static let remoteClipboardType = "com.apple.is-remote-clipboard"
+    private let remoteQueue = DispatchQueue(label: "com.hungnguyen719.supernotch.handoff-pasteboard", qos: .userInitiated)
+    private var remoteFetchToken = 0
+    private var syncingToastWork: DispatchWorkItem?
+    private var lastCapturedWasRemote = false
+    private var lastLocalItem: ClipItem?
+
+    private enum ExtractedPayload: Sendable {
+        case files([URL])
+        case text(String)
+        case image(Data)
+    }
+
     private static let skipTypes: Set<String> = [
         "org.nspasteboard.ConcealedType",
         "org.nspasteboard.TransientType",
@@ -628,6 +685,45 @@ final class ClipboardWatcher {
         pausedUntil = Date().addingTimeInterval(seconds)
     }
 
+    private nonisolated static func extractPayload(from pb: NSPasteboard) -> ExtractedPayload? {
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+            return .files(urls)
+        }
+        if let s = pb.string(forType: .string) ?? pb.string(forType: NSPasteboard.PasteboardType("public.utf8-plain-text")),
+           !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .text(String(s.prefix(20000)))
+        }
+        if let urlString = pb.string(forType: .URL),
+           !urlString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .text(String(urlString.prefix(20000)))
+        }
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: nil) as? [URL],
+           let webURL = urls.first(where: { !$0.isFileURL })?.absoluteString,
+           !webURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .text(String(webURL.prefix(20000)))
+        }
+        if let rtf = pb.data(forType: .rtf), rtf.count < 500_000,
+           let attr = NSAttributedString(rtf: rtf, documentAttributes: nil),
+           !attr.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .text(String(attr.string.prefix(20000)))
+        }
+        let available = pb.types ?? []
+        let imgTypes = available.filter {
+            UTType($0.rawValue)?.conforms(to: .image) == true || $0.rawValue == "com.apple.uikit.image"
+        }
+        let jpegType = NSPasteboard.PasteboardType("public.jpeg")
+        let heicType = NSPasteboard.PasteboardType("public.heic")
+        if let t = imgTypes.first(where: { $0 == .png })
+            ?? imgTypes.first(where: { $0 == jpegType })
+            ?? imgTypes.first(where: { $0 == heicType })
+            ?? imgTypes.first(where: { $0 == .tiff })
+            ?? imgTypes.first,
+           let d = pb.data(forType: t), !d.isEmpty {
+            return .image(d)
+        }
+        return nil
+    }
+
     private func poll() {
         let pb = NSPasteboard.general
         guard pb.changeCount != last else { return }
@@ -636,34 +732,177 @@ final class ClipboardWatcher {
         if let p = pausedUntil, Date() < p { return }
         let types = (pb.types ?? []).map(\.rawValue)
         if types.contains(where: { Self.skipTypes.contains($0) }) { return }
+
+        if types.contains(Self.remoteClipboardType) {
+            guard Prefs.handoffClipboard else { return }
+            handleRemoteCopy(expectedChangeCount: pb.changeCount)
+            return
+        }
+
+        cancelPendingRemoteFetch()
         let front = NSWorkspace.shared.frontmostApplication
         if let id = front?.bundleIdentifier, Prefs.clipExcluded.contains(id) { return }
 
-        var kind: ClipKind?
-        var capturedImageData: Data?
-        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
-            kind = .files(urls)
-        } else if let s = pb.string(forType: .string), !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            kind = .text(String(s.prefix(20000)))
-        } else {
-            // Đọc thẳng dữ liệu ảnh (ưu tiên PNG) rồi làm ảnh nhỏ, không giải nén cả ảnh gốc vào RAM.
-            let imgTypes = (pb.types ?? []).filter { UTType($0.rawValue)?.conforms(to: .image) == true }
-            if let t = imgTypes.first(where: { $0 == .png }) ?? imgTypes.first(where: { $0 == .tiff }) ?? imgTypes.first,
-               let d = pb.data(forType: t), let img = ClipImage.make(data: d, persist: true) {
-                kind = .image(img)
-                capturedImageData = d
+        guard let payload = Self.extractPayload(from: pb) else { return }
+        let built: (kind: ClipKind, imageData: Data?)? = {
+            switch payload {
+            case .files(let urls): return (.files(urls), nil)
+            case .text(let s): return (.text(s), nil)
+            case .image(let d):
+                guard let img = ClipImage.make(data: d, persist: true) else { return nil }
+                return (.image(img), d)
             }
+        }()
+        guard let built else { return }
+        let item = ClipItem(kind: built.kind, sourceID: front?.bundleIdentifier, sourceName: front?.localizedName)
+
+        // Khi Universal Clipboard hết hạn, macOS tự trả bộ nhớ tạm về mục cũ trên Mac: bỏ qua để không hiện banner giả.
+        if lastCapturedWasRemote,
+           let prev = lastLocalItem,
+           prev.sameContent(item),
+           CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown) > 1.5,
+           CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseUp) > 1.5 {
+            lastCapturedWasRemote = false
+            return
         }
-        guard let kind else { return }
-        let item = ClipItem(kind: kind, sourceID: front?.bundleIdentifier, sourceName: front?.localizedName)
+
+        lastCapturedWasRemote = false
+        lastLocalItem = item
         add(item)
         PasteStack.shared.collect(item)
-        if let imgData = capturedImageData,
+        if let imgData = built.imageData,
            SystemScreenshotWatcher.shared.shouldConsumeClipboardImage(frontBundleID: front?.bundleIdentifier) {
             CaptureEngine.shared.ingestSystemClipboardImage(imgData)
         } else {
             m.showCopiedToast(item)
         }
+    }
+
+    private func cancelPendingRemoteFetch() {
+        remoteFetchToken += 1
+        syncingToastWork?.cancel()
+        syncingToastWork = nil
+        m.hideHandoffSyncingTransient()
+    }
+
+    private func handleRemoteCopy(expectedChangeCount: Int) {
+        remoteFetchToken += 1
+        let token = remoteFetchToken
+        syncingToastWork?.cancel()
+
+        let hint = HandoffCenter.shared.bestRemoteDeviceHint()
+        let toastWork = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.remoteFetchToken == token, Prefs.showCopyToast, Prefs.handoffNotifications else { return }
+                self.m.showHandoffSyncingToast(deviceName: hint.name, deviceKind: hint.kind)
+            }
+        }
+        syncingToastWork = toastWork
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: toastWork)
+
+        attemptRemoteExtract(attempt: 0, expectedChangeCount: expectedChangeCount, token: token, deviceName: hint.name, deviceKind: hint.kind)
+    }
+
+    private func attemptRemoteExtract(
+        attempt: Int,
+        expectedChangeCount: Int,
+        token: Int,
+        deviceName: String?,
+        deviceKind: HandoffDeviceKind
+    ) {
+        let delays: [TimeInterval] = [0.0, 0.35, 0.7, 1.2]
+        let delay = delays[attempt]
+        remoteQueue.asyncAfter(deadline: .now() + delay) { [weak self] in
+            let pb = NSPasteboard.general
+            guard pb.changeCount == expectedChangeCount else {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self, self.remoteFetchToken == token else { return }
+                        self.syncingToastWork?.cancel()
+                        self.syncingToastWork = nil
+                        self.m.hideHandoffSyncingTransient()
+                    }
+                }
+                return
+            }
+
+            if let payload = Self.extractPayload(from: pb) {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self?.finishRemoteExtract(
+                            payload: payload,
+                            token: token,
+                            deviceName: deviceName,
+                            deviceKind: deviceKind
+                        )
+                    }
+                }
+                return
+            }
+
+            if attempt + 1 < delays.count {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self, self.remoteFetchToken == token else { return }
+                        self.attemptRemoteExtract(
+                            attempt: attempt + 1,
+                            expectedChangeCount: expectedChangeCount,
+                            token: token,
+                            deviceName: deviceName,
+                            deviceKind: deviceKind
+                        )
+                    }
+                }
+            } else {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self, self.remoteFetchToken == token else { return }
+                        self.syncingToastWork?.cancel()
+                        self.syncingToastWork = nil
+                        self.m.hideHandoffSyncingTransient()
+                    }
+                }
+            }
+        }
+    }
+
+    private func finishRemoteExtract(
+        payload: ExtractedPayload,
+        token: Int,
+        deviceName: String?,
+        deviceKind: HandoffDeviceKind
+    ) {
+        guard remoteFetchToken == token else { return }
+        syncingToastWork?.cancel()
+        syncingToastWork = nil
+
+        let kind: ClipKind? = {
+            switch payload {
+            case .files(let urls): return .files(urls)
+            case .text(let s): return .text(s)
+            case .image(let d):
+                guard let img = ClipImage.make(data: d, persist: true) else { return nil }
+                return .image(img)
+            }
+        }()
+        guard let kind else {
+            m.hideHandoffSyncingTransient()
+            return
+        }
+
+        let sourceLabel = deviceName ?? deviceKind.displayLabel
+        let item = ClipItem(
+            kind: kind,
+            sourceID: ClipItem.handoffSourceID,
+            sourceName: sourceLabel,
+            isHandoff: true,
+            handoffDeviceName: deviceName,
+            handoffDeviceKind: deviceKind
+        )
+        lastCapturedWasRemote = true
+        add(item)
+        PasteStack.shared.collect(item)
+        m.showCopiedToast(item)
     }
 
     /// Hỏi bộ nhớ tạm ngay, không chờ nhịp 0,6 giây (Copy liên tục cần mục vừa chép trước khi ⌘V).
@@ -1005,7 +1244,11 @@ struct ClipChips: View {
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        if let icon = AppIcons.icon(a.id) {
+                        if a.id == ClipItem.handoffSourceID {
+                            Image(systemName: "iphone.and.arrow.forward")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(HandoffCenter.accentColor)
+                        } else if let icon = AppIcons.icon(a.id) {
                             Image(nsImage: icon).resizable().frame(width: 15, height: 15)
                         } else {
                             Image(systemName: "app").font(.system(size: 11))
@@ -1021,7 +1264,9 @@ struct ClipChips: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(HoverPlain())
-                .help(L("Chỉ hiện thứ chép từ \(a.name)", "Only show items copied from \(a.name)"))
+                .help(a.id == ClipItem.handoffSourceID
+                      ? L("Chỉ hiện thứ chép qua Handoff từ \(a.name)", "Only show items copied via Handoff from \(a.name)")
+                      : L("Chỉ hiện thứ chép từ \(a.name)", "Only show items copied from \(a.name)"))
             }
         }
     }
@@ -1111,7 +1356,9 @@ struct ClipCard: View, Equatable {
 
     nonisolated static func == (a: ClipCard, b: ClipCard) -> Bool {
         a.item.id == b.item.id && a.item.name == b.item.name && a.item.linkTitle == b.item.linkTitle
-            && a.item.date == b.item.date && a.selected == b.selected && a.w == b.w && a.h == b.h && a.space == b.space
+            && a.item.date == b.item.date && a.item.isHandoff == b.item.isHandoff
+            && a.item.handoffDeviceName == b.item.handoffDeviceName
+            && a.selected == b.selected && a.w == b.w && a.h == b.h && a.space == b.space
             && a.pinned == b.pinned && a.flash == b.flash && a.picked == b.picked && a.picking == b.picking
             && a.multiCount == b.multiCount && a.isPrivate == b.isPrivate
     }
@@ -1191,7 +1438,9 @@ struct ClipCard: View, Equatable {
         .modifier(ClipDragModifier(item: item, enabled: !isPrivate && !picking))
         .help(picking ? L("Bấm để chọn / bỏ chọn thẻ này", "Click to select / deselect this card")
               : isPrivate ? L("Mục riêng tư · bấm để chép (không ghi vào lịch sử) · ⌘ bấm để chọn nhiều", "Private item · click to copy (not saved to history) · ⌘-click to select several")
-                          : (item.sourceName.map { L("Chép từ \($0) · ⌘ bấm hoặc kéo khung ở chỗ trống để chọn nhiều", "Copied from \($0) · ⌘-click or drag a box on empty space to select several") } ?? L("Bấm để chép lại", "Click to copy again")))
+                          : (item.isHandoff
+                             ? L("Chép qua Handoff từ \(item.handoffDeviceName ?? "iCloud") · ⌘ bấm hoặc kéo khung để chọn nhiều", "Copied via Handoff from \(item.handoffDeviceName ?? "iCloud") · ⌘-click or drag a box to select several")
+                             : (item.sourceName.map { L("Chép từ \($0) · ⌘ bấm hoặc kéo khung ở chỗ trống để chọn nhiều", "Copied from \($0) · ⌘-click or drag a box on empty space to select several") } ?? L("Bấm để chép lại", "Click to copy again"))))
     }
 
     @ViewBuilder private var content: some View {
@@ -1250,7 +1499,11 @@ struct ClipCard: View, Equatable {
 
     private func footer(pinned: Bool) -> some View {
         HStack(spacing: 4) {
-            if let icon = AppIcons.icon(item.sourceID) {
+            if item.isHandoff {
+                Image(systemName: item.handoffDeviceSymbol)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(HandoffCenter.accentColor)
+            } else if let icon = AppIcons.icon(item.sourceID) {
                 Image(nsImage: icon).resizable().frame(width: 13, height: 13)
             }
             if let name = item.name {
@@ -1327,6 +1580,9 @@ struct ClipCard: View, Equatable {
         }
         if item.category == .link, let t = item.text, let u = ClipParse.link(t) {
             Button(L("Mở liên kết", "Open link")) { NSWorkspace.shared.open(u) }
+            Button(L("Gửi Handoff sang iPhone / iPad", "Handoff to iPhone / iPad")) {
+                HandoffCenter.shared.handoffWebURL(u, title: item.linkTitle)
+            }
         }
         if item.category == .color, let t = item.text, let c = ClipParse.color(t) {
             Menu(L("Chép mã màu dạng", "Copy color as")) {

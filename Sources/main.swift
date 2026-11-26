@@ -221,6 +221,9 @@ enum Transient: Equatable {
     case unplugged(percent: Int)
     case powerAlert(ActiveAlertPresentation)
     case copied(ClipItem, stackIndex: Int?)
+    case handoffSyncing(deviceName: String?, deviceKind: HandoffDeviceKind)
+    case handoffDevice(HandoffDeviceEvent)
+    case handoffActivity(HandoffAppActivity)
     case screenshot(CapturedScreenshot)
     case recording(RecordedVideo)
     case permissionRequired(PermissionKind)
@@ -440,7 +443,7 @@ final class NotchModel: ObservableObject {
     func showTransient(_ t: Transient, seconds: Double = 3, persistent: Bool = false) {
         let interactive: Bool = {
             switch t {
-            case .copied, .screenshot, .recording, .permissionRequired, .appLeftovers, .powerAlert:
+            case .copied, .handoffActivity, .screenshot, .recording, .permissionRequired, .appLeftovers, .powerAlert:
                 return true
             default:
                 return false
@@ -479,14 +482,52 @@ final class NotchModel: ObservableObject {
     }
 
     func showCopiedToast(_ item: ClipItem) {
-        guard Prefs.showCopyToast, !hidden, !fullscreenHidden, !expanded, keyboardLockUntil == nil else { return }
+        let allowToast = item.isHandoff ? (Prefs.showCopyToast && Prefs.handoffNotifications) : Prefs.showCopyToast
+        guard allowToast, !hidden, !fullscreenHidden, !expanded, keyboardLockUntil == nil else { return }
         if transientPersistent { return }
         switch transient {
         case .screenshot, .recording, .permissionRequired: return
         default: break
         }
         bannerHover = false
-        showTransient(.copied(item, stackIndex: stack?.count), seconds: 2.6, persistent: false)
+        showTransient(.copied(item, stackIndex: stack?.count), seconds: item.isHandoff ? 3.2 : 2.6, persistent: false)
+    }
+
+    func showHandoffSyncingToast(deviceName: String?, deviceKind: HandoffDeviceKind) {
+        guard Prefs.showCopyToast, Prefs.handoffNotifications, !hidden, !fullscreenHidden, !expanded, keyboardLockUntil == nil else { return }
+        if transientPersistent { return }
+        switch transient {
+        case .screenshot, .recording, .permissionRequired, .copied: return
+        default: break
+        }
+        bannerHover = false
+        showTransient(.handoffSyncing(deviceName: deviceName, deviceKind: deviceKind), seconds: 4.5, persistent: false)
+    }
+
+    func hideHandoffSyncingTransient() {
+        if case .handoffSyncing = transient { dismissTransient() }
+    }
+
+    func showHandoffDeviceToast(_ event: HandoffDeviceEvent) {
+        guard Prefs.handoffNotifications, !hidden, !fullscreenHidden, !expanded, keyboardLockUntil == nil else { return }
+        if transientPersistent { return }
+        switch transient {
+        case .screenshot, .recording, .permissionRequired: return
+        default: break
+        }
+        bannerHover = false
+        showTransient(.handoffDevice(event), seconds: 3.6, persistent: false)
+    }
+
+    func showHandoffActivityToast(_ activity: HandoffAppActivity) {
+        guard Prefs.handoffNotifications, !hidden, !fullscreenHidden, !expanded, keyboardLockUntil == nil else { return }
+        if transientPersistent { return }
+        switch transient {
+        case .screenshot, .recording, .permissionRequired, .copied: return
+        default: break
+        }
+        bannerHover = false
+        showTransient(.handoffActivity(activity), seconds: 4.5, persistent: false)
     }
 
     func hideCopiedTransient() {
@@ -522,6 +563,7 @@ final class NotchModel: ObservableObject {
             let delay: Double = {
                 switch transient {
                 case .copied: return 0.9
+                case .handoffActivity: return 1.2
                 case .screenshot, .recording, .permissionRequired: return 2.2
                 default: return 1.6
                 }
@@ -716,8 +758,9 @@ struct IslandView: View {
             switch transient {
             case .recording: return 620
             case .permissionRequired, .appLeftovers: return 560
-            case .screenshot, .copied: return 540
+            case .screenshot, .copied, .handoffActivity: return 540
             case .powerAlert: return 480
+            case .handoffSyncing, .handoffDevice: return 460
             default:
                 return (keyboardLock || persistent) ? 480 : 420
             }
@@ -1248,6 +1291,12 @@ struct BannerView: View {
                 powerAlertRow(alert)
             case .copied(let item, let stackIndex):
                 copiedRow(item: item, stackIndex: stackIndex)
+            case .handoffSyncing(let deviceName, let deviceKind):
+                handoffSyncingRow(deviceName: deviceName, deviceKind: deviceKind)
+            case .handoffDevice(let event):
+                handoffDeviceRow(event)
+            case .handoffActivity(let activity):
+                handoffActivityRow(activity)
             case .screenshot(let shot):
                 screenshotRow(shot)
             case .recording(let video):
@@ -1353,17 +1402,36 @@ struct BannerView: View {
     }
 
     func copiedRow(item: ClipItem, stackIndex: Int?) -> some View {
-        let accent: Color = stackIndex != nil ? .orange : Color(red: 0.35, green: 0.9, blue: 0.5)
+        let handoffAccent = HandoffCenter.accentColor
+        let accent: Color = stackIndex != nil ? .orange : (item.isHandoff ? handoffAccent : Color(red: 0.35, green: 0.9, blue: 0.5))
         let _ = m.copyPinTick
         let pinned = ClipboardWatcher.shared?.isPinned(item) ?? false
+        let headerTitle: String = {
+            if let stackIndex {
+                return item.isHandoff
+                    ? L("Handoff · Copy liên tục #\(stackIndex)", "Handoff · Paste Stack #\(stackIndex)")
+                    : L("Copy liên tục #\(stackIndex)", "Paste Stack #\(stackIndex)")
+            }
+            if item.isHandoff {
+                let source = item.handoffDeviceName ?? item.handoffDeviceKind?.displayLabel ?? L("thiết bị iCloud", "iCloud device")
+                return L("Handoff · Đã chép từ \(source)", "Handoff · Copied from \(source)")
+            }
+            return L("Đã chép vào bộ nhớ tạm", "Copied to clipboard")
+        }()
+        let linkURL: URL? = (item.category == .link) ? item.text.flatMap { ClipParse.link($0) } : nil
+
         return HStack(spacing: 12) {
             copiedPreviewThumb(item: item)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    if let icon = AppIcons.icon(item.sourceID) {
+                    if item.isHandoff {
+                        Image(systemName: item.handoffSymbol)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(accent)
+                    } else if let icon = AppIcons.icon(item.sourceID) {
                         Image(nsImage: icon).resizable().frame(width: 14, height: 14)
                     }
-                    Text(stackIndex.map { L("Copy liên tục #\($0)", "Paste Stack #\($0)") } ?? L("Đã chép vào bộ nhớ tạm", "Copied to clipboard"))
+                    Text(headerTitle)
                         .font(.system(size: 11, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(accent)
@@ -1374,10 +1442,16 @@ struct BannerView: View {
             Spacer(minLength: 4)
             if m.bannerHover {
                 HStack(spacing: 6) {
+                    if let linkURL {
+                        bannerAction("safari", L("Mở", "Open")) {
+                            m.dismissTransient()
+                            NSWorkspace.shared.open(linkURL)
+                        }
+                    }
                     bannerAction(pinned ? "pin.slash" : "pin", pinned ? L("Bỏ ghim", "Unpin") : L("Ghim", "Pin")) {
                         m.pinCopied(item)
                     }
-                    if item.text != nil {
+                    if linkURL == nil, item.text != nil {
                         bannerAction("character.bubble", L("Dịch", "Translate")) {
                             m.translateCopied(item)
                         }
@@ -1388,6 +1462,12 @@ struct BannerView: View {
                 }
                 .layoutPriority(1)
                 .transition(.opacity.combined(with: .scale(scale: 0.88, anchor: .trailing)))
+            } else if item.isHandoff && stackIndex == nil {
+                Image(systemName: item.handoffDeviceSymbol)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(accent)
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(accent.opacity(0.18)))
             } else {
                 Image(systemName: stackIndex != nil ? "square.stack.3d.up.fill" : "checkmark.circle.fill")
                     .font(.system(size: 20, weight: .semibold))
@@ -1395,6 +1475,105 @@ struct BannerView: View {
             }
         }
         .padding(.horizontal, 20)
+        .frame(maxHeight: .infinity)
+    }
+
+    func handoffSyncingRow(deviceName: String?, deviceKind: HandoffDeviceKind) -> some View {
+        let tint = HandoffCenter.accentColor
+        let detail = deviceName.map {
+            L("Đang đồng bộ bộ nhớ tạm từ \($0)", "Syncing clipboard from \($0)")
+        } ?? L("Đang đồng bộ từ \(deviceKind.displayLabel)", "Syncing from \(deviceKind.displayLabel)")
+        return HStack(spacing: 12) {
+            ZStack {
+                Circle().fill(tint.opacity(0.18)).frame(width: 40, height: 40)
+                Image(systemName: deviceKind.copySymbol)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(tint)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(L("Đang nhận qua Handoff…", "Receiving via Handoff…"))
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .lineLimit(1)
+                Text(detail)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.white.opacity(0.65))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            ProgressView()
+                .controlSize(.small)
+                .tint(tint)
+        }
+        .padding(.horizontal, 20)
+        .frame(maxHeight: .infinity)
+    }
+
+    func handoffDeviceRow(_ event: HandoffDeviceEvent) -> some View {
+        let tint = Color(hex: event.tintHex)
+        return HStack(spacing: 12) {
+            ZStack {
+                Circle().fill(tint.opacity(0.18)).frame(width: 40, height: 40)
+                Image(systemName: event.symbol)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(tint)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(event.title)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .lineLimit(1)
+                Text(event.detail)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.white.opacity(0.68))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 20)
+        .frame(maxHeight: .infinity)
+    }
+
+    func handoffActivityRow(_ activity: HandoffAppActivity) -> some View {
+        let tint = HandoffCenter.accentColor
+        let detail = activity.deviceName.map {
+            L("Đang mở trên \($0)", "Active on \($0)")
+        } ?? L("Đang mở trên \(activity.deviceKind.displayLabel)", "Active on \(activity.deviceKind.displayLabel)")
+        return HStack(spacing: 12) {
+            if let icon = AppIcons.icon(activity.bundleID) {
+                Image(nsImage: icon)
+                    .resizable()
+                    .frame(width: 38, height: 38)
+            } else {
+                ZStack {
+                    Circle().fill(tint.opacity(0.18)).frame(width: 38, height: 38)
+                    Image(systemName: activity.deviceKind.symbol)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(tint)
+                }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Handoff · \(activity.appName)")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .lineLimit(1)
+                Text(detail)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.white.opacity(0.68))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            HStack(spacing: 6) {
+                Button(L("Tiếp tục", "Continue")) {
+                    m.dismissTransient()
+                    HandoffCenter.shared.openActiveHandoffApp()
+                }
+                .buttonStyle(PillButton(prominent: true, tint: tint, compact: true))
+                bannerDismissButton()
+            }
+            .layoutPriority(1)
+        }
+        .padding(.horizontal, 18)
         .frame(maxHeight: .infinity)
     }
 
@@ -4466,7 +4645,7 @@ final class NotchController {
 
     private var transientSupportsMouse: Bool {
         switch model.transient {
-        case .copied, .powerAlert, .screenshot, .recording, .permissionRequired, .appLeftovers: return true
+        case .copied, .handoffActivity, .powerAlert, .screenshot, .recording, .permissionRequired, .appLeftovers: return true
         default: return false
         }
     }
@@ -4884,6 +5063,10 @@ enum Prefs {
     static var openMode: OpenMode { OpenMode(rawValue: d.string(forKey: "openMode") ?? "") ?? .both }
     static var showNetwork: Bool { bool("showNetwork") }
     static var showCopyToast: Bool { bool("showCopyToast") }
+    static var handoffClipboard: Bool { bool("handoffClipboard") }
+    static var handoffNotifications: Bool { bool("handoffNotifications") }
+    static var handoffDeviceAlerts: Bool { bool("handoffDeviceAlerts") }
+    static var handoffAppActivity: Bool { bool("handoffAppActivity") }
     static var showDownloads: Bool { bool("showDownloads") }
     static var downloadsToShelf: Bool { bool("downloadsToShelf") }
     static var stackDoubleControl: Bool { bool("stackDoubleControl") }
@@ -5220,6 +5403,8 @@ enum TipTopic: String, CaseIterable, Identifiable {
                                   "What you copy shows as cards: images, colors, code and links at a glance. Click a card to copy it again. Opened with ⌃⇧2, use ← → and ↩.")),
             ("checkmark.circle", L("Mỗi lần copy, viên \"Đã chép\" hiện dưới tai thỏ. Rê chuột vào để Ghim, Dịch hoặc Xoá ngay. Tắt trong Cài đặt nếu thấy rối.",
                                   "Each copy shows a \"Copied\" pill below the notch. Hover it to Pin, Translate or Delete. Turn it off in Settings.")),
+            ("iphone.and.arrow.forward", L("Handoff Bộ nhớ tạm chung: khi bạn bấm Copy trên iPhone hoặc iPad dùng chung iCloud, tai thỏ cũng hiện thông báo Handoff và lưu vào Bộ nhớ tạm. Chuột phải link để gửi Handoff ngược lại iPhone / iPad.",
+                                           "Universal Clipboard Handoff: copying on an iPhone or iPad on the same iCloud account shows a Handoff banner in the notch and saves to Clipboard. Right-click a link to Handoff back to iPhone / iPad.")),
             ("magnifyingglass", L("Gõ để tìm, không cần dấu. Hàng nút trên lọc theo loại (Link, Code, Ảnh, Màu…) và theo app đã copy (icon app). Gõ @safari cũng lọc theo app.",
                                  "Type to search. The chips filter by type (Link, Code, Image, Color…) and by the app you copied from. Typing @safari works too.")),
             ("arrow.up.left.and.arrow.down.right", L("Nút ⤢ hoặc ⌃⇧L mở bảng lớn: một cửa sổ chứa hết Bộ nhớ tạm và Kệ file, chỉnh được cỡ.",
@@ -5331,6 +5516,8 @@ enum TipTopic: String, CaseIterable, Identifiable {
                             "Bluetooth connected: identifies AirPods/Beats/accessories and displays battery percentages on the notch.")),
             ("bolt.fill", L("Mọi thông báo (đã chép ⌘C, cắt/dán file ⌘X/⌘V, cắm/rút sạc, pin yếu, đạt ngưỡng sạc) đều hiển thị đồng nhất trên tai thỏ.",
                            "All alerts (⌘C copied, ⌘X/⌘V file move, plug/unplug, low/charged rules) share one unified Notch banner.")),
+            ("iphone.and.arrow.forward", L("Handoff & Continuity: hiển thị thông báo khi copy từ iPhone/iPad (Universal Clipboard), kết nối Camera iPhone, Sidecar iPad, Phản chiếu iPhone hoặc app Handoff trên Dock.",
+                                           "Handoff & Continuity: shows Notch banners for Universal Clipboard copies from iPhone/iPad, Continuity Camera, Sidecar, iPhone Mirroring, and Dock Handoff activities.")),
             ("sparkles", L("Tùy chỉnh quy tắc cảnh báo, âm thanh, viền sáng cạnh màn hình và tự đóng thông báo pin mặc định của macOS trong Cài đặt → Cảnh báo.",
                           "Customize alert thresholds, sounds, screen edge glow and macOS alert auto-dismiss in Settings → Alerts.")),
             ("wifi.slash", L("Mất mạng hơn vài giây thì báo, có mạng lại cũng báo. Wi-Fi chập chờn chốc lát thì không báo.",
@@ -6094,6 +6281,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppDelegate.shared = self
         controller = NotchController(model: model)
         ClipboardWatcher.shared = ClipboardWatcher(model: model)
+        HandoffCenter.shared.setup(model: model)
         setupPowerManager()
         recording = RecordingWatcher(model: model)
         TimerEngine.shared = TimerEngine(model: model)
@@ -6159,6 +6347,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DisplayManager.shared.tearDown()
         powerMenuBar?.tearDown()
         PowerManager.shared.stop()
+        HandoffCenter.shared.stop()
         MediaWatcher.shared?.stop()
         KeyboardLock.shared.unlock()
         PasteStack.shared.stop(.quit)
