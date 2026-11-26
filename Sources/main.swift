@@ -234,6 +234,16 @@ enum Transient: Equatable {
     case colorPicked(hex: String)
     case displayOSD(symbol: String, title: String, valueText: String, fraction: Double, tintHex: String)
     case message(symbol: String, title: String, detail: String)
+
+    /// Các thông báo có nút thao tác rõ ràng giữ nguyên cho đến khi người dùng bấm nút hoặc đóng (✕).
+    var requiresUserAction: Bool {
+        switch self {
+        case .screenshot, .recording, .permissionRequired, .appLeftovers, .handoffActivity:
+            return true
+        default:
+            return false
+        }
+    }
 }
 
 struct NowPlaying: Equatable {
@@ -452,11 +462,12 @@ final class NotchModel: ObservableObject {
         if !interactive || transient == nil {
             bannerHover = false
         }
+        let resolvedPersistent = persistent || t.requiresUserAction
         transient = t
-        transientPersistent = persistent
+        transientPersistent = resolvedPersistent
         transientTimer?.invalidate()
         transientTimer = nil
-        if !persistent && !bannerHover {
+        if !resolvedPersistent && !bannerHover {
             transientTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.dismissTransient()
@@ -506,6 +517,10 @@ final class NotchModel: ObservableObject {
 
     func hideHandoffSyncingTransient() {
         if case .handoffSyncing = transient { dismissTransient() }
+    }
+
+    func hideHandoffActivityTransient() {
+        if case .handoffActivity = transient { dismissTransient() }
     }
 
     func showHandoffDeviceToast(_ event: HandoffDeviceEvent) {
@@ -1057,31 +1072,29 @@ struct CompactView: View {
                 .contentTransition(.numericText())
         } else if recorder.isActive {
             HStack(spacing: 5) {
-                Button {
+                NotchMiniIconButton(
+                    symbol: recorder.isPaused ? "play.fill" : "pause.fill",
+                    size: 22,
+                    iconSize: 9.5,
+                    foreground: recorder.isPaused ? Color.green : Color.white,
+                    tint: recorder.isPaused ? .green : nil,
+                    fillOpacity: 0.16,
+                    help: recorder.isPaused ? L("Tiếp tục quay", "Resume recording") : L("Tạm dừng quay", "Pause recording")
+                ) {
                     recorder.togglePause()
-                } label: {
-                    Image(systemName: recorder.isPaused ? "play.fill" : "pause.fill")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundStyle(recorder.isPaused ? Color.green : Color.white)
-                        .frame(width: 22, height: 22)
-                        .background(Circle().fill(Color.white.opacity(0.16)))
-                        .contentShape(Circle())
                 }
-                .buttonStyle(HoverPlain(scale: 1.06))
-                .help(recorder.isPaused ? L("Tiếp tục quay", "Resume recording") : L("Tạm dừng quay", "Pause recording"))
 
-                Button {
+                NotchMiniIconButton(
+                    symbol: "stop.fill",
+                    size: 22,
+                    iconSize: 9.5,
+                    foreground: .white,
+                    tint: .red,
+                    prominent: true,
+                    help: L("Dừng quay (⌃⇧R)", "Stop recording (⌃⇧R)")
+                ) {
                     recorder.stopRecording()
-                } label: {
-                    Image(systemName: "stop.fill")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 22, height: 22)
-                        .background(Circle().fill(Color.red))
-                        .contentShape(Circle())
                 }
-                .buttonStyle(HoverPlain(scale: 1.06))
-                .help(L("Dừng quay (⌃⇧R)", "Stop recording (⌃⇧R)"))
             }
         } else if let s = m.stack {
             Text(s.isEmpty ? "0" : "\(m.stackPasted)/\(s.count)")
@@ -1843,19 +1856,14 @@ struct BannerView: View {
         }
     }
 
-    private func bannerAction(_ symbol: String, _ title: String, run: @escaping () -> Void) -> some View {
+    private func bannerAction(_ symbol: String, _ title: String, tier: NotchButtonTier = .secondary, tint: Color? = nil, run: @escaping () -> Void) -> some View {
         Button(action: run) {
             HStack(spacing: 4) {
                 Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
-                Text(title).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+                Text(title)
             }
-            .fixedSize()
-            .padding(.horizontal, 9)
-            .frame(height: 26)
-            .background(Capsule().fill(Color.white.opacity(0.14)))
-            .contentShape(Capsule())
         }
-        .buttonStyle(HoverPlain())
+        .buttonStyle(NotchButtonStyle(tier, tint: tint, size: .compact))
     }
 
     private func displayOSDRow(symbol: String, title: String, valueText: String, fraction: Double, tintHex: String) -> some View {
@@ -2516,14 +2524,13 @@ struct TimerView: View {
                                 TimerEngine.shared?.setCountdown(minutes: min)
                             } label: {
                                 Text(min == 60 ? L("1 giờ", "1 hour") : L("\(min) phút", "\(min) min"))
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .lineLimit(1)
-                                    .frame(width: 64, height: 26)
-                                    .background(Capsule().fill(Color.white.opacity(
-                                        Int(m.timer.countdownTotal) == min * 60 ? 0.24 : 0.08)))
-                                    .contentShape(Capsule())
                             }
-                            .buttonStyle(HoverPlain())
+                            .buttonStyle(NotchChipStyle(
+                                selected: Int(m.timer.countdownTotal) == min * 60,
+                                tint: .white,
+                                size: .compact,
+                                fixedWidth: 64
+                            ))
                             .disabled(m.timer.running)
                         }
                     }
@@ -2590,9 +2597,6 @@ struct TimerView: View {
                     ForEach(awakePresets, id: \.self) { mins in
                         let dur: KeepAwakeDuration = mins == 0 ? .indefinite : .minutes(mins)
                         let selected = settings.keepAwakeDuration == dur
-                        let fillColor: Color = selected ? Color.orange.opacity(0.28) : Color.white.opacity(0.08)
-                        let strokeColor: Color = selected ? Color.orange.opacity(0.55) : Color.clear
-                        let textColor: Color = selected ? Color.orange : Color.white.opacity(0.9)
                         Button {
                             settings.keepAwakeDuration = dur
                             if power.isKeepAwakeActive {
@@ -2600,15 +2604,8 @@ struct TimerView: View {
                             }
                         } label: {
                             Text(dur.shortBadge)
-                                .font(.system(size: 11, weight: .semibold))
-                                .monospacedDigit()
-                                .frame(width: 62, height: 26)
-                                .background(Capsule().fill(fillColor))
-                                .overlay(Capsule().strokeBorder(strokeColor, lineWidth: 1))
-                                .foregroundStyle(textColor)
-                                .contentShape(Capsule())
                         }
-                        .buttonStyle(HoverPlain())
+                        .buttonStyle(NotchChipStyle(selected: selected, tint: .orange, size: .compact, fixedWidth: 62))
                     }
                 }
             }
@@ -2623,15 +2620,8 @@ struct TimerView: View {
             TimerEngine.shared?.setMode(mode)
         } label: {
             Label(title, systemImage: symbol)
-                .font(.system(size: 11, weight: .semibold))
-                .lineLimit(1)
-                .fixedSize()
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Capsule().fill(Color.white.opacity(m.timer.mode == mode ? 0.2 : 0.06)))
-                .contentShape(Capsule())
         }
-        .buttonStyle(HoverPlain())
+        .buttonStyle(NotchChipStyle(selected: m.timer.mode == mode, tint: .white, size: .compact))
         .disabled(m.timer.running)
     }
 }
@@ -4334,6 +4324,9 @@ final class NotchController {
     private var collapseWork: DispatchWorkItem?
     private var dragCountAtDown = NSPasteboard(name: .drag).changeCount
     private var monitors: [Any] = []
+    private var menuObservers: [NSObjectProtocol] = []
+    private var activeMenuCount = 0
+    private var menuCloseGraceUntil: Date = .distantPast
     private var panelSize = CGSize(width: 760, height: 340)
     private var expectedPanelFrame: CGRect = .zero
     private var pinningFrame = false
@@ -4425,6 +4418,30 @@ final class NotchController {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.pinPanelFrame() }
         }
+
+        let beginObs = NotificationCenter.default.addObserver(
+            forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil
+        ) { [weak self] _ in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { self?.handleMenuBegin() }
+            } else {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self?.handleMenuBegin() }
+                }
+            }
+        }
+        let endObs = NotificationCenter.default.addObserver(
+            forName: NSMenu.didEndTrackingNotification, object: nil, queue: nil
+        ) { [weak self] _ in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { self?.handleMenuEnd() }
+            } else {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self?.handleMenuEnd() }
+                }
+            }
+        }
+        menuObservers = [beginObs, endObs]
 
         let moved: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
         if let g = NSEvent.addGlobalMonitorForEvents(matching: moved, handler: { [weak self] _ in
@@ -4544,9 +4561,43 @@ final class NotchController {
         }
     }
 
+    private func handleMenuBegin() {
+        activeMenuCount += 1
+        collapseWork?.cancel()
+        collapseWork = nil
+    }
+
+    private func handleMenuEnd() {
+        activeMenuCount = max(0, activeMenuCount - 1)
+        menuCloseGraceUntil = Date().addingTimeInterval(0.25)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.model.expanded, !self.isMenuTracking else { return }
+                if !self.expandedRect.contains(NSEvent.mouseLocation) {
+                    if !self.keyboardOpen || self.mouseVisited {
+                        self.scheduleCollapse(force: false)
+                    }
+                }
+            }
+        }
+    }
+
+    private var isMenuTracking: Bool {
+        if activeMenuCount > 0 || Date() < menuCloseGraceUntil { return true }
+        if RunLoop.current.currentMode == .eventTracking { return true }
+        if let children = panel.childWindows, children.contains(where: { $0.isVisible }) { return true }
+        return NSApp.windows.contains { win in
+            guard win !== panel, win.isVisible else { return false }
+            let cls = NSStringFromClass(type(of: win))
+            return cls.contains("MenuWindow") || cls.contains("ContextMenu") || cls.contains("NSCarbonMenu")
+        }
+    }
+
     func tearDown() {
         idleHideWork?.cancel()
         idleHideWork = nil
+        menuObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        menuObservers.removeAll()
         panel.orderOut(nil)
         skyLightSpace?.tearDown()
     }
@@ -4665,7 +4716,7 @@ final class NotchController {
 
     func transientChanged() {
         let p = NSEvent.mouseLocation
-        let bannerInteractive = (model.transient != nil) && transientSupportsMouse && (model.transientPersistent || bannerRect.contains(p))
+        let bannerInteractive = (model.transient != nil) && transientSupportsMouse && bannerRect.contains(p)
         panel.ignoresMouseEvents = !(model.expanded || model.keyboardLockUntil != nil || bannerInteractive)
         syncPanelVisibility(immediateHide: false)
     }
@@ -4791,6 +4842,9 @@ final class NotchController {
                 panel.ignoresMouseEvents = true
             }
             hover(p)
+        } else if isMenuTracking {
+            collapseWork?.cancel()
+            return
         } else if keyboardOpen {
             // Mở bằng phím: chuột vào rồi ra mới tự thu, chuột chưa vào thì giữ nguyên.
             if expandedRect.contains(p) {
@@ -4864,7 +4918,7 @@ final class NotchController {
         dwellWork = nil
         // Bấm ngay trên vùng viên thuốc (icon thanh menu bị che một phần): chuột chưa ra khỏi vùng thì không tự mở nữa.
         if !model.expanded, dwellZone, notchRect.contains(NSEvent.mouseLocation) { dwellSuppressed = true }
-        if model.expanded && !expandedRect.contains(NSEvent.mouseLocation) {
+        if model.expanded && !isMenuTracking && !expandedRect.contains(NSEvent.mouseLocation) {
             collapse()
         }
     }
@@ -4936,7 +4990,7 @@ final class NotchController {
     func scheduleCollapse(force: Bool) {
         guard model.expanded else { return }
         if !force {
-            if model.draggingOut || model.marqueeActive { return }
+            if isMenuTracking || model.draggingOut || model.marqueeActive { return }
             // Đang gõ chữ thì không tự thu lại, bấm ra ngoài hoặc Esc mới thu.
             let typing = panel.isKeyWindow && panel.firstResponder is NSTextView
             if typing && expandedRect.contains(NSEvent.mouseLocation) { return }
@@ -4949,7 +5003,7 @@ final class NotchController {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.collapseWork = nil
-                if !force && self.expandedRect.contains(NSEvent.mouseLocation) { return }
+                if !force && (self.isMenuTracking || self.expandedRect.contains(NSEvent.mouseLocation)) { return }
                 self.collapse()
             }
         }
@@ -5115,6 +5169,7 @@ enum AppInfo {
     static var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?" }
     static var build: String { Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?" }
     static let repoURL = URL(string: "https://github.com/khuglog/super-notch")!
+    static let latestDmgURL = URL(string: "https://github.com/khuglog/super-notch/releases/latest/download/SuperNotch.dmg")!
     static let apiLatestRelease = URL(string: "https://api.github.com/repos/khuglog/super-notch/releases/latest")!
     static let apiReleases = URL(string: "https://api.github.com/repos/khuglog/super-notch/releases?per_page=1")!
     static let authorName = "Hưng Nguyễn 719"
@@ -5855,6 +5910,11 @@ final class Updater: ObservableObject {
         var notes: String { body ?? "" }
         var zipURL: URL? { assets.first { $0.name.hasSuffix(".zip") }?.browser_download_url }
         var sigURL: URL? { assets.first { $0.name.hasSuffix(".zip.sig") }?.browser_download_url }
+        var dmgURL: URL? {
+            assets.first { $0.name.caseInsensitiveCompare("SuperNotch.dmg") == .orderedSame }?.browser_download_url
+                ?? assets.first { $0.name.lowercased().hasSuffix(".dmg") }?.browser_download_url
+        }
+        var directDownloadURL: URL { dmgURL ?? AppInfo.latestDmgURL }
         var canAutoInstall: Bool { zipURL != nil && sigURL != nil && !UpdateSecurity.publicKeyBase64.isEmpty }
     }
 
@@ -5959,7 +6019,9 @@ final class Updater: ObservableObject {
                 // Vừa bấm phát hành thì GitHub đã coi là bản mới nhất nhưng gói cài phải ~5 phút sau mới gắn vào.
                 // Lúc đó chưa báo (kiểm tra nền) và hẹn hỏi lại, để không kẹt ở nút tải thủ công.
                 // Hết lượt chờ mà vẫn thiếu gói (bản phát hành lỗi) thì vẫn báo, người dùng tải thủ công.
-                if !rel.canAutoInstall && rel.zipURL != nil {
+                let waitingForAssets = rel.dmgURL == nil && rel.zipURL == nil
+                let waitingForSig = !UpdateSecurity.publicKeyBase64.isEmpty && !rel.canAutoInstall && rel.zipURL != nil
+                if waitingForAssets || waitingForSig {
                     if scheduleRetry(for: rel.version), background { return }
                 } else {
                     Prefs.lastUpdateCheck = Date()
@@ -6185,19 +6247,25 @@ struct UpdateView: View {
                     }
                     .glassButton(prominent: true, fullWidth: true).controlSize(.large)
                     Button {
-                        NSWorkspace.shared.open(rel.html_url)
+                        NSWorkspace.shared.open(rel.directDownloadURL)
                     } label: {
-                        Text(L("Tải thủ công", "Download manually")).font(.system(size: 12))
+                        Text(L("Tải SuperNotch.dmg", "Download SuperNotch.dmg")).font(.system(size: 12))
                     }
                     .glassButton(fullWidth: true).controlSize(.large)
                 } else {
                     Button {
-                        NSWorkspace.shared.open(rel.html_url)
+                        NSWorkspace.shared.open(rel.directDownloadURL)
                     } label: {
-                        Label(L("Tải bản mới", "Download update"), systemImage: "arrow.down.circle.fill")
+                        Label(L("Tải SuperNotch.dmg", "Download SuperNotch.dmg"), systemImage: "arrow.down.circle.fill")
                             .font(.system(size: 13, weight: .semibold)).padding(.vertical, 4)
                     }
                     .glassButton(prominent: true, fullWidth: true).controlSize(.large)
+                    Button {
+                        NSWorkspace.shared.open(rel.html_url)
+                    } label: {
+                        Text(L("Xem trên GitHub Releases", "View on GitHub Releases")).font(.system(size: 12))
+                    }
+                    .glassButton(fullWidth: true)
                 }
             }
         }

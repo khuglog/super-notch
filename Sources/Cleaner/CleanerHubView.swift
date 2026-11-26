@@ -174,18 +174,17 @@ struct CleanerHubView: View {
 
                 Spacer(minLength: 2)
 
-                Button {
+                NotchMiniIconButton(
+                    symbol: "trash",
+                    size: 24,
+                    iconSize: 10.5,
+                    weight: .semibold,
+                    foreground: .white.opacity(0.78),
+                    fillOpacity: 0.10,
+                    help: L("Mở Thùng rác", "Open Trash")
+                ) {
                     cleaner.openTrash()
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.72))
-                        .frame(width: 24, height: 24)
-                        .background(Circle().fill(Color.white.opacity(0.1)))
-                        .contentShape(Circle())
                 }
-                .buttonStyle(HoverPlain(scale: 1.05))
-                .help(L("Mở Thùng rác", "Open Trash"))
             }
         }
         .padding(10)
@@ -373,10 +372,8 @@ struct CleanerHubView: View {
                                 }
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 4)
-                                .background(RoundedRectangle(cornerRadius: 7).fill(selected ? Tab.cleaner.tint.opacity(0.18) : Color.white.opacity(0.04)))
-                                .contentShape(RoundedRectangle(cornerRadius: 7))
                             }
-                            .buttonStyle(HoverPlain(scale: 1.01))
+                            .buttonStyle(NotchRowButtonStyle(selected: selected, tint: Tab.cleaner.tint, cornerRadius: 7))
                         }
                     }
                 }
@@ -518,18 +515,9 @@ struct CleanerHubView: View {
                         Image(systemName: "clock.badge.exclamationmark")
                             .font(.system(size: 9.5, weight: .semibold))
                         Text(L("Chỉ file cũ >\(settings.oldFileDays)n", "Old >\(settings.oldFileDays)d"))
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .lineLimit(1)
                     }
-                    .fixedSize()
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4.5)
-                    .background(Capsule().fill(oldFilesOnly ? Color.orange.opacity(0.24) : Color.white.opacity(0.08)))
-                    .overlay(Capsule().strokeBorder(oldFilesOnly ? Color.orange.opacity(0.5) : Color.white.opacity(0.1), lineWidth: 1))
-                    .foregroundStyle(oldFilesOnly ? Color.orange : .white.opacity(0.75))
-                    .contentShape(Capsule())
                 }
-                .buttonStyle(HoverPlain(scale: 1.03))
+                .buttonStyle(NotchChipStyle(selected: oldFilesOnly, tint: .orange, size: .compact))
 
                 Spacer(minLength: 4)
 

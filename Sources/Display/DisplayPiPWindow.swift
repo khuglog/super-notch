@@ -124,23 +124,22 @@ private struct PiPWindowContentView: View {
                 .strokeBorder(Color.white.opacity(hovered ? 0.45 : 0.18), lineWidth: 1)
         )
         .onHover { inside in
-            withAnimation(.easeInOut(duration: 0.15)) { hovered = inside }
+            withAnimation(HoverAnim.micro) { hovered = inside }
         }
         .onDisappear { hovered = false }
     }
 
     private func miniBtn(_ symbol: String, tint: Color = .white, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 10.5, weight: .bold))
-                .foregroundStyle(tint)
-                .frame(width: 24, height: 24)
-                .background(Circle().fill(Color.black.opacity(0.72)))
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.24), lineWidth: 1))
-                .contentShape(Circle())
-        }
-        .buttonStyle(HoverPlain(scale: 1.06))
-        .help(help)
+        NotchMiniIconButton(
+            symbol: symbol,
+            size: 24,
+            iconSize: 10.5,
+            foreground: tint,
+            tint: tint == .white ? nil : tint,
+            overlay: true,
+            help: help,
+            action: action
+        )
     }
 }
 

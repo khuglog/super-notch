@@ -481,6 +481,9 @@ final class HandoffCenter: ObservableObject {
                     self.dockCheckInFlight = false
                     self.activeHandoffApp = found
                     guard let found else {
+                        if self.lastAnnouncedActivityID != nil {
+                            self.model?.hideHandoffActivityTransient()
+                        }
                         self.lastAnnouncedActivityID = nil
                         return
                     }

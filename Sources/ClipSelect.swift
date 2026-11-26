@@ -282,34 +282,29 @@ struct ClipSelectionBar: View {
             if large && n < m.visibleClips.count {
                 act(nil, L("Chọn hết", "Select all"), help: "⌘A") { ClipSelect.selectAll(m) }
             }
-            Button { ClipSelect.clear(m) } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: large ? 12 : 10.5, weight: .bold))
-                    .frame(width: large ? 28 : 24, height: large ? 28 : 24)
-                    .background(Circle().fill(Color.white.opacity(0.12)))
-                    .contentShape(Circle())
+            NotchMiniIconButton(
+                symbol: "xmark",
+                size: large ? 28 : 24,
+                iconSize: large ? 12 : 10.5,
+                fillOpacity: 0.12,
+                help: L("Bỏ chọn (Esc)", "Deselect (Esc)")
+            ) {
+                ClipSelect.clear(m)
             }
-            .buttonStyle(HoverPlain())
-            .help(L("Bỏ chọn (Esc)", "Deselect (Esc)"))
         }
         .padding(.vertical, 2)
     }
 
     private func act(_ symbol: String?, _ title: String, tint: Color? = nil, help: String,
                      _ run: @escaping () -> Void) -> some View {
-        Button(action: run) {
+        let tier: NotchButtonTier = tint == .red ? .destructive : (tint != nil ? .tinted : .secondary)
+        return Button(action: run) {
             HStack(spacing: 4) {
-                if let symbol { Image(systemName: symbol).font(.system(size: large ? 11.5 : 10, weight: .bold)) }
-                Text(title).font(.system(size: large ? 12.5 : 11, weight: .semibold)).lineLimit(1)
+                if let symbol { Image(systemName: symbol).font(.system(size: large ? 11 : 9.5, weight: .bold)) }
+                Text(title)
             }
-            .fixedSize()
-            .foregroundStyle(tint ?? Color.white)
-            .padding(.horizontal, large ? 11 : 8)
-            .padding(.vertical, large ? 6 : 4)
-            .background(Capsule().fill((tint ?? Color.white).opacity(tint == nil ? 0.1 : 0.18)))
-            .contentShape(Capsule())
         }
-        .buttonStyle(HoverPlain())
+        .buttonStyle(NotchButtonStyle(tier, tint: tint, size: large ? .regular : .compact))
         .help(help)
     }
 }

@@ -639,15 +639,8 @@ struct SettingsView: View {
                                 power.setChargeLimitPercentage(limit)
                             } label: {
                                 Text(limit == 100 ? L("Tắt", "Off") : "\(limit)%")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .monospacedDigit()
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(Capsule().fill(selected ? Color.green.opacity(0.24) : Color.primary.opacity(0.08)))
-                                    .foregroundStyle(selected ? Color.green : Color.primary)
-                                    .contentShape(Capsule())
                             }
-                            .buttonStyle(HoverPlain(scale: NotchTokens.pillHoverScale))
+                            .buttonStyle(WindowChipStyle(selected: selected, tint: .green))
                         }
                     }
                 }
@@ -1005,13 +998,8 @@ struct SettingsView: View {
                                     pref.isPinnedToMenuBar ? L("Đã ghim", "Pinned") : L("Ghim", "Pin"),
                                     systemImage: pref.isPinnedToMenuBar ? "pin.fill" : "pin"
                                 )
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(pref.isPinnedToMenuBar ? Color.teal : Color.secondary)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Capsule().fill(pref.isPinnedToMenuBar ? Color.teal.opacity(0.16) : Color.primary.opacity(0.06)))
                             }
-                            .buttonStyle(HoverPlain(scale: 1.03))
+                            .buttonStyle(WindowChipStyle(selected: pref.isPinnedToMenuBar, tint: .teal, compact: true))
                         }
 
                         HStack(spacing: 16) {

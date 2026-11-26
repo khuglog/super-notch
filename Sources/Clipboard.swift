@@ -1236,11 +1236,12 @@ struct ClipChips: View {
         if !apps.isEmpty {
             Rectangle().fill(Color.white.opacity(0.15)).frame(width: 1, height: 16).padding(.horizontal, 2)
             ForEach(apps, id: \.id) { a in
+                let selectedApp = m.clipApp == a.id
                 Button {
                     m.clipSelection = nil
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                    withAnimation(HoverAnim.layout) {
                         m.clipFilter = .recent
-                        m.clipApp = m.clipApp == a.id ? nil : a.id
+                        m.clipApp = selectedApp ? nil : a.id
                     }
                 } label: {
                     HStack(spacing: 4) {
@@ -1253,17 +1254,11 @@ struct ClipChips: View {
                         } else {
                             Image(systemName: "app").font(.system(size: 11))
                         }
-                        if large { Text(a.name).font(.system(size: 11, weight: .semibold)).lineLimit(1) }
-                        Text("\(a.count)").font(.system(size: 10, weight: .semibold)).monospacedDigit()
-                            .foregroundStyle(.white.opacity(m.clipApp == a.id ? 0.8 : 0.45))
+                        if large { Text(a.name).lineLimit(1) }
+                        Text("\(a.count)").foregroundStyle(.white.opacity(selectedApp ? 0.82 : 0.48))
                     }
-                    .fixedSize()
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(m.clipApp == a.id ? Color.white.opacity(0.24) : Color.white.opacity(0.07)))
-                    .contentShape(Capsule())
                 }
-                .buttonStyle(HoverPlain())
+                .buttonStyle(NotchChipStyle(selected: selectedApp, tint: .white, size: .compact))
                 .help(a.id == ClipItem.handoffSourceID
                       ? L("Chỉ hiện thứ chép qua Handoff từ \(a.name)", "Only show items copied via Handoff from \(a.name)")
                       : L("Chỉ hiện thứ chép từ \(a.name)", "Only show items copied from \(a.name)"))
@@ -1298,20 +1293,15 @@ struct ClipChips: View {
     private func chip(_ title: String, count: Int, on: Bool, symbol: String, action: @escaping () -> Void) -> some View {
         Button {
             m.clipSelection = nil
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) { action() }
+            withAnimation(HoverAnim.layout) { action() }
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: symbol).font(.system(size: 9.5, weight: .semibold))
-                Text(title).font(.system(size: 11, weight: .semibold)).lineLimit(1)
-                Text("\(count)").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(.white.opacity(on ? 0.75 : 0.45))
+                Text(title)
+                Text("\(count)").foregroundStyle(.white.opacity(on ? 0.78 : 0.48))
             }
-            .fixedSize()
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(Capsule().fill(on ? Color.white.opacity(0.24) : Color.white.opacity(0.07)))
-            .contentShape(Capsule())
         }
-        .buttonStyle(HoverPlain())
+        .buttonStyle(NotchChipStyle(selected: on, tint: .white, size: .compact))
     }
 }
 

@@ -71,16 +71,10 @@ struct CaptureHubView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "pencil.and.outline")
-                            Text(L("Sửa ảnh vừa chụp", "Edit Latest")).lineLimit(1)
+                            Text(L("Sửa ảnh vừa chụp", "Edit Latest"))
                         }
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .fixedSize()
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(tint.opacity(0.22)))
-                        .foregroundStyle(tint)
                     }
-                    .buttonStyle(HoverPlain())
+                    .buttonStyle(NotchButtonStyle(.tinted, tint: tint, size: .compact))
                 } else {
                     Text(L("⌃⇧A vùng · ⌃⇧S cuộn · ⌃⇧W cửa sổ · ⌃⇧O OCR", "⌃⇧A region · ⌃⇧S scroll · ⌃⇧W window · ⌃⇧O OCR"))
                         .font(.system(size: 10.5))
@@ -111,16 +105,10 @@ struct CaptureHubView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "scissors")
-                            Text(L("Cắt / Xuất video vừa quay", "Trim Latest")).lineLimit(1)
+                            Text(L("Cắt / Xuất video vừa quay", "Trim Latest"))
                         }
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .fixedSize()
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(Color.red.opacity(0.22)))
-                        .foregroundStyle(.red)
                     }
-                    .buttonStyle(HoverPlain())
+                    .buttonStyle(NotchButtonStyle(.tinted, tint: .red, size: .compact))
                 } else {
                     Text(L("⌃⇧R quay/dừng · H.264/HEVC 60fps · xuất MP4 & GIF", "⌃⇧R record/stop · H.264/HEVC 60fps · MP4 & GIF"))
                         .font(.system(size: 10.5))
@@ -388,18 +376,9 @@ struct CaptureHubView: View {
                 Image(systemName: symbol)
                     .font(.system(size: 10, weight: .semibold))
                 Text(label)
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .lineLimit(1)
             }
-            .fixedSize()
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4.5)
-            .background(Capsule().fill(active ? tint.opacity(0.26) : Color.white.opacity(0.08)))
-            .overlay(Capsule().strokeBorder(active ? tint.opacity(0.55) : Color.white.opacity(0.12), lineWidth: 1))
-            .foregroundStyle(active ? tint : .white.opacity(0.68))
-            .contentShape(Capsule())
         }
-        .buttonStyle(HoverPlain(scale: 1.03))
+        .buttonStyle(NotchChipStyle(selected: active, tint: tint, size: .compact))
         .help(help)
     }
 

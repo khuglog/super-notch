@@ -158,15 +158,8 @@ struct PowerSystemHubView: View {
                         }
                     } label: {
                         Text(power.chargeOverride?.isActive == true ? L("Khôi phục", "Restore") : L("Sạc 100%", "Top Up"))
-                            .font(.system(size: 10, weight: .semibold))
-                            .lineLimit(1)
-                            .fixedSize()
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(Capsule().fill(Color.orange.opacity(0.24)))
-                            .foregroundStyle(.orange)
                     }
-                    .buttonStyle(HoverPlain())
+                    .buttonStyle(NotchButtonStyle(.tinted, tint: .orange, size: .micro))
                     .help(L("Tạm vượt giới hạn sạc lên 100% lần này", "Temporarily override charge limit to 100%"))
                 }
             }
@@ -429,15 +422,8 @@ struct PowerSystemHubView: View {
                     BatteryHistoryWindow.shared.show()
                 } label: {
                     Label(L("Biểu đồ lớn", "Expand"), systemImage: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 11, weight: .semibold))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(Color.cyan.opacity(0.22)))
-                        .foregroundStyle(.cyan)
                 }
-                .buttonStyle(HoverPlain())
+                .buttonStyle(NotchButtonStyle(.tinted, tint: .cyan, size: .compact))
             }
 
             notchChartCanvas

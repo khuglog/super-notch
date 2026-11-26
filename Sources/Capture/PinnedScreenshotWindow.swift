@@ -203,7 +203,7 @@ private struct PinnedScreenshotView: View {
             }
         }
         .onHover { inside in
-            withAnimation(.easeInOut(duration: 0.15)) {
+            withAnimation(HoverAnim.micro) {
                 state.hovered = inside
             }
         }
@@ -213,17 +213,16 @@ private struct PinnedScreenshotView: View {
     }
 
     private func miniButton(_ symbol: String, tint: Color = .white, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 10.5, weight: .bold))
-                .foregroundStyle(tint)
-                .frame(width: 24, height: 24)
-                .background(Circle().fill(Color.black.opacity(0.7)))
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
-                .contentShape(Circle())
-        }
-        .buttonStyle(HoverPlain(scale: 1.06))
-        .help(help)
+        NotchMiniIconButton(
+            symbol: symbol,
+            size: 24,
+            iconSize: 10.5,
+            foreground: tint,
+            tint: tint == .white ? nil : tint,
+            overlay: true,
+            help: help,
+            action: action
+        )
     }
 }
 

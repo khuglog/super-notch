@@ -103,17 +103,15 @@ struct DisplayHubView: View {
                 }
             }
 
-            Button {
+            NotchMiniIconButton(
+                symbol: "arrow.clockwise",
+                size: 24,
+                iconSize: 10.5,
+                fillOpacity: 0.08,
+                help: L("Quét lại màn hình & DDC/CI", "Rescan displays & DDC/CI")
+            ) {
                 dm.refreshDisplays(probeDDC: true)
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 10.5, weight: .bold))
-                    .frame(width: 24, height: 24)
-                    .background(Circle().fill(Color.white.opacity(0.08)))
-                    .contentShape(Circle())
             }
-            .buttonStyle(HoverPlain(scale: 1.06))
-            .help(L("Quét lại màn hình & DDC/CI", "Rescan displays & DDC/CI"))
         }
     }
 
@@ -314,18 +312,9 @@ struct DisplayHubView: View {
                                 .fill(preset.swatchColor)
                                 .frame(width: 7, height: 7)
                             Text(preset.title)
-                                .font(.system(size: 10, weight: .semibold))
-                                .lineLimit(1)
                         }
-                        .fixedSize()
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(active ? Color.orange.opacity(0.24) : Color.white.opacity(0.08)))
-                        .overlay(Capsule().strokeBorder(active ? Color.orange.opacity(0.55) : Color.white.opacity(0.10), lineWidth: 1))
-                        .foregroundStyle(active ? Color.orange : .white.opacity(0.72))
-                        .contentShape(Capsule())
                     }
-                    .buttonStyle(HoverPlain(scale: 1.03))
+                    .buttonStyle(NotchChipStyle(selected: active, tint: .orange, size: .micro))
                 }
                 Spacer(minLength: 0)
             }
@@ -473,10 +462,8 @@ struct DisplayHubView: View {
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
-                            .background(RoundedRectangle(cornerRadius: 7).fill(opt.isCurrent ? Tab.display.tint.opacity(0.18) : Color.white.opacity(0.05)))
-                            .contentShape(RoundedRectangle(cornerRadius: 7))
                         }
-                        .buttonStyle(HoverPlain(scale: 1.01))
+                        .buttonStyle(NotchRowButtonStyle(selected: opt.isCurrent, tint: Tab.display.tint, cornerRadius: 7))
                     }
                 }
             }
@@ -524,25 +511,12 @@ struct DisplayHubView: View {
     }
 
     private func refreshRateChip(hz: Int, active: Bool, displayID: CGDirectDisplayID) -> some View {
-        let fillColor: Color = active ? Tab.display.tint.opacity(0.24) : Color.white.opacity(0.08)
-        let strokeColor: Color = active ? Tab.display.tint.opacity(0.55) : Color.white.opacity(0.1)
-        let textColor: Color = active ? Tab.display.tint : Color.white.opacity(0.75)
-        return Button {
+        Button {
             dm.applyRefreshRate(hz, for: displayID)
         } label: {
             Text("\(hz)Hz")
-                .font(.system(size: 10.5, weight: .semibold))
-                .monospacedDigit()
-                .lineLimit(1)
-                .fixedSize()
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(Capsule().fill(fillColor))
-                .overlay(Capsule().strokeBorder(strokeColor, lineWidth: 1))
-                .foregroundStyle(textColor)
-                .contentShape(Capsule())
         }
-        .buttonStyle(HoverPlain(scale: 1.03))
+        .buttonStyle(NotchChipStyle(selected: active, tint: Tab.display.tint, size: .micro))
     }
 
     private func rotationSection(_ d: ManagedDisplay) -> some View {
@@ -561,25 +535,12 @@ struct DisplayHubView: View {
     }
 
     private func rotationChip(deg: Int, active: Bool, canRotate: Bool, displayID: CGDirectDisplayID) -> some View {
-        let fillColor: Color = active ? Color.orange.opacity(0.24) : Color.white.opacity(0.08)
-        let strokeColor: Color = active ? Color.orange.opacity(0.55) : Color.white.opacity(0.1)
-        let textColor: Color = active ? Color.orange : Color.white.opacity(canRotate ? 0.78 : 0.35)
-        return Button {
+        Button {
             dm.setRotation(deg, for: displayID)
         } label: {
             Text("\(deg)°")
-                .font(.system(size: 10.5, weight: .semibold))
-                .monospacedDigit()
-                .lineLimit(1)
-                .fixedSize()
-                .padding(.horizontal, 7)
-                .padding(.vertical, 4)
-                .background(Capsule().fill(fillColor))
-                .overlay(Capsule().strokeBorder(strokeColor, lineWidth: 1))
-                .foregroundStyle(textColor)
-                .contentShape(Capsule())
         }
-        .buttonStyle(HoverPlain(scale: 1.03))
+        .buttonStyle(NotchChipStyle(selected: active, tint: .orange, size: .micro))
         .disabled(!canRotate)
     }
 

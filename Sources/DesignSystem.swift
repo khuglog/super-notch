@@ -28,11 +28,70 @@ enum NotchTokens {
     static let cardCornerRadius: CGFloat = 14
 }
 
-/// Nhịp animation dùng chung cho hiệu ứng rê chuột & nhấn.
+/// Nhịp animation 3 cấp thống nhất toàn dự án:
+/// - `micro`: cửa sổ macOS, hàng danh sách, chuyển trạng thái nhỏ.
+/// - `interactive`: mọi nút bấm, chip, pill, mini icon, thẻ trên tai thỏ.
+/// - `layout`: chuyển tab con, thanh lọc, thanh công cụ chọn nhiều, Bảng lớn.
 enum HoverAnim {
-    static let bounce = Animation.spring(response: 0.24, dampingFraction: 0.84)
-    static let chrome = Animation.spring(response: 0.24, dampingFraction: 0.84)
-    static let window = Animation.easeOut(duration: 0.14)
+    static let micro = Animation.easeOut(duration: 0.14)
+    static let interactive = Animation.spring(response: 0.22, dampingFraction: 0.84)
+    static let layout = Animation.spring(response: 0.30, dampingFraction: 0.86)
+
+    static let bounce = interactive
+    static let chrome = interactive
+    static let window = micro
+}
+
+/// 5 cấp độ phân cấp thị giác cho nút bấm trên bề mặt Tai thỏ & Bảng lớn.
+enum NotchButtonTier {
+    /// Nút hành động chính nổi bật nhất (tối đa 1 nút mỗi thẻ/thanh).
+    case primary
+    /// Nút nhấn màu nhẹ (translucent tint), dùng cho hành động phụ quan trọng (Sửa mới nhất, Biểu đồ lớn…).
+    case tinted
+    /// Nút phụ trung tính dạng kính mờ.
+    case secondary
+    /// Nút hành động nguy hiểm dạng kính đỏ dịu (Xoá, Bỏ…).
+    case destructive
+    /// Nút hành động nguy hiểm nổi bật toàn phần (Dừng quay, Xác nhận xoá).
+    case destructivePrimary
+}
+
+/// 3 kích cỡ chuẩn cho nút & chip trên Tai thỏ.
+enum NotchControlSize {
+    case regular
+    case compact
+    case micro
+
+    var fontSize: CGFloat {
+        switch self {
+        case .regular: return 11.5
+        case .compact: return 10.5
+        case .micro: return 10
+        }
+    }
+
+    var hPadding: CGFloat {
+        switch self {
+        case .regular: return 11
+        case .compact: return 9
+        case .micro: return 7.5
+        }
+    }
+
+    var vPadding: CGFloat {
+        switch self {
+        case .regular: return 5.5
+        case .compact: return 4.5
+        case .micro: return 3.5
+        }
+    }
+
+    var hoverScale: CGFloat {
+        switch self {
+        case .regular, .compact: return 1.025
+        case .micro: return 1.02
+        }
+    }
 }
 
 // MARK: - Bề mặt Tai thỏ (Notch Dark Glass)
@@ -187,60 +246,132 @@ struct NotchIconMenu<MenuContent: View>: View {
     }
 }
 
-/// Nút viên thuốc chuẩn trên tai thỏ & Bảng lớn: rê chuột thì sáng hơn và nhích to, bấm thì lún xuống.
-struct PillButton: ButtonStyle {
-    var prominent = false
+/// Kiểu nút viên thuốc chuẩn theo 5 cấp độ & 3 kích cỡ trên Tai thỏ / Bảng lớn.
+struct NotchButtonStyle: ButtonStyle {
+    let tier: NotchButtonTier
     var tint: Color? = nil
-    var compact = false
+    var size: NotchControlSize = .regular
+
+    init(_ tier: NotchButtonTier = .secondary, tint: Color? = nil, size: NotchControlSize = .regular) {
+        self.tier = tier
+        self.tint = tint
+        self.size = size
+    }
+
     func makeBody(configuration: Configuration) -> some View {
-        PillButtonBody(configuration: configuration, prominent: prominent, tint: tint, compact: compact)
+        NotchButtonBody(configuration: configuration, tier: tier, tint: tint, size: size)
     }
 }
 
-private struct PillButtonBody: View {
+private struct NotchButtonBody: View {
     let configuration: ButtonStyleConfiguration
-    let prominent: Bool
+    let tier: NotchButtonTier
     let tint: Color?
-    let compact: Bool
+    let size: NotchControlSize
     @State private var hovered = false
     @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         let accent = tint ?? Color.accentColor
         let activeHover = hovered && enabled
-        let idleOpacity: Double = configuration.isPressed
-            ? NotchTokens.pillPressedFill
-            : (activeHover ? NotchTokens.pillHoverFill : NotchTokens.pillIdleFill)
-        let fillColor: Color = prominent ? accent : Color.white.opacity(idleOpacity)
-        let strokeColor: Color = Color.white.opacity(activeHover ? NotchTokens.pillHoverStroke : 0)
-        let hoverScale: CGFloat = compact ? NotchTokens.pillCompactHoverScale : NotchTokens.pillHoverScale
-        let scale: CGFloat = configuration.isPressed ? NotchTokens.pillPressedScale : (activeHover ? hoverScale : 1)
-        let shadowColor: Color = (prominent ? accent : Color.white).opacity(activeHover ? 0.25 : 0)
-        let shadowRadius: CGFloat = activeHover ? 4 : 0
-        let fontSize: CGFloat = compact ? 10.5 : 11
-        let hPad: CGFloat = compact ? 8 : 11
-        let vPad: CGFloat = compact ? 5 : 6
+        let pressed = configuration.isPressed && enabled
+
+        let fillColor: Color = {
+            switch tier {
+            case .primary:
+                return accent
+            case .tinted:
+                return accent.opacity(pressed ? 0.34 : (activeHover ? 0.28 : 0.18))
+            case .secondary:
+                return Color.white.opacity(pressed ? NotchTokens.pillPressedFill : (activeHover ? NotchTokens.pillHoverFill : NotchTokens.pillIdleFill))
+            case .destructive:
+                return Color.red.opacity(pressed ? 0.36 : (activeHover ? 0.28 : 0.18))
+            case .destructivePrimary:
+                return Color.red
+            }
+        }()
+
+        let strokeColor: Color = {
+            switch tier {
+            case .primary:
+                return Color.white.opacity(activeHover ? 0.28 : 0.14)
+            case .tinted:
+                return accent.opacity(activeHover ? 0.62 : 0.36)
+            case .secondary:
+                return Color.white.opacity(activeHover ? NotchTokens.pillHoverStroke : 0.08)
+            case .destructive:
+                return Color.red.opacity(activeHover ? 0.65 : 0.38)
+            case .destructivePrimary:
+                return Color.white.opacity(activeHover ? 0.28 : 0.14)
+            }
+        }()
+
+        let fgColor: Color = {
+            switch tier {
+            case .primary, .secondary, .destructivePrimary:
+                return .white
+            case .tinted:
+                return accent
+            case .destructive:
+                return Color(red: 1.0, green: 0.42, blue: 0.42)
+            }
+        }()
+
+        let glowColor: Color = {
+            switch tier {
+            case .primary, .tinted:
+                return accent.opacity(activeHover ? (tier == .primary ? 0.32 : 0.22) : 0)
+            case .destructive, .destructivePrimary:
+                return Color.red.opacity(activeHover ? 0.28 : 0)
+            case .secondary:
+                return Color.white.opacity(activeHover ? 0.14 : 0)
+            }
+        }()
+
+        let scale: CGFloat = pressed ? NotchTokens.pillPressedScale : (activeHover ? size.hoverScale : 1)
+        let brightnessBoost: Double = {
+            guard activeHover else { return 0 }
+            switch tier {
+            case .primary, .destructivePrimary: return 0.07
+            case .tinted, .destructive: return 0.06
+            case .secondary: return 0
+            }
+        }()
+
         return configuration.label
-            .font(.system(size: fontSize, weight: .semibold))
+            .font(.system(size: size.fontSize, weight: .semibold))
             .monospacedDigit()
             .lineLimit(1)
             .fixedSize()
-            .padding(.horizontal, hPad)
-            .padding(.vertical, vPad)
+            .padding(.horizontal, size.hPadding)
+            .padding(.vertical, size.vPadding)
             .background(Capsule().fill(fillColor))
             .overlay(Capsule().strokeBorder(strokeColor, lineWidth: 1))
-            .brightness(prominent && activeHover ? 0.08 : 0)
-            .foregroundStyle(.white)
-            .opacity(enabled ? 1 : 0.45)
+            .brightness(brightnessBoost)
+            .foregroundStyle(fgColor)
+            .opacity(enabled ? 1 : 0.42)
             .scaleEffect(scale)
-            .shadow(color: shadowColor, radius: shadowRadius)
+            .shadow(color: glowColor, radius: activeHover ? 6 : 0, y: activeHover ? 1 : 0)
             .contentShape(Capsule())
-            .onHover { inside in withAnimation(HoverAnim.bounce) { hovered = inside } }
+            .onHover { inside in withAnimation(HoverAnim.interactive) { hovered = inside } }
             .onDisappear { hovered = false }
     }
 }
 
-/// Nút viên thuốc mở Menu chuẩn trên tai thỏ (đồng bộ y hệt PillButton về hover, viền, phóng to & bóng).
+/// Nút viên thuốc chuẩn trên tai thỏ & Bảng lớn (wrapper tương thích cho `NotchButtonStyle`).
+struct PillButton: ButtonStyle {
+    var prominent = false
+    var tint: Color? = nil
+    var compact = false
+    var tier: NotchButtonTier? = nil
+    func makeBody(configuration: Configuration) -> some View {
+        let resolvedTier = tier ?? (prominent ? .primary : .secondary)
+        let resolvedSize: NotchControlSize = compact ? .compact : .regular
+        return NotchButtonStyle(resolvedTier, tint: tint, size: resolvedSize).makeBody(configuration: configuration)
+    }
+}
+
+/// Nút viên thuốc mở Menu chuẩn trên tai thỏ (đồng bộ y hệt NotchButtonStyle về hover, viền, phóng to & bóng).
 struct NotchPillMenu<MenuContent: View>: View {
     let title: String
     var symbol: String? = nil
@@ -248,6 +379,7 @@ struct NotchPillMenu<MenuContent: View>: View {
     var compact = false
     var prominent = false
     var tint: Color? = nil
+    var tier: NotchButtonTier? = nil
     @ViewBuilder let content: () -> MenuContent
 
     var body: some View {
@@ -270,10 +402,87 @@ struct NotchPillMenu<MenuContent: View>: View {
             }
         }
         .menuStyle(.button)
-        .buttonStyle(PillButton(prominent: prominent, tint: tint, compact: compact))
+        .buttonStyle(PillButton(prominent: prominent, tint: tint, compact: compact, tier: tier))
         .menuIndicator(.hidden)
         .fixedSize()
         .accessibilityLabel(title)
+    }
+}
+
+/// Chip chọn / lọc / preset chuẩn trên Tai thỏ & Bảng lớn (Cấp 5a).
+struct NotchChipStyle: ButtonStyle {
+    let selected: Bool
+    var tint: Color = .white
+    var size: NotchControlSize = .compact
+    var fixedWidth: CGFloat? = nil
+
+    func makeBody(configuration: Configuration) -> some View {
+        NotchChipBody(configuration: configuration, selected: selected, tint: tint, size: size, fixedWidth: fixedWidth)
+    }
+}
+
+private struct NotchChipBody: View {
+    let configuration: ButtonStyleConfiguration
+    let selected: Bool
+    let tint: Color
+    let size: NotchControlSize
+    let fixedWidth: CGFloat?
+    @State private var hovered = false
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        let activeHover = hovered && enabled
+        let pressed = configuration.isPressed && enabled
+        let isNeutral = tint == .white
+
+        let fillColor: Color = {
+            if selected {
+                if isNeutral {
+                    return Color.white.opacity(pressed ? 0.35 : (activeHover ? 0.30 : 0.24))
+                }
+                return tint.opacity(pressed ? 0.38 : (activeHover ? 0.32 : 0.24))
+            }
+            return Color.white.opacity(pressed ? 0.21 : (activeHover ? 0.15 : 0.08))
+        }()
+
+        let strokeColor: Color = {
+            if selected {
+                return isNeutral
+                    ? Color.white.opacity(activeHover ? 0.48 : 0.32)
+                    : tint.opacity(activeHover ? 0.72 : 0.50)
+            }
+            return Color.white.opacity(activeHover ? 0.22 : 0.09)
+        }()
+
+        let fgColor: Color = {
+            if selected { return isNeutral ? .white : tint }
+            return Color.white.opacity(activeHover ? 0.96 : 0.76)
+        }()
+
+        let labelBase = configuration.label
+            .font(.system(size: size.fontSize, weight: .semibold))
+            .monospacedDigit()
+            .lineLimit(1)
+
+        return Group {
+            if let fixedWidth {
+                labelBase.frame(width: fixedWidth, height: size == .micro ? 22 : 26)
+            } else {
+                labelBase
+                    .fixedSize()
+                    .padding(.horizontal, size.hPadding)
+                    .padding(.vertical, size.vPadding)
+            }
+        }
+        .background(Capsule().fill(fillColor))
+        .overlay(Capsule().strokeBorder(strokeColor, lineWidth: 1))
+        .foregroundStyle(fgColor)
+        .opacity(enabled ? 1 : 0.42)
+        .scaleEffect(pressed ? 0.96 : (activeHover ? 1.02 : 1))
+        .shadow(color: (selected && !isNeutral && activeHover) ? tint.opacity(0.22) : .clear, radius: 5)
+        .contentShape(Capsule())
+        .onHover { inside in withAnimation(HoverAnim.interactive) { hovered = inside } }
+        .onDisappear { hovered = false }
     }
 }
 
@@ -294,7 +503,7 @@ struct NotchSubTabBar<Item: NotchSubTabItem>: View {
             ForEach(items) { tab in
                 let selected = selection == tab
                 Button {
-                    withAnimation(HoverAnim.bounce) {
+                    withAnimation(HoverAnim.layout) {
                         selection = tab
                     }
                 } label: {
@@ -302,33 +511,101 @@ struct NotchSubTabBar<Item: NotchSubTabItem>: View {
                         Image(systemName: tab.symbol)
                             .font(.system(size: 10.5, weight: .semibold))
                         Text(tab.title)
-                            .font(.system(size: 11, weight: .semibold))
-                            .lineLimit(1)
                     }
-                    .fixedSize()
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(selected ? tint.opacity(0.24) : Color.white.opacity(0.07)))
-                    .overlay(Capsule().strokeBorder(selected ? tint.opacity(0.45) : Color.clear, lineWidth: 1))
-                    .foregroundStyle(selected ? tint : .white.opacity(0.75))
-                    .contentShape(Capsule())
                 }
-                .buttonStyle(HoverPlain(scale: NotchTokens.pillHoverScale))
+                .buttonStyle(NotchChipStyle(selected: selected, tint: tint, size: .compact))
                 .accessibilityLabel(tab.title)
             }
         }
     }
 }
 
-/// Nút icon tròn nhỏ chuẩn bên trong nội dung Tai thỏ (Đóng, Xoá, Làm mới, Mở Bảng lớn, Đảo ngôn ngữ…).
+private struct NotchMiniIconButtonStyle: ButtonStyle {
+    let size: CGFloat
+    let tint: Color?
+    let prominent: Bool
+    let overlay: Bool
+    let fillOpacity: Double
+    let scale: CGFloat
+
+    func makeBody(configuration: Configuration) -> some View {
+        NotchMiniIconBody(
+            configuration: configuration,
+            size: size,
+            tint: tint,
+            prominent: prominent,
+            overlay: overlay,
+            fillOpacity: fillOpacity,
+            scale: scale
+        )
+    }
+}
+
+private struct NotchMiniIconBody: View {
+    let configuration: ButtonStyleConfiguration
+    let size: CGFloat
+    let tint: Color?
+    let prominent: Bool
+    let overlay: Bool
+    let fillOpacity: Double
+    let scale: CGFloat
+    @State private var hovered = false
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        let activeHover = hovered && enabled
+        let pressed = configuration.isPressed && enabled
+
+        let bg: Color = {
+            if overlay {
+                return Color.black.opacity(pressed ? 0.92 : (activeHover ? 0.86 : 0.72))
+            }
+            if let tint {
+                if prominent { return tint }
+                return tint.opacity(pressed ? 0.36 : (activeHover ? 0.30 : 0.20))
+            }
+            let hoverOp = min(fillOpacity + 0.10, 0.24)
+            let pressOp = min(fillOpacity + 0.18, 0.32)
+            return Color.white.opacity(pressed ? pressOp : (activeHover ? hoverOp : fillOpacity))
+        }()
+
+        let stroke: Color = {
+            if overlay {
+                return (tint ?? .white).opacity(activeHover ? 0.45 : 0.24)
+            }
+            if let tint {
+                if prominent { return Color.white.opacity(activeHover ? 0.35 : 0.14) }
+                return tint.opacity(activeHover ? 0.60 : 0.32)
+            }
+            return Color.white.opacity(activeHover ? 0.26 : 0)
+        }()
+
+        return configuration.label
+            .frame(width: size, height: size)
+            .background(Circle().fill(bg))
+            .overlay(Circle().strokeBorder(stroke, lineWidth: 1))
+            .brightness(prominent && activeHover ? 0.08 : 0)
+            .opacity(enabled ? 1 : 0.42)
+            .scaleEffect(pressed ? 0.93 : (activeHover ? min(scale, 1.06) : 1))
+            .shadow(color: (tint ?? .white).opacity(activeHover ? (prominent ? 0.30 : 0.16) : 0), radius: activeHover ? 5 : 0)
+            .contentShape(Circle())
+            .onHover { inside in withAnimation(HoverAnim.interactive) { hovered = inside } }
+            .onDisappear { hovered = false }
+    }
+}
+
+/// Nút icon tròn nhỏ chuẩn bên trong nội dung Tai thỏ và thanh công cụ nổi (Đóng, Xoá, Làm mới, Mở Bảng lớn…).
 struct NotchMiniIconButton: View {
     let symbol: String
     var size: CGFloat = 24
     var iconSize: CGFloat = 10.5
     var weight: Font.Weight = .bold
     var foreground: Color = .white
+    var tint: Color? = nil
+    var prominent: Bool = false
+    var overlay: Bool = false
     var fillOpacity: Double = 0.09
-    var scale: CGFloat = 1.06
+    var scale: CGFloat = 1.05
     var help: String? = nil
     let action: () -> Void
 
@@ -337,17 +614,65 @@ struct NotchMiniIconButton: View {
             Image(systemName: symbol)
                 .font(.system(size: iconSize, weight: weight))
                 .foregroundStyle(foreground)
-                .frame(width: size, height: size)
-                .background(Circle().fill(Color.white.opacity(fillOpacity)))
-                .contentShape(Circle())
         }
-        .buttonStyle(HoverPlain(scale: scale))
+        .buttonStyle(NotchMiniIconButtonStyle(
+            size: size,
+            tint: tint,
+            prominent: prominent,
+            overlay: overlay,
+            fillOpacity: fillOpacity,
+            scale: scale
+        ))
 
         if let help {
             btn.help(help).accessibilityLabel(help)
         } else {
             btn
         }
+    }
+}
+
+/// Hàng chọn được trong danh sách trên Tai thỏ (Độ phân giải, Danh sách ứng dụng Cleaner… — Cấp 5d).
+struct NotchRowButtonStyle: ButtonStyle {
+    var selected: Bool = false
+    var tint: Color = .accentColor
+    var cornerRadius: CGFloat = 8
+
+    func makeBody(configuration: Configuration) -> some View {
+        NotchRowButtonBody(configuration: configuration, selected: selected, tint: tint, cornerRadius: cornerRadius)
+    }
+}
+
+private struct NotchRowButtonBody: View {
+    let configuration: ButtonStyleConfiguration
+    let selected: Bool
+    let tint: Color
+    let cornerRadius: CGFloat
+    @State private var hovered = false
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        let activeHover = hovered && enabled
+        let pressed = configuration.isPressed && enabled
+
+        let fill: Color = {
+            if selected { return tint.opacity(pressed ? 0.28 : (activeHover ? 0.24 : 0.18)) }
+            return Color.white.opacity(pressed ? 0.16 : (activeHover ? 0.11 : 0.05))
+        }()
+
+        let stroke: Color = {
+            if selected { return tint.opacity(activeHover ? 0.58 : 0.42) }
+            return Color.white.opacity(activeHover ? 0.16 : 0)
+        }()
+
+        return configuration.label
+            .background(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(fill))
+            .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).strokeBorder(stroke, lineWidth: 1))
+            .scaleEffect(pressed ? 0.985 : 1)
+            .opacity(enabled ? 1 : 0.45)
+            .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .onHover { inside in withAnimation(HoverAnim.micro) { hovered = inside } }
+            .onDisappear { hovered = false }
     }
 }
 
@@ -468,8 +793,9 @@ extension View {
 struct AdaptiveButtonStyle: ButtonStyle {
     let prominent: Bool
     var fullWidth: Bool = false
+    var destructive: Bool = false
     func makeBody(configuration: Configuration) -> some View {
-        AdaptiveButtonBody(configuration: configuration, prominent: prominent, fullWidth: fullWidth)
+        AdaptiveButtonBody(configuration: configuration, prominent: prominent, fullWidth: fullWidth, destructive: destructive)
     }
 }
 
@@ -477,27 +803,46 @@ private struct AdaptiveButtonBody: View {
     let configuration: ButtonStyleConfiguration
     let prominent: Bool
     let fullWidth: Bool
+    let destructive: Bool
     @State private var hovered = false
     @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         let activeHover = hovered && enabled
+        let fg: Color = {
+            if prominent { return .white }
+            if destructive { return Color.red }
+            return Color.primary
+        }()
+        let bg: Color = {
+            if prominent {
+                let base = destructive ? Color.red : Color.accentColor
+                return base.opacity(configuration.isPressed ? 0.78 : (activeHover ? 0.88 : 1.0))
+            }
+            if destructive {
+                return Color.red.opacity(configuration.isPressed ? 0.22 : (activeHover ? 0.15 : 0.09))
+            }
+            return Color.primary.opacity(configuration.isPressed ? 0.18 : (activeHover ? 0.13 : 0.08))
+        }()
+        let stroke: Color = {
+            if destructive && !prominent {
+                return Color.red.opacity(activeHover ? 0.45 : 0.25)
+            }
+            return Color.primary.opacity(activeHover ? 0.24 : 0.14)
+        }()
+
         labelView
-            .foregroundStyle(prominent ? Color.white : Color.primary)
+            .foregroundStyle(fg)
             .padding(.horizontal, 12)
             .padding(.vertical, 5.5)
             .background {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(
-                        prominent
-                            ? Color.accentColor.opacity(configuration.isPressed ? 0.78 : (activeHover ? 0.88 : 1.0))
-                            : Color.primary.opacity(configuration.isPressed ? 0.18 : (activeHover ? 0.13 : 0.08))
-                    )
+                    .fill(bg)
             }
             .overlay {
                 if !prominent {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(activeHover ? 0.24 : 0.14), lineWidth: 1)
+                        .strokeBorder(stroke, lineWidth: 1)
                 }
             }
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
@@ -526,16 +871,74 @@ private struct AdaptiveButtonBody: View {
 struct GlassButton: ViewModifier {
     let prominent: Bool
     let fullWidth: Bool
+    let destructive: Bool
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        content.buttonStyle(AdaptiveButtonStyle(prominent: prominent, fullWidth: fullWidth))
+        content.buttonStyle(AdaptiveButtonStyle(prominent: prominent, fullWidth: fullWidth, destructive: destructive))
     }
 }
 
 extension View {
-    func glassButton(prominent: Bool = false, fullWidth: Bool = false) -> some View {
-        modifier(GlassButton(prominent: prominent, fullWidth: fullWidth))
+    func glassButton(prominent: Bool = false, fullWidth: Bool = false, destructive: Bool = false) -> some View {
+        modifier(GlassButton(prominent: prominent, fullWidth: fullWidth, destructive: destructive))
+    }
+}
+
+/// Chip chọn / bộ lọc chuẩn trong cửa sổ macOS (Cài đặt, Popover, Editor — phản hồi mượt, không phóng nảy).
+struct WindowChipStyle: ButtonStyle {
+    let selected: Bool
+    var tint: Color = .accentColor
+    var compact: Bool = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        WindowChipBody(configuration: configuration, selected: selected, tint: tint, compact: compact)
+    }
+}
+
+private struct WindowChipBody: View {
+    let configuration: ButtonStyleConfiguration
+    let selected: Bool
+    let tint: Color
+    let compact: Bool
+    @State private var hovered = false
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        let activeHover = hovered && enabled
+        let pressed = configuration.isPressed && enabled
+
+        let fill: Color = {
+            if selected {
+                return tint.opacity(pressed ? 0.30 : (activeHover ? 0.25 : 0.18))
+            }
+            return Color.primary.opacity(pressed ? 0.17 : (activeHover ? 0.12 : 0.07))
+        }()
+
+        let stroke: Color = {
+            if selected {
+                return tint.opacity(activeHover ? 0.60 : 0.45)
+            }
+            return Color.primary.opacity(activeHover ? 0.20 : 0.10)
+        }()
+
+        let fg: Color = selected ? tint : Color.primary.opacity(activeHover ? 1.0 : 0.85)
+
+        return configuration.label
+            .font(.system(size: compact ? 11 : 12, weight: .semibold))
+            .monospacedDigit()
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, compact ? 8 : 10)
+            .padding(.vertical, compact ? 4 : 5)
+            .background(Capsule().fill(fill))
+            .overlay(Capsule().strokeBorder(stroke, lineWidth: 1))
+            .foregroundStyle(fg)
+            .scaleEffect(pressed ? 0.96 : 1)
+            .opacity(enabled ? 1 : 0.45)
+            .contentShape(Capsule())
+            .onHover { inside in withAnimation(HoverAnim.window) { hovered = inside } }
+            .onDisappear { hovered = false }
     }
 }
 

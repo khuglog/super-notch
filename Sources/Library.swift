@@ -70,23 +70,18 @@ struct ShelfChips: View {
 
     private func chip(_ title: String, symbol: String, count: Int, on: Bool, action: @escaping () -> Void) -> some View {
         Button {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+            withAnimation(HoverAnim.layout) {
                 m.shelfSelection = []
                 action()
             }
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: symbol).font(.system(size: 9.5, weight: .semibold))
-                Text(title).font(.system(size: 11, weight: .semibold)).lineLimit(1)
-                Text("\(count)").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(.white.opacity(on ? 0.75 : 0.45))
+                Text(title)
+                Text("\(count)").foregroundStyle(.white.opacity(on ? 0.78 : 0.48))
             }
-            .fixedSize()
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(Capsule().fill(on ? Color.white.opacity(0.24) : Color.white.opacity(0.07)))
-            .contentShape(Capsule())
         }
-        .buttonStyle(HoverPlain())
+        .buttonStyle(NotchChipStyle(selected: on, tint: .white, size: .compact))
     }
 }
 
@@ -312,7 +307,7 @@ struct LibraryView: View {
             HStack(spacing: 8) {
                 ForEach(LibraryTab.allCases, id: \.self) { t in
                     Button {
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) { m.libraryTab = t }
+                        withAnimation(HoverAnim.layout) { m.libraryTab = t }
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: t.symbol).font(.system(size: 13, weight: .semibold))
