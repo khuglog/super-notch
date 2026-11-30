@@ -2804,14 +2804,14 @@ struct TabBar: View {
         let tabs = m.visibleTabs
         let compact = tabs.count > 10
         HStack(spacing: compact ? 3 : 4) {
-            ForEach(tabs) { t in
-                tabButton(t, firstTab: tabs.first, compact: compact)
+            ForEach(Array(tabs.enumerated()), id: \.element.id) { index, t in
+                tabButton(t, tagAlignment: index <= 1 ? .bottomLeading : .bottom, compact: compact)
             }
         }
         .animation(.spring(response: 0.32, dampingFraction: 0.84), value: m.showsMediaTab)
     }
 
-    private func tabButton(_ t: Tab, firstTab: Tab?, compact: Bool) -> some View {
+    private func tabButton(_ t: Tab, tagAlignment: Alignment, compact: Bool) -> some View {
         let selected = m.tab == t
         let hovered = hover == t
         return Button {
@@ -2847,12 +2847,12 @@ struct TabBar: View {
         }
         .buttonStyle(HoverPlain(scale: 1))
         .transition(.opacity.combined(with: .scale(scale: 0.85)))
-        // Mục đầu tiên sát mép trái: nhãn canh trái cho khỏi bị mép tai thỏ cắt.
-        .overlay(alignment: t == firstTab ? .bottomLeading : .bottom) {
+        // Hai mục đầu sát mép trái: nhãn canh trái cho khỏi bị mép tai thỏ cắt.
+        .overlay(alignment: tagAlignment) {
             if hovered && (!selected || m.recording != nil) {
                 HoverTag(text: tagText(t))
                     .offset(y: 30)
-                    .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .top)).combined(with: .offset(y: -4)))
+                    .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: tagAlignment == .bottomLeading ? .topLeading : .top)).combined(with: .offset(y: -4)))
                     .allowsHitTesting(false)
             }
         }

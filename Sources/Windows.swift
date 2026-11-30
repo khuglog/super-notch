@@ -498,9 +498,18 @@ struct TilesGlyph: View {
 struct SnapTile<Label: View>: View {
     let name: String?
     let width: CGFloat
+    var tagAlignment: Alignment = .top
     let action: () -> Void
     @ViewBuilder var label: () -> Label
     @State private var hovered = false
+
+    private var scaleAnchor: UnitPoint {
+        switch tagAlignment {
+        case .topLeading: return .bottomLeading
+        case .topTrailing: return .bottomTrailing
+        default: return .bottom
+        }
+    }
 
     var body: some View {
         Button(action: action) {
@@ -512,11 +521,11 @@ struct SnapTile<Label: View>: View {
                 .contentShape(RoundedRectangle(cornerRadius: 9))
         }
         .buttonStyle(HoverPlain(scale: 1))
-        .overlay(alignment: .top) {
+        .overlay(alignment: tagAlignment) {
             if hovered, let name {
                 HoverTag(text: name)
                     .offset(y: -28)
-                    .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .bottom)))
+                    .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: scaleAnchor)))
                     .allowsHitTesting(false)
             }
         }
@@ -583,8 +592,9 @@ struct WindowsView: View {
                     caption(L("Cửa sổ đang dùng", "Current window"))
                     ForEach(Array(WindowLayout.rows.enumerated()), id: \.offset) { _, row in
                         HStack(spacing: 5) {
-                            ForEach(row) { l in
-                                SnapTile(name: tileTag(l.title, action: l.hotAction), width: 30, action: { WindowSnap.apply(l, model: m) }) {
+                            ForEach(Array(row.enumerated()), id: \.element.id) { col, l in
+                                let align: Alignment = col <= 1 ? .topLeading : (col == row.count - 1 ? .topTrailing : .top)
+                                SnapTile(name: tileTag(l.title, action: l.hotAction), width: 30, tagAlignment: align, action: { WindowSnap.apply(l, model: m) }) {
                                     if let u = l.unit {
                                         TilesGlyph(slots: [u], tint: Tab.windows.tint)
                                     } else {
@@ -601,8 +611,9 @@ struct WindowsView: View {
                     caption(L("Xếp nhiều cửa sổ", "Arrange several windows"))
                     ForEach([Array(MultiLayout.allCases.prefix(4)), Array(MultiLayout.allCases.dropFirst(4))], id: \.first) { row in
                         HStack(spacing: 5) {
-                            ForEach(row) { l in
-                                SnapTile(name: tileTag(l.title, action: l.hotAction), width: 76, action: { WindowSnap.arrange(l, model: m) }) {
+                            ForEach(Array(row.enumerated()), id: \.element.id) { col, l in
+                                let align: Alignment = (col == row.count - 1 && row.count >= 4) ? .topTrailing : .top
+                                SnapTile(name: tileTag(l.title, action: l.hotAction), width: 76, tagAlignment: align, action: { WindowSnap.arrange(l, model: m) }) {
                                     VStack(spacing: 3) {
                                         TilesGlyph(slots: l.glyphSlots, width: 26, height: 17, tint: Tab.windows.tint)
                                         Text(l.title).font(.system(size: 9.5, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
