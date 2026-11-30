@@ -1160,7 +1160,8 @@ struct ClipboardView: View {
                     Text(emptyDetail).font(.system(size: 11)).foregroundStyle(.white.opacity(0.55))
                 }
                 .foregroundStyle(.white.opacity(0.8))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.vertical, 18)
+                .frame(maxWidth: .infinity)
             } else {
                 GeometryReader { geo in
                 ScrollViewReader { proxy in

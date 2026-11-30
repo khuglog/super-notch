@@ -99,11 +99,81 @@ struct KeyCombo: Equatable {
 /// Việc mà một phím tắt làm. Thứ tự này cũng là số id đăng ký với hệ thống.
 enum HotAction: String, CaseIterable, Identifiable {
     case toggleHidden, shelf, clipboard, capture, notes, translate, timer, windows, display, system, cleaner, library, captureRegion, captureScroll, captureWindow, captureOCR, recordToggle
+    case winLeft, winRight, winTop, winBottom, winTopLeft, winTopRight, winBottomLeft, winBottomRight
+    case winLeftThird, winCenterThird, winRightThird, winLeftTwoThirds, winRightTwoThirds, winMaximize, winCenter, winNextScreen
+    case winRestore, winMinimize
+    case winMultiTwoSide, winMultiTwoStack, winMultiThreeMain, winMultiThreeColumns, winMultiThreeRows, winMultiFourGrid, winMultiAll
+
     var id: String { rawValue }
 
     var tab: Tab? { Tab(rawValue: rawValue) }
 
+    var windowLayout: WindowLayout? {
+        switch self {
+        case .winLeft: return .left
+        case .winRight: return .right
+        case .winTop: return .top
+        case .winBottom: return .bottom
+        case .winTopLeft: return .topLeft
+        case .winTopRight: return .topRight
+        case .winBottomLeft: return .bottomLeft
+        case .winBottomRight: return .bottomRight
+        case .winLeftThird: return .leftThird
+        case .winCenterThird: return .centerThird
+        case .winRightThird: return .rightThird
+        case .winLeftTwoThirds: return .leftTwoThirds
+        case .winRightTwoThirds: return .rightTwoThirds
+        case .winMaximize: return .maximize
+        case .winCenter: return .center
+        case .winNextScreen: return .nextScreen
+        default: return nil
+        }
+    }
+
+    var multiLayout: MultiLayout? {
+        switch self {
+        case .winMultiTwoSide: return .twoSide
+        case .winMultiTwoStack: return .twoStack
+        case .winMultiThreeMain: return .threeMain
+        case .winMultiThreeColumns: return .threeColumns
+        case .winMultiThreeRows: return .threeRows
+        case .winMultiFourGrid: return .fourGrid
+        case .winMultiAll: return .all
+        default: return nil
+        }
+    }
+
+    var isWindowAction: Bool {
+        windowLayout != nil || multiLayout != nil || self == .winRestore || self == .winMinimize
+    }
+
+    static var generalActions: [HotAction] {
+        allCases.filter { !$0.isWindowAction }
+    }
+
+    static var singleWindowActions: [HotAction] {
+        [
+            .winLeft, .winRight, .winTop, .winBottom,
+            .winTopLeft, .winTopRight, .winBottomLeft, .winBottomRight,
+            .winLeftThird, .winCenterThird, .winRightThird, .winLeftTwoThirds, .winRightTwoThirds,
+            .winMaximize, .winCenter, .winNextScreen, .winRestore, .winMinimize
+        ]
+    }
+
+    static var multiWindowActions: [HotAction] {
+        [
+            .winMultiTwoSide, .winMultiTwoStack, .winMultiThreeMain,
+            .winMultiThreeColumns, .winMultiThreeRows, .winMultiFourGrid, .winMultiAll
+        ]
+    }
+
     var title: String {
+        if let wl = windowLayout {
+            return L("Cửa sổ: \(wl.title)", "Window: \(wl.title)")
+        }
+        if let ml = multiLayout {
+            return L("Xếp: \(ml.title)", "Arrange: \(ml.title)")
+        }
         switch self {
         case .toggleHidden: return L("Ẩn / hiện Super Notch", "Hide / show Super Notch")
         case .translate: return L("Dịch nhanh chữ đang bôi đen", "Translate selected text")
@@ -113,6 +183,8 @@ enum HotAction: String, CaseIterable, Identifiable {
         case .captureWindow: return L("Chụp cửa sổ", "Capture window")
         case .captureOCR: return L("Chụp chữ trên màn hình (OCR)", "Capture screen text (OCR)")
         case .recordToggle: return L("Bắt đầu / Dừng quay màn hình", "Start / Stop screen recording")
+        case .winRestore: return L("Trả lại vị trí cửa sổ", "Restore window position")
+        case .winMinimize: return L("Thu nhỏ cửa sổ", "Minimize window")
         default: return L("Mở ", "Open ") + (tab?.title ?? "")
         }
     }
@@ -121,30 +193,52 @@ enum HotAction: String, CaseIterable, Identifiable {
                                     kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9, kVK_ANSI_0]
 
     var defaultCombo: KeyCombo? {
-        if self == .toggleHidden {
+        let co = UInt32(controlKey | optionKey)
+        switch self {
+        case .toggleHidden:
             return KeyCombo(keyCode: UInt32(kVK_ANSI_N), mods: UInt32(cmdKey | optionKey), label: "N")
-        }
-        if self == .library {
+        case .library:
             return KeyCombo(keyCode: UInt32(kVK_ANSI_L), mods: UInt32(controlKey | shiftKey), label: "L")
-        }
-        if self == .captureRegion {
+        case .captureRegion:
             return KeyCombo(keyCode: UInt32(kVK_ANSI_A), mods: UInt32(controlKey | shiftKey), label: "A")
-        }
-        if self == .captureScroll {
+        case .captureScroll:
             return KeyCombo(keyCode: UInt32(kVK_ANSI_S), mods: UInt32(controlKey | shiftKey), label: "S")
-        }
-        if self == .captureWindow {
+        case .captureWindow:
             return KeyCombo(keyCode: UInt32(kVK_ANSI_W), mods: UInt32(controlKey | shiftKey), label: "W")
-        }
-        if self == .captureOCR {
+        case .captureOCR:
             return KeyCombo(keyCode: UInt32(kVK_ANSI_O), mods: UInt32(controlKey | shiftKey), label: "O")
-        }
-        if self == .recordToggle {
+        case .recordToggle:
             return KeyCombo(keyCode: UInt32(kVK_ANSI_R), mods: UInt32(controlKey | shiftKey), label: "R")
+        case .winLeft: return KeyCombo(keyCode: UInt32(kVK_LeftArrow), mods: co, label: "←")
+        case .winRight: return KeyCombo(keyCode: UInt32(kVK_RightArrow), mods: co, label: "→")
+        case .winTop: return KeyCombo(keyCode: UInt32(kVK_UpArrow), mods: co, label: "↑")
+        case .winBottom: return KeyCombo(keyCode: UInt32(kVK_DownArrow), mods: co, label: "↓")
+        case .winTopLeft: return KeyCombo(keyCode: UInt32(kVK_ANSI_U), mods: co, label: "U")
+        case .winTopRight: return KeyCombo(keyCode: UInt32(kVK_ANSI_I), mods: co, label: "I")
+        case .winBottomLeft: return KeyCombo(keyCode: UInt32(kVK_ANSI_J), mods: co, label: "J")
+        case .winBottomRight: return KeyCombo(keyCode: UInt32(kVK_ANSI_K), mods: co, label: "K")
+        case .winLeftThird: return KeyCombo(keyCode: UInt32(kVK_ANSI_D), mods: co, label: "D")
+        case .winCenterThird: return KeyCombo(keyCode: UInt32(kVK_ANSI_F), mods: co, label: "F")
+        case .winRightThird: return KeyCombo(keyCode: UInt32(kVK_ANSI_G), mods: co, label: "G")
+        case .winLeftTwoThirds: return KeyCombo(keyCode: UInt32(kVK_ANSI_E), mods: co, label: "E")
+        case .winRightTwoThirds: return KeyCombo(keyCode: UInt32(kVK_ANSI_T), mods: co, label: "T")
+        case .winMaximize: return KeyCombo(keyCode: UInt32(kVK_Return), mods: co, label: "↩")
+        case .winCenter: return KeyCombo(keyCode: UInt32(kVK_ANSI_C), mods: co, label: "C")
+        case .winNextScreen: return KeyCombo(keyCode: UInt32(kVK_RightArrow), mods: UInt32(controlKey | optionKey | cmdKey), label: "→")
+        case .winRestore: return KeyCombo(keyCode: UInt32(kVK_Delete), mods: co, label: "⌫")
+        case .winMinimize: return KeyCombo(keyCode: UInt32(kVK_ANSI_M), mods: co, label: "M")
+        case .winMultiTwoSide: return KeyCombo(keyCode: UInt32(kVK_ANSI_1), mods: co, label: "1")
+        case .winMultiTwoStack: return KeyCombo(keyCode: UInt32(kVK_ANSI_2), mods: co, label: "2")
+        case .winMultiThreeMain: return KeyCombo(keyCode: UInt32(kVK_ANSI_3), mods: co, label: "3")
+        case .winMultiThreeColumns: return KeyCombo(keyCode: UInt32(kVK_ANSI_4), mods: co, label: "4")
+        case .winMultiThreeRows: return KeyCombo(keyCode: UInt32(kVK_ANSI_5), mods: co, label: "5")
+        case .winMultiFourGrid: return KeyCombo(keyCode: UInt32(kVK_ANSI_6), mods: co, label: "6")
+        case .winMultiAll: return KeyCombo(keyCode: UInt32(kVK_ANSI_7), mods: co, label: "7")
+        default:
+            guard let t = tab, let i = Tab.permanentTabs.firstIndex(of: t), i < Self.digitCodes.count else { return nil }
+            let label = (i == 9) ? "0" : "\(i + 1)"
+            return KeyCombo(keyCode: UInt32(Self.digitCodes[i]), mods: UInt32(controlKey | shiftKey), label: label)
         }
-        guard let t = tab, let i = Tab.permanentTabs.firstIndex(of: t), i < Self.digitCodes.count else { return nil }
-        let label = (i == 9) ? "0" : "\(i + 1)"
-        return KeyCombo(keyCode: UInt32(Self.digitCodes[i]), mods: UInt32(controlKey | shiftKey), label: label)
     }
 
     /// Phím mở mục chỉ chạy khi Cách mở tai thỏ có Phím tắt. Ẩn / hiện và Dịch nhanh luôn chạy.
@@ -184,8 +278,16 @@ enum HotkeyCenter {
         registerAll()
     }
 
+    static func resetWindowActions() {
+        for a in HotAction.allCases where a.isWindowAction {
+            UserDefaults.standard.removeObject(forKey: key(a))
+        }
+        registerAll()
+    }
+
     static func isEnabled(_ a: HotAction) -> Bool {
-        !(a.opensNotch && Prefs.openMode == .hover)
+        if a.isWindowAction { return Prefs.windowHotkeysEnabled }
+        return !(a.opensNotch && Prefs.openMode == .hover)
     }
 
     /// Hành động khác đang dùng đúng tổ hợp này (để không cho gán trùng).
@@ -290,7 +392,9 @@ struct KeyRecorder: View {
                 Text(L("Đang bị app khác giữ, chọn phím khác", "Taken by another app, pick another"))
                     .font(.system(size: 10)).foregroundStyle(.orange)
             } else if !HotkeyCenter.isEnabled(action) {
-                Text(L("Đang tắt vì Cách mở tai thỏ là Rê chuột", "Off: open mode is Hover"))
+                Text(action.isWindowAction
+                     ? L("Đang tắt phím tắt cửa sổ", "Window shortcuts are off")
+                     : L("Đang tắt vì Cách mở tai thỏ là Rê chuột", "Off: open mode is Hover"))
                     .font(.system(size: 10)).foregroundStyle(.secondary)
             }
         }

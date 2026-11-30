@@ -63,7 +63,7 @@ struct PowerSystemHubView: View {
                 case .history: historyContent
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .frame(maxWidth: .infinity, alignment: .top)
         }
         .onAppear {
             mon.start()
@@ -111,6 +111,7 @@ struct PowerSystemHubView: View {
                 .frame(width: 256)
             systemPerfGrid
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var batteryOverviewCard: some View {
@@ -337,6 +338,7 @@ struct PowerSystemHubView: View {
                         }
                     }
                 }
+                .frame(height: 118)
             }
             .padding(10)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -387,11 +389,13 @@ struct PowerSystemHubView: View {
                         }
                     }
                 }
+                .frame(height: 118)
             }
             .padding(10)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.07)))
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     // MARK: 4. Lịch sử & Biểu đồ (Swift Charts)
@@ -427,7 +431,8 @@ struct PowerSystemHubView: View {
             }
 
             notchChartCanvas
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity)
+                .frame(height: 124)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
                 .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.06)))
@@ -510,7 +515,7 @@ struct PowerSystemHubView: View {
                 .font(.system(size: 11))
                 .foregroundStyle(.white.opacity(0.5))
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, minHeight: 112)
     }
 
     private func batteryAccentColor(percentage: Int, state: ChargingState) -> Color {

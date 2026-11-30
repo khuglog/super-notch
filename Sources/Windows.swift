@@ -65,6 +65,27 @@ enum WindowLayout: String, CaseIterable, Identifiable {
         [.left, .right, .top, .bottom, .topLeft, .topRight, .bottomLeft, .bottomRight],
         [.leftThird, .centerThird, .rightThird, .leftTwoThirds, .rightTwoThirds, .maximize, .center, .nextScreen],
     ]
+
+    var hotAction: HotAction {
+        switch self {
+        case .left: return .winLeft
+        case .right: return .winRight
+        case .top: return .winTop
+        case .bottom: return .winBottom
+        case .topLeft: return .winTopLeft
+        case .topRight: return .winTopRight
+        case .bottomLeft: return .winBottomLeft
+        case .bottomRight: return .winBottomRight
+        case .leftThird: return .winLeftThird
+        case .centerThird: return .winCenterThird
+        case .rightThird: return .winRightThird
+        case .leftTwoThirds: return .winLeftTwoThirds
+        case .rightTwoThirds: return .winRightTwoThirds
+        case .maximize: return .winMaximize
+        case .center: return .winCenter
+        case .nextScreen: return .winNextScreen
+        }
+    }
 }
 
 /// Xếp nhiều cửa sổ cùng lúc (tính theo cửa sổ, 2 cửa sổ Finder là 2). Cửa sổ dùng gần nhất vào ô đầu (trái / trên).
@@ -129,6 +150,18 @@ enum MultiLayout: String, CaseIterable, Identifiable {
 
     /// Hình minh hoạ (Xếp hết vẽ 6 ô).
     var glyphSlots: [CGRect] { slots(self == .all ? 6 : (count ?? 6)) }
+
+    var hotAction: HotAction {
+        switch self {
+        case .twoSide: return .winMultiTwoSide
+        case .twoStack: return .winMultiTwoStack
+        case .threeMain: return .winMultiThreeMain
+        case .threeColumns: return .winMultiThreeColumns
+        case .threeRows: return .winMultiThreeRows
+        case .fourGrid: return .winMultiFourGrid
+        case .all: return .winMultiAll
+        }
+    }
 }
 
 // MARK: - Chỉnh cửa sổ
@@ -153,6 +186,20 @@ enum WindowSnap {
 
     private static var didPromptThisRun = false
 
+    private static func reportStatus(_ text: String, model m: NotchModel, isPermission: Bool = false) {
+        m.flashToolStatus(text)
+        if !m.expanded {
+            if isPermission {
+                m.showTransient(.permissionRequired(.accessibility), seconds: 8.0)
+            } else {
+                m.showTransient(
+                    .message(symbol: "macwindow", title: L("Sắp xếp cửa sổ", "Window Snap"), detail: text),
+                    seconds: 3.0
+                )
+            }
+        }
+    }
+
     private static func ensureTrusted(_ m: NotchModel) -> Bool {
         _ = timeoutOnce
         guard Access.trusted else {
@@ -160,8 +207,12 @@ enum WindowSnap {
                 didPromptThisRun = true
                 PermissionCenter.shared.promptAccessibilityOnly(collapseNotch: true)
             }
-            m.flashToolStatus(L("Cần quyền Trợ năng (nếu đã bật, bấm Đặt lại quyền) · Cài đặt → Quyền riêng tư & Bảo mật → Trợ năng",
-                                "Needs Accessibility (if already on, click Reset access) · Settings → Privacy & Security → Accessibility"))
+            reportStatus(
+                L("Cần quyền Trợ năng (nếu đã bật, bấm Đặt lại quyền) · Cài đặt → Quyền riêng tư & Bảo mật → Trợ năng",
+                  "Needs Accessibility (if already on, click Reset access) · Settings → Privacy & Security → Accessibility"),
+                model: m,
+                isPermission: true
+            )
             return false
         }
         return true
@@ -171,11 +222,11 @@ enum WindowSnap {
     private static func frontWindow(_ m: NotchModel) -> AXUIElement? {
         guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid(),
               let win = focusedWindow(app.processIdentifier) else {
-            m.flashToolStatus(L("Không thấy cửa sổ nào của app đang dùng", "No window found for the current app"))
+            reportStatus(L("Không thấy cửa sổ nào của app đang dùng", "No window found for the current app"), model: m)
             return nil
         }
         if bool(win, "AXFullScreen") {
-            m.flashToolStatus(L("Cửa sổ đang toàn màn hình, thoát toàn màn hình trước nha", "The window is full screen, exit full screen first"))
+            reportStatus(L("Cửa sổ đang toàn màn hình, thoát toàn màn hình trước nha", "The window is full screen, exit full screen first"), model: m)
             return nil
         }
         return win
@@ -187,7 +238,7 @@ enum WindowSnap {
         if layout == .nextScreen {
             let screens = NSScreen.screens
             guard screens.count > 1, let from = screen(for: current), let i = screens.firstIndex(of: from) else {
-                m.flashToolStatus(L("Chỉ có một màn hình", "There is only one display"))
+                reportStatus(L("Chỉ có một màn hình", "There is only one display"), model: m)
                 return
             }
             let a = axVisible(from), b = axVisible(screens[(i + 1) % screens.count])
@@ -211,7 +262,7 @@ enum WindowSnap {
         guard ensureTrusted(m) else { return }
         let all = visibleWindows()
         guard let first = all.first, let s = screen(for: first.bounds) else {
-            m.flashToolStatus(L("Không thấy cửa sổ nào đang mở", "No open windows found"))
+            reportStatus(L("Không thấy cửa sổ nào đang mở", "No open windows found"), model: m)
             return
         }
         let limit = layout.count ?? 9
@@ -231,11 +282,11 @@ enum WindowSnap {
             if picked.count == limit { break }
         }
         if let need = layout.count, picked.count < need {
-            m.flashToolStatus(L("Cần \(need) cửa sổ đang mở trên màn hình này, đang thấy \(picked.count)", "Needs \(need) open windows on this display, found \(picked.count)"))
+            reportStatus(L("Cần \(need) cửa sổ đang mở trên màn hình này, đang thấy \(picked.count)", "Needs \(need) open windows on this display, found \(picked.count)"), model: m)
             return
         }
         guard picked.count >= (layout == .all ? 2 : 1) else {
-            m.flashToolStatus(L("Cần ít nhất 2 cửa sổ đang mở", "Needs at least 2 open windows"))
+            reportStatus(L("Cần ít nhất 2 cửa sổ đang mở", "Needs at least 2 open windows"), model: m)
             return
         }
         let v = axVisible(s)
@@ -250,7 +301,7 @@ enum WindowSnap {
     static func restore(model m: NotchModel) {
         guard ensureTrusted(m) else { return }
         guard !undo.isEmpty else {
-            m.flashToolStatus(L("Chưa chỉnh cửa sổ nào nên không có chỗ cũ để trả", "No window has been moved yet, nothing to restore"))
+            reportStatus(L("Chưa chỉnh cửa sổ nào nên không có chỗ cũ để trả", "No window has been moved yet, nothing to restore"), model: m)
             return
         }
         for (w, f) in undo { set(w, f) }
@@ -480,6 +531,7 @@ struct WindowsView: View {
     @ObservedObject var m: NotchModel
     @ObservedObject private var perms = PermissionCenter.shared
     @State private var front = NSWorkspace.shared.frontmostApplication
+    @State private var hotkeyTick = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -510,12 +562,21 @@ struct WindowsView: View {
                     HStack(spacing: 4) { Image(systemName: "minus.rectangle"); Text(L("Thu nhỏ", "Minimize")) }
                 }
                 .buttonStyle(PillButton())
-                .help(L("Cất cửa sổ đang dùng xuống Dock", "Minimize the current window to the Dock"))
+                .help(actionHelp(L("Cất cửa sổ đang dùng xuống Dock", "Minimize the current window to the Dock"), action: .winMinimize))
                 Button { WindowSnap.restore(model: m) } label: {
                     HStack(spacing: 4) { Image(systemName: "arrow.uturn.backward"); Text(L("Trả lại", "Restore")) }
                 }
                 .buttonStyle(PillButton())
-                .help(L("Đưa các cửa sổ vừa chỉnh về chỗ cũ", "Put the windows you just moved back"))
+                .help(actionHelp(L("Đưa các cửa sổ vừa chỉnh về chỗ cũ", "Put the windows you just moved back"), action: .winRestore))
+                NotchMiniIconButton(
+                    symbol: "keyboard",
+                    size: 24,
+                    iconSize: 10.5,
+                    fillOpacity: 0.08,
+                    help: L("Tuỳ chỉnh phím tắt sắp xếp cửa sổ", "Customize window shortcuts")
+                ) {
+                    AppDelegate.shared?.showSettings(section: .tools)
+                }
             }
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -523,7 +584,7 @@ struct WindowsView: View {
                     ForEach(Array(WindowLayout.rows.enumerated()), id: \.offset) { _, row in
                         HStack(spacing: 5) {
                             ForEach(row) { l in
-                                SnapTile(name: l.title, width: 30, action: { WindowSnap.apply(l, model: m) }) {
+                                SnapTile(name: tileTag(l.title, action: l.hotAction), width: 30, action: { WindowSnap.apply(l, model: m) }) {
                                     if let u = l.unit {
                                         TilesGlyph(slots: [u], tint: Tab.windows.tint)
                                     } else {
@@ -541,7 +602,7 @@ struct WindowsView: View {
                     ForEach([Array(MultiLayout.allCases.prefix(4)), Array(MultiLayout.allCases.dropFirst(4))], id: \.first) { row in
                         HStack(spacing: 5) {
                             ForEach(row) { l in
-                                SnapTile(name: nil, width: 76, action: { WindowSnap.arrange(l, model: m) }) {
+                                SnapTile(name: tileTag(l.title, action: l.hotAction), width: 76, action: { WindowSnap.arrange(l, model: m) }) {
                                     VStack(spacing: 3) {
                                         TilesGlyph(slots: l.glyphSlots, width: 26, height: 17, tint: Tab.windows.tint)
                                         Text(l.title).font(.system(size: 9.5, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
@@ -551,6 +612,7 @@ struct WindowsView: View {
                                 }
                             }
                         }
+                        .zIndex(1)
                     }
                 }
             }
@@ -561,6 +623,25 @@ struct WindowsView: View {
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)) { _ in
             front = NSWorkspace.shared.frontmostApplication
         }
+        .onReceive(NotificationCenter.default.publisher(for: .rinHotkeysChanged)) { _ in
+            hotkeyTick += 1
+        }
+    }
+
+    private func tileTag(_ title: String, action: HotAction) -> String {
+        _ = hotkeyTick
+        guard HotkeyCenter.isEnabled(action), let c = HotkeyCenter.combo(action) else {
+            return title
+        }
+        return "\(title)  \(c.display)"
+    }
+
+    private func actionHelp(_ base: String, action: HotAction) -> String {
+        _ = hotkeyTick
+        guard HotkeyCenter.isEnabled(action), let c = HotkeyCenter.combo(action) else {
+            return base
+        }
+        return "\(base) (\(c.display))"
     }
 
     private var statusText: String {

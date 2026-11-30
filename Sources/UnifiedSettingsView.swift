@@ -19,7 +19,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .notch: return L("Tai thỏ & Giao diện", "Notch & Appearance")
         case .menuBar: return L("Thanh Menu Pin", "Menu Bar")
         case .battery: return L("Pin & Sạc", "Battery & Charging")
-        case .alerts: return L("Cảnh báo", "Alerts")
+        case .alerts: return L("Thông báo & Cảnh báo", "Notifications & Alerts")
         case .devices: return L("Thiết bị", "Devices")
         case .tools: return L("Tiện ích & Phím tắt", "Utilities & Shortcuts")
         case .app: return L("Thông tin & Cập nhật", "About & Updates")
@@ -89,6 +89,28 @@ struct SettingsView: View {
     @AppStorage("handoffNotifications") private var handoffNotifications = true
     @AppStorage("handoffDeviceAlerts") private var handoffDeviceAlerts = true
     @AppStorage("handoffAppActivity") private var handoffAppActivity = true
+    @AppStorage("notchNotificationsEnabled") private var notchNotificationsEnabled = true
+    @AppStorage("standardNotificationDuration") private var standardNotificationDuration = 4.0
+    @AppStorage("keepActionableNotifications") private var keepActionableNotifications = true
+    @AppStorage("actionableNotificationDuration") private var actionableNotificationDuration = 10.0
+    @AppStorage("pauseBannerOnHover") private var pauseBannerOnHover = true
+    @AppStorage("showCaptureNotifications") private var showCaptureNotifications = true
+    @AppStorage("showTimerNotifications") private var showTimerNotifications = true
+    @AppStorage("showDisplayOSDNotifications") private var showDisplayOSDNotifications = true
+    @AppStorage("showColorNotifications") private var showColorNotifications = true
+    @AppStorage("showUtilityNotifications") private var showUtilityNotifications = true
+    @AppStorage("showPermissionNotifications") private var showPermissionNotifications = true
+    @AppStorage("showUpdateNotifications") private var showUpdateNotifications = true
+    @AppStorage("compactNotif.copy") private var compactNotifCopy = true
+    @AppStorage("compactNotif.power") private var compactNotifPower = false
+    @AppStorage("compactNotif.bluetooth") private var compactNotifBluetooth = false
+    @AppStorage("compactNotif.displayOSD") private var compactNotifDisplayOSD = true
+    @AppStorage("compactNotif.color") private var compactNotifColor = true
+    @AppStorage("compactNotif.network") private var compactNotifNetwork = true
+    @AppStorage("compactNotif.handoff") private var compactNotifHandoff = false
+    @AppStorage("compactNotif.timer") private var compactNotifTimer = false
+    @AppStorage("compactNotif.utility") private var compactNotifUtility = false
+    @AppStorage("windowHotkeysEnabled") private var windowHotkeysEnabled = true
     @AppStorage("showDownloads") private var showDownloads = true
     @AppStorage("downloadsToShelf") private var downloadsToShelf = true
     @AppStorage("stackDoubleControl") private var stackDoubleControl = true
@@ -108,6 +130,8 @@ struct SettingsView: View {
     @State private var excluded = Prefs.clipExcluded
     @State private var backupNote: String?
     @State private var copiedField: String?
+    @State private var showSingleWindowShortcuts = true
+    @State private var showMultiWindowShortcuts = true
 
     var body: some View {
         HStack(spacing: 0) {
@@ -740,10 +764,269 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: 4. Cảnh báo (Hợp nhất trên Tai thỏ)
+    // MARK: 4. Thông báo & Cảnh báo (Hợp nhất trên Tai thỏ)
 
     @ViewBuilder
     private var alertsSection: some View {
+        sectionCard(L("Hiển thị & Thời gian thông báo trên Tai thỏ", "Notch Notification Behavior & Timing")) {
+            settingToggleRow(
+                L("Bật thông báo trên Tai thỏ", "Enable Notch notifications"),
+                subtitle: L("Tắt tuỳ chọn này sẽ tạm ẩn toàn bộ banner thông báo thả xuống từ Tai thỏ.",
+                          "Turning this off silences all notification banners dropping from the Notch."),
+                isOn: $notchNotificationsEnabled
+            )
+
+            Divider()
+
+            settingControlRow(
+                L("Thời gian hiển thị thông báo thường", "Standard notification duration"),
+                subtitle: L("Áp dụng cho thông báo đã chép, kết nối Bluetooth, mạng, sạc pin, tải về…",
+                          "Applies to copy toasts, Bluetooth, network, charging, downloads, etc.")
+            ) {
+                HStack(spacing: 6) {
+                    ForEach([2.0, 4.0, 6.0, 10.0], id: \.self) { sec in
+                        Button {
+                            standardNotificationDuration = sec
+                        } label: {
+                            Text("\(Int(sec))s").monospacedDigit()
+                        }
+                        .buttonStyle(WindowChipStyle(selected: abs(standardNotificationDuration - sec) < 0.05, tint: .orange, compact: true))
+                    }
+                    Stepper(value: $standardNotificationDuration, in: 1.5...15.0, step: 0.5) {
+                        Text(String(format: "%.1fs", standardNotificationDuration))
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .frame(width: 40, alignment: .trailing)
+                    }
+                }
+            }
+            .disabled(!notchNotificationsEnabled)
+            .opacity(notchNotificationsEnabled ? 1 : 0.48)
+
+            Divider()
+
+            settingToggleRow(
+                L("Giữ thông báo cần thao tác cho đến khi bấm hoặc đóng", "Keep actionable notifications until clicked or dismissed"),
+                subtitle: L("Ảnh vừa chụp, video vừa quay, tệp thừa sau khi xoá app, Handoff, nhắc cấp quyền và bản cập nhật mới.",
+                          "Screenshots, recordings, app leftovers, Handoff activity, permission prompts, and app updates."),
+                isOn: $keepActionableNotifications,
+                disabled: !notchNotificationsEnabled
+            )
+
+            if !keepActionableNotifications {
+                Divider()
+                settingControlRow(
+                    L("Thời gian hiển thị thông báo cần thao tác", "Actionable notification duration"),
+                    subtitle: L("Tự đóng sau thời gian này nếu bạn không tương tác.",
+                              "Auto-dismisses after this duration when not interacted with.")
+                ) {
+                    HStack(spacing: 6) {
+                        ForEach([6.0, 10.0, 15.0, 30.0], id: \.self) { sec in
+                            Button {
+                                actionableNotificationDuration = sec
+                            } label: {
+                                Text("\(Int(sec))s").monospacedDigit()
+                            }
+                            .buttonStyle(WindowChipStyle(selected: abs(actionableNotificationDuration - sec) < 0.05, tint: .orange, compact: true))
+                        }
+                        Stepper(value: $actionableNotificationDuration, in: 3.0...60.0, step: 1.0) {
+                            Text("\(Int(actionableNotificationDuration))s")
+                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                .monospacedDigit()
+                                .frame(width: 38, alignment: .trailing)
+                        }
+                    }
+                }
+                .disabled(!notchNotificationsEnabled)
+                .opacity(notchNotificationsEnabled ? 1 : 0.48)
+            }
+
+            Divider()
+
+            settingToggleRow(
+                L("Giữ thông báo khi đang rê chuột vào", "Pause auto-dismiss while hovering"),
+                subtitle: L("Tạm dừng đếm ngược đóng thông báo khi con trỏ nằm trên banner.",
+                          "Pauses the dismiss timer whenever the pointer hovers over the banner."),
+                isOn: $pauseBannerOnHover,
+                disabled: !notchNotificationsEnabled
+            )
+
+            Divider()
+
+            HStack(spacing: 8) {
+                Button {
+                    AppDelegate.shared?.model.showTransient(
+                        .message(
+                            symbol: "bell.badge.fill",
+                            title: L("Thông báo thử nghiệm", "Sample Notification"),
+                            detail: L("Tự ẩn sau \(String(format: "%.1f", standardNotificationDuration)) giây",
+                                      "Auto-dismisses in \(String(format: "%.1f", standardNotificationDuration))s")
+                        ),
+                        bypassFilter: true
+                    )
+                } label: {
+                    Label(L("Thử thông báo thường", "Test Standard"), systemImage: "bell.fill")
+                }
+                .glassButton()
+
+                Button {
+                    let previewRel = AppDelegate.shared?.updater.available
+                        ?? Updater.Release(tag_name: "v\(AppInfo.version)", html_url: AppInfo.repoURL, body: nil, assets: [])
+                    AppDelegate.shared?.model.showUpdateBanner(previewRel, bypassFilter: true)
+                } label: {
+                    Label(L("Thử thông báo thao tác", "Test Actionable"), systemImage: "hand.tap.fill")
+                }
+                .glassButton()
+
+                Button {
+                    let sample = ClipItem(
+                        kind: .text(L("Nội dung mẫu · Rê chuột lên tai thỏ để mở rộng", "Sample copied text · Hover notch to expand")),
+                        sourceID: Bundle.main.bundleIdentifier,
+                        sourceName: "Super Notch"
+                    )
+                    AppDelegate.shared?.model.showTransient(.copied(sample, stackIndex: nil), bypassFilter: true)
+                } label: {
+                    Label(L("Thử Copy", "Test Copy"), systemImage: "doc.on.clipboard.fill")
+                }
+                .glassButton()
+
+                Spacer(minLength: 0)
+            }
+        }
+
+        sectionCard(L("Bật / Tắt & Kiểu hiển thị từng loại thông báo", "Notification Categories & Display Style")) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("Kiểu hiển thị nhanh", "Quick display preset"))
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(L("Dạng Gọn chỉ kéo dài hai bên tai thỏ như trình phát nhạc. Rê chuột vào thông báo Đã chép dạng gọn sẽ tự mở rộng nút thao tác.",
+                           "Compact extends horizontally beside the notch like Now Playing. Hovering a compact Copied pill expands full quick actions."))
+                        .noteText()
+                }
+                Spacer(minLength: 8)
+                HStack(spacing: 5) {
+                    let allBanner = !compactNotifCopy && !compactNotifPower && !compactNotifBluetooth && !compactNotifDisplayOSD && !compactNotifColor && !compactNotifNetwork && !compactNotifHandoff && !compactNotifTimer && !compactNotifUtility
+                    let smartDefault = compactNotifCopy && !compactNotifPower && !compactNotifBluetooth && compactNotifDisplayOSD && compactNotifColor && compactNotifNetwork && !compactNotifHandoff && !compactNotifTimer && !compactNotifUtility
+                    let maxCompact = compactNotifCopy && compactNotifPower && compactNotifBluetooth && compactNotifDisplayOSD && compactNotifColor && compactNotifNetwork && compactNotifHandoff && compactNotifTimer && compactNotifUtility
+                    Button(L("Tất cả Banner", "All Banner")) {
+                        applyCompactPreset(all: false)
+                    }
+                    .buttonStyle(WindowChipStyle(selected: allBanner, tint: .orange, compact: true))
+
+                    Button(L("Thông minh", "Smart Default")) {
+                        compactNotifCopy = true
+                        compactNotifPower = false
+                        compactNotifBluetooth = false
+                        compactNotifDisplayOSD = true
+                        compactNotifColor = true
+                        compactNotifNetwork = true
+                        compactNotifHandoff = false
+                        compactNotifTimer = false
+                        compactNotifUtility = false
+                    }
+                    .buttonStyle(WindowChipStyle(selected: smartDefault, tint: .orange, compact: true))
+
+                    Button(L("Tối đa Gọn", "Max Compact")) {
+                        applyCompactPreset(all: true)
+                    }
+                    .buttonStyle(WindowChipStyle(selected: maxCompact, tint: .orange, compact: true))
+                }
+            }
+            .disabled(!notchNotificationsEnabled)
+            .opacity(notchNotificationsEnabled ? 1 : 0.48)
+
+            Divider()
+
+            notificationCategoryRow(
+                L("\"Đã chép\" trên tai thỏ mỗi lần copy", "\"Copied\" banner on every copy"),
+                subtitle: L("Rê chuột vào dạng gọn để bung nút Ghim, Dịch, Xoá.", "Hover compact pill to expand Pin, Translate & Delete."),
+                isOn: $showCopyToast,
+                compactStyle: $compactNotifCopy,
+                disabled: !notchNotificationsEnabled
+            )
+            Divider()
+            notificationCategoryRow(
+                L("Cắm sạc & Rút sạc", "Charger plugged in & unplugged"),
+                subtitle: L("Bật/tắt riêng ở mục Cắm sạc & Rút sạc bên dưới.", "Toggle individually in Plugged In & Unplugged below."),
+                isOn: nil,
+                compactStyle: $compactNotifPower,
+                disabled: !notchNotificationsEnabled
+            )
+            Divider()
+            notificationCategoryRow(
+                L("Tai nghe / Thiết bị Bluetooth vừa kết nối", "Headphones / Bluetooth connected"),
+                isOn: $showHeadphones,
+                compactStyle: $compactNotifBluetooth,
+                disabled: !notchNotificationsEnabled
+            )
+            Divider()
+            notificationCategoryRow(
+                L("Thanh độ sáng / loa màn hình rời (OSD)", "External display brightness / volume OSD"),
+                isOn: $showDisplayOSDNotifications,
+                compactStyle: $compactNotifDisplayOSD,
+                disabled: !notchNotificationsEnabled
+            )
+            Divider()
+            notificationCategoryRow(
+                L("Lấy mã màu (Color Picker)", "Color Picker code copied"),
+                isOn: $showColorNotifications,
+                compactStyle: $compactNotifColor,
+                disabled: !notchNotificationsEnabled
+            )
+            Divider()
+            notificationCategoryRow(
+                L("Mất mạng và có mạng lại", "Internet lost / back"),
+                isOn: $showNetwork,
+                compactStyle: $compactNotifNetwork,
+                disabled: !notchNotificationsEnabled
+            )
+            Divider()
+            notificationCategoryRow(
+                L("Thông báo Handoff trên Tai thỏ", "Handoff notifications on Notch"),
+                isOn: $handoffNotifications,
+                compactStyle: $compactNotifHandoff,
+                disabled: !notchNotificationsEnabled
+            )
+            Divider()
+            settingToggleRow(L("Handoff & Bộ nhớ tạm chung (copy từ iPhone / iPad)", "Handoff & Universal Clipboard (copy from iPhone / iPad)"), isOn: $handoffClipboard, disabled: !notchNotificationsEnabled)
+            Divider()
+            settingToggleRow(
+                L("Thiết bị Continuity (Camera iPhone, Sidecar, Phản chiếu)", "Continuity devices (iPhone Camera, Sidecar, Mirroring)"),
+                isOn: $handoffDeviceAlerts,
+                disabled: !notchNotificationsEnabled || !handoffNotifications
+            )
+            Divider()
+            settingToggleRow(
+                L("Ứng dụng Handoff đang mở trên iPhone / iPad (cần Trợ năng)", "Active Handoff app on iPhone / iPad (needs Accessibility)"),
+                isOn: $handoffAppActivity,
+                disabled: !notchNotificationsEnabled || !handoffNotifications
+            )
+            .onChange(of: handoffNotifications) { HandoffCenter.shared.refreshObservers() }
+            .onChange(of: handoffAppActivity) { HandoffCenter.shared.refreshObservers() }
+            Divider()
+            notificationCategoryRow(
+                L("Hết giờ đếm ngược", "Countdown timer finished"),
+                isOn: $showTimerNotifications,
+                compactStyle: $compactNotifTimer,
+                disabled: !notchNotificationsEnabled
+            )
+            Divider()
+            notificationCategoryRow(
+                L("Tiện ích khác (Tải về, Copy liên tục, Di chuyển file, Dọn dẹp)", "Utilities (Downloads, Paste Stack, File Move, Cleaner)"),
+                isOn: $showUtilityNotifications,
+                compactStyle: $compactNotifUtility,
+                disabled: !notchNotificationsEnabled
+            )
+            Divider()
+            settingToggleRow(L("Bản cập nhật phần mềm mới", "New software update available"), isOn: $showUpdateNotifications, disabled: !notchNotificationsEnabled)
+            Divider()
+            settingToggleRow(L("Ảnh vừa chụp & Video vừa quay", "Screenshots & finished recordings"), isOn: $showCaptureNotifications, disabled: !notchNotificationsEnabled)
+            Divider()
+            settingToggleRow(L("Tệp thừa khi xoá ứng dụng", "App trash leftover notifications"), isOn: $cleanerSettings.watchAppTrashLeftovers, disabled: !notchNotificationsEnabled)
+            Divider()
+            settingToggleRow(L("Nhắc cấp quyền hệ thống khi thiếu", "Missing system permission prompts"), isOn: $showPermissionNotifications, disabled: !notchNotificationsEnabled)
+        }
+
         sectionCard(L("Cảnh báo Pin & Nguồn (hiển thị trên Tai thỏ)", "Battery & Power Alerts (Notch Banner)")) {
             settingToggleRow(L("Bật hệ thống cảnh báo pin & nguồn", "Enable battery & power alerts"), isOn: $settings.alertsEnabled)
             Divider()
@@ -882,32 +1165,6 @@ struct SettingsView: View {
                 Label(L("Thêm quy tắc cảnh báo", "Add Alert Rule"), systemImage: "plus.circle")
             }
             .glassButton()
-        }
-
-        sectionCard(L("Thông báo khác trên Tai thỏ", "Other Notch Notifications")) {
-            settingToggleRow(L("Tai nghe / Thiết bị Bluetooth vừa kết nối", "Headphones / Bluetooth connected"), isOn: $showHeadphones)
-            Divider()
-            settingToggleRow(L("Mất mạng và có mạng lại", "Internet lost / back"), isOn: $showNetwork)
-            Divider()
-            settingToggleRow(L("\"Đã chép\" trên tai thỏ mỗi lần copy", "\"Copied\" banner on every copy"), isOn: $showCopyToast)
-            Divider()
-            settingToggleRow(L("Handoff & Bộ nhớ tạm chung (copy từ iPhone / iPad)", "Handoff & Universal Clipboard (copy from iPhone / iPad)"), isOn: $handoffClipboard)
-            Divider()
-            settingToggleRow(L("Thông báo Handoff trên Tai thỏ", "Handoff notifications on Notch"), isOn: $handoffNotifications)
-            Divider()
-            settingToggleRow(
-                L("Thiết bị Continuity (Camera iPhone, Sidecar, Phản chiếu)", "Continuity devices (iPhone Camera, Sidecar, Mirroring)"),
-                isOn: $handoffDeviceAlerts,
-                disabled: !handoffNotifications
-            )
-            Divider()
-            settingToggleRow(
-                L("Ứng dụng Handoff đang mở trên iPhone / iPad (cần Trợ năng)", "Active Handoff app on iPhone / iPad (needs Accessibility)"),
-                isOn: $handoffAppActivity,
-                disabled: !handoffNotifications
-            )
-            .onChange(of: handoffNotifications) { HandoffCenter.shared.refreshObservers() }
-            .onChange(of: handoffAppActivity) { HandoffCenter.shared.refreshObservers() }
         }
     }
 
@@ -1194,17 +1451,83 @@ struct SettingsView: View {
 
         cleanerSettingsCard
 
-        sectionCard(L("Phím tắt", "Shortcuts")) {
-            ForEach(HotAction.allCases) { a in
+        sectionCard(L("Phím tắt chung & Chụp / Quay", "General & Capture Shortcuts")) {
+            ForEach(HotAction.generalActions) { a in
                 HStack(alignment: .center) {
                     Text(a.title).font(.system(size: 13))
                     Spacer()
                     KeyRecorder(action: a)
                 }
-                if a != HotAction.allCases.last { Divider() }
+                if a != HotAction.generalActions.last { Divider() }
             }
             Text(L("Bấm vào ô rồi nhấn tổ hợp mới. ⌫ để tắt phím đó, Esc để huỷ.", "Click a box, then press new keys. ⌫ disables, Esc cancels."))
                 .noteText()
+        }
+
+        sectionCard(L("Phím tắt sắp xếp cửa sổ", "Window Management Shortcuts")) {
+            HStack(spacing: 10) {
+                Toggle(isOn: $windowHotkeysEnabled) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("Bật phím tắt sắp xếp cửa sổ toàn hệ thống", "Enable global window management shortcuts"))
+                            .font(.system(size: 13))
+                        Text(L("Yêu cầu quyền Trợ năng. Mặc định dùng tổ hợp ⌃⌥ + phím mũi tên / chữ / số.",
+                               "Requires Accessibility permission. Uses ⌃⌥ + arrows / letters / numbers by default."))
+                            .noteText()
+                    }
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .onChange(of: windowHotkeysEnabled) { HotkeyCenter.registerAll() }
+
+                Spacer(minLength: 8)
+
+                Button(L("Đặt lại mặc định", "Reset Defaults")) {
+                    HotkeyCenter.resetWindowActions()
+                }
+                .glassButton()
+            }
+
+            Divider()
+
+            DisclosureGroup(isExpanded: $showSingleWindowShortcuts) {
+                VStack(spacing: 8) {
+                    ForEach(HotAction.singleWindowActions) { a in
+                        HStack(alignment: .center) {
+                            Text(a.title).font(.system(size: 12.5))
+                            Spacer()
+                            KeyRecorder(action: a)
+                        }
+                        if a != HotAction.singleWindowActions.last { Divider() }
+                    }
+                }
+                .padding(.top, 8)
+            } label: {
+                Text(L("Cửa sổ đang dùng (\(HotAction.singleWindowActions.count))",
+                       "Current Window (\(HotAction.singleWindowActions.count))"))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .monospacedDigit()
+            }
+
+            Divider()
+
+            DisclosureGroup(isExpanded: $showMultiWindowShortcuts) {
+                VStack(spacing: 8) {
+                    ForEach(HotAction.multiWindowActions) { a in
+                        HStack(alignment: .center) {
+                            Text(a.title).font(.system(size: 12.5))
+                            Spacer()
+                            KeyRecorder(action: a)
+                        }
+                        if a != HotAction.multiWindowActions.last { Divider() }
+                    }
+                }
+                .padding(.top, 8)
+            } label: {
+                Text(L("Xếp nhiều cửa sổ (\(HotAction.multiWindowActions.count))",
+                       "Arrange Multiple Windows (\(HotAction.multiWindowActions.count))"))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .monospacedDigit()
+            }
         }
 
         permissionsDashboardCard
@@ -1764,12 +2087,29 @@ struct SettingsView: View {
                 .frame(width: 155)
             }
             Divider()
-            Button {
-                AppDelegate.shared?.showUpdate()
-            } label: {
-                Label(L("Kiểm tra cập nhật ngay…", "Check for Updates Now…"), systemImage: "arrow.triangle.2.circlepath")
+            settingToggleRow(
+                L("Hiện thông báo trên Tai thỏ khi có bản mới", "Show Notch notification banner when an update is available"),
+                isOn: $showUpdateNotifications
+            )
+            Divider()
+            HStack(spacing: 8) {
+                Button {
+                    AppDelegate.shared?.showUpdate()
+                } label: {
+                    Label(L("Kiểm tra cập nhật ngay…", "Check for Updates Now…"), systemImage: "arrow.triangle.2.circlepath")
+                }
+                .glassButton(prominent: true)
+
+                if let ver = AppDelegate.shared?.model.updateAvailableVersion {
+                    Text(L("Có bản v\(ver)", "v\(ver) available"))
+                        .font(.system(size: 11, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.blue)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.blue.opacity(0.14)))
+                }
             }
-            .glassButton(prominent: true)
         }
 
         sectionCard(L("Hỗ trợ & Chẩn đoán", "Support & Diagnostics")) {
@@ -1859,6 +2199,65 @@ struct SettingsView: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .softCard(cornerRadius: 14)
+    }
+
+    private func applyCompactPreset(all: Bool) {
+        compactNotifCopy = all
+        compactNotifPower = all
+        compactNotifBluetooth = all
+        compactNotifDisplayOSD = all
+        compactNotifColor = all
+        compactNotifNetwork = all
+        compactNotifHandoff = all
+        compactNotifTimer = all
+        compactNotifUtility = all
+    }
+
+    private func notificationCategoryRow(
+        _ title: String,
+        subtitle: String? = nil,
+        isOn: Binding<Bool>? = nil,
+        compactStyle: Binding<Bool>? = nil,
+        disabled: Bool = false
+    ) -> some View {
+        let styleDisabled = disabled || (isOn?.wrappedValue == false)
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13))
+                    .fixedSize(horizontal: false, vertical: true)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 8)
+            if let compactStyle {
+                HStack(spacing: 4) {
+                    Button(L("Banner", "Banner")) {
+                        compactStyle.wrappedValue = false
+                    }
+                    .buttonStyle(WindowChipStyle(selected: !compactStyle.wrappedValue, tint: .orange, compact: true))
+
+                    Button(L("Gọn", "Compact")) {
+                        compactStyle.wrappedValue = true
+                    }
+                    .buttonStyle(WindowChipStyle(selected: compactStyle.wrappedValue, tint: .orange, compact: true))
+                }
+                .disabled(styleDisabled)
+                .opacity(styleDisabled ? 0.45 : 1.0)
+            }
+            if let isOn {
+                Toggle("", isOn: isOn)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .disabled(disabled)
+            }
+        }
+        .opacity(disabled ? 0.55 : 1.0)
     }
 
     private func settingToggleRow(

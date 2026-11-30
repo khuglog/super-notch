@@ -26,7 +26,7 @@ struct CleanerHubView: View {
                 case .startup: startupContent
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .frame(maxWidth: .infinity, alignment: .top)
         }
         .onAppear {
             cleaner.scanAllIfNeeded()
@@ -93,7 +93,7 @@ struct CleanerHubView: View {
             junkCategoriesCard
                 .frame(maxWidth: .infinity)
         }
-        .frame(maxHeight: .infinity)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var junkSummaryCard: some View {
@@ -213,14 +213,12 @@ struct CleanerHubView: View {
             }
 
             if cleaner.junkGroups.isEmpty {
-                Spacer()
                 Text(cleaner.isScanningJunk
                      ? L("Đang quét bộ nhớ đệm và nhật ký…", "Scanning caches and logs…")
                      : L("Bấm Quét để kiểm tra rác hệ thống.", "Click Scan to check system junk."))
                     .font(.system(size: 11))
                     .foregroundStyle(.white.opacity(0.55))
-                    .frame(maxWidth: .infinity, alignment: .center)
-                Spacer()
+                    .frame(maxWidth: .infinity, minHeight: 122, alignment: .center)
             } else {
                 ScrollView(.vertical, showsIndicators: true) {
                     VStack(spacing: 4) {
@@ -229,6 +227,7 @@ struct CleanerHubView: View {
                         }
                     }
                 }
+                .frame(height: 122)
             }
         }
         .padding(10)
@@ -310,7 +309,7 @@ struct CleanerHubView: View {
             selectedAppCard
                 .frame(maxWidth: .infinity)
         }
-        .frame(maxHeight: .infinity)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var appsListCard: some View {
@@ -331,12 +330,10 @@ struct CleanerHubView: View {
             }
 
             if cleaner.installedApps.isEmpty {
-                Spacer()
                 Text(cleaner.isScanningApps ? L("Đang quét ứng dụng…", "Scanning applications…") : L("Chưa có dữ liệu.", "No apps loaded."))
                     .font(.system(size: 11))
                     .foregroundStyle(.white.opacity(0.55))
-                    .frame(maxWidth: .infinity, alignment: .center)
-                Spacer()
+                    .frame(maxWidth: .infinity, minHeight: 122, alignment: .center)
             } else {
                 ScrollView(.vertical, showsIndicators: true) {
                     let selectedID = cleaner.selectedApp?.id
@@ -377,6 +374,7 @@ struct CleanerHubView: View {
                         }
                     }
                 }
+                .frame(height: 122)
             }
         }
         .padding(10)
@@ -539,14 +537,12 @@ struct CleanerHubView: View {
             }
 
             if items.isEmpty {
-                Spacer()
                 Text(cleaner.isScanningLargeFiles
                      ? L("Đang tìm tệp lớn trong thư mục cá nhân…", "Scanning home folders for large files…")
                      : L("Không có tệp nào đạt ngưỡng >= \(settings.largeFileMinMB) MB.", "No files >= \(settings.largeFileMinMB) MB found."))
                     .font(.system(size: 11))
                     .foregroundStyle(.white.opacity(0.55))
-                    .frame(maxWidth: .infinity, alignment: .center)
-                Spacer()
+                    .frame(maxWidth: .infinity, minHeight: 116, alignment: .center)
             } else {
                 ScrollView(.vertical, showsIndicators: true) {
                     LazyVStack(spacing: 4) {
@@ -591,10 +587,11 @@ struct CleanerHubView: View {
                         }
                     }
                 }
+                .frame(height: 116)
             }
         }
         .padding(10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: NotchTokens.cardCornerRadius).fill(Color.white.opacity(0.07)))
     }
 
@@ -610,7 +607,7 @@ struct CleanerHubView: View {
             }
             .frame(width: 248)
         }
-        .frame(maxHeight: .infinity)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var startupAgentsCard: some View {
@@ -627,14 +624,12 @@ struct CleanerHubView: View {
             }
 
             if cleaner.startupItems.isEmpty {
-                Spacer()
                 Text(cleaner.isScanningStartup
                      ? L("Đang quét Launch Agents…", "Scanning Launch Agents…")
                      : L("Không tìm thấy Launch Agent của bên thứ ba.", "No third-party Launch Agents found."))
                     .font(.system(size: 11))
                     .foregroundStyle(.white.opacity(0.55))
-                    .frame(maxWidth: .infinity, alignment: .center)
-                Spacer()
+                    .frame(maxWidth: .infinity, minHeight: 122, alignment: .center)
             } else {
                 ScrollView(.vertical, showsIndicators: true) {
                     VStack(spacing: 4) {
@@ -702,6 +697,7 @@ struct CleanerHubView: View {
                         }
                     }
                 }
+                .frame(height: 122)
             }
         }
         .padding(10)

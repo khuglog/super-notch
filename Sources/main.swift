@@ -233,12 +233,13 @@ enum Transient: Equatable {
     case online
     case colorPicked(hex: String)
     case displayOSD(symbol: String, title: String, valueText: String, fraction: Double, tintHex: String)
+    case updateAvailable(Updater.Release)
     case message(symbol: String, title: String, detail: String)
 
     /// Các thông báo có nút thao tác rõ ràng giữ nguyên cho đến khi người dùng bấm nút hoặc đóng (✕).
     var requiresUserAction: Bool {
         switch self {
-        case .screenshot, .recording, .permissionRequired, .appLeftovers, .handoffActivity:
+        case .screenshot, .recording, .permissionRequired, .appLeftovers, .handoffActivity, .updateAvailable:
             return true
         default:
             return false
@@ -320,7 +321,12 @@ final class NotchModel: ObservableObject {
     var lastPermanentTab: Tab = .shelf
     @Published var tab: Tab = .shelf {
         didSet {
-            if tab != oldValue { clipMulti = [] }
+            if tab != oldValue {
+                clipMulti = []
+                if let cached = tabHeights[tab] {
+                    expandedHeight = cached
+                }
+            }
             if !tab.isDynamic { lastPermanentTab = tab }
         }
     }
@@ -398,6 +404,50 @@ final class NotchModel: ObservableObject {
     @Published var transientPersistent = false
     @Published var copyPinTick = 0
     @Published var updateAvailableVersion: String?
+    @Published var pendingUpdateNotification: Updater.Release?
+
+    /// Kích thước động ôm sát nội dung cho từng trạng thái của Tai thỏ.
+    @Published var expandedHeight: CGFloat = 190
+    @Published var bannerHeight: CGFloat = 94
+    @Published var compactWingWidth: CGFloat = 32
+    private var tabHeights: [Tab: CGFloat] = [:]
+
+    var expandedTopInset: CGFloat { physicalNotch ? notchHeight + 1 : (hasNotch ? 8 : 10) }
+    var bannerTopInset: CGFloat { physicalNotch ? notchHeight + 2 : 10 }
+    var compactCenterGap: CGFloat { hasNotch ? notchWidth + 12 : 24 }
+    var maxCompactWingWidth: CGFloat { min(155, max(28, floor((expandedWidth - compactCenterGap - 28) / 2))) }
+    var resolvedCompactWidth: CGFloat { compactCenterGap + 2 * (compactWingWidth + 14) }
+    var resolvedBannerHeight: CGFloat { max(bannerTopInset + 44, min(bannerTopInset + 116, bannerHeight)) }
+    var resolvedExpandedHeight: CGFloat { max(expandedTopInset + 96, min(expandedTopInset + 296, expandedHeight)) }
+
+    func clearCachedHeights() {
+        tabHeights.removeAll()
+        bannerHeight = bannerTopInset + 56
+        expandedHeight = expandedTopInset + 190
+        compactWingWidth = min(compactWingWidth, maxCompactWingWidth)
+    }
+
+    func setMeasuredExpandedHeight(_ raw: CGFloat, for tab: Tab) {
+        let clamped = max(expandedTopInset + 96, min(expandedTopInset + 296, ceil(raw)))
+        tabHeights[tab] = clamped
+        if tab == self.tab && abs(clamped - expandedHeight) >= 1 {
+            expandedHeight = clamped
+        }
+    }
+
+    func setMeasuredBannerHeight(_ raw: CGFloat) {
+        let clamped = max(bannerTopInset + 44, min(bannerTopInset + 116, ceil(raw)))
+        if abs(clamped - bannerHeight) >= 1 {
+            bannerHeight = clamped
+        }
+    }
+
+    func setMeasuredCompactWingWidth(_ raw: CGFloat) {
+        let clamped = max(24, min(maxCompactWingWidth, ceil(raw) + 2))
+        if abs(clamped - compactWingWidth) >= 1 {
+            compactWingWidth = clamped
+        }
+    }
 
     var musicCompact: Bool { Prefs.showMusic && nowPlaying?.playing == true && !(nowPlaying?.title.isEmpty ?? true) }
     /// Đang thực sự phát âm thanh / video (không rỗng tiêu đề).
@@ -450,10 +500,11 @@ final class NotchModel: ObservableObject {
         }
     }
 
-    func showTransient(_ t: Transient, seconds: Double = 3, persistent: Bool = false) {
+    func showTransient(_ t: Transient, seconds: Double = 3, persistent: Bool = false, bypassFilter: Bool = false) {
+        if !bypassFilter && !Prefs.isNotificationAllowed(for: t) { return }
         let interactive: Bool = {
             switch t {
-            case .copied, .handoffActivity, .screenshot, .recording, .permissionRequired, .appLeftovers, .powerAlert:
+            case .copied, .handoffActivity, .screenshot, .recording, .permissionRequired, .appLeftovers, .powerAlert, .updateAvailable:
                 return true
             default:
                 return false
@@ -462,19 +513,38 @@ final class NotchModel: ObservableObject {
         if !interactive || transient == nil {
             bannerHover = false
         }
-        let resolvedPersistent = persistent || t.requiresUserAction
+        let resolvedPersistent: Bool = {
+            if persistent { return true }
+            if t.requiresUserAction { return Prefs.keepActionableNotifications }
+            return false
+        }()
+        let resolvedDuration: Double = {
+            if case .displayOSD = t { return min(seconds, 1.8) }
+            if t.requiresUserAction { return Prefs.actionableNotificationDuration }
+            return Prefs.standardNotificationDuration
+        }()
         transient = t
         transientPersistent = resolvedPersistent
         transientTimer?.invalidate()
         transientTimer = nil
-        if !resolvedPersistent && !bannerHover {
-            transientTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
+        if !resolvedPersistent && !(bannerHover && Prefs.pauseBannerOnHover) {
+            transientTimer = Timer.scheduledTimer(withTimeInterval: resolvedDuration, repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.dismissTransient()
                 }
             }
         }
         AppDelegate.shared?.controller.transientChanged()
+    }
+
+    func showUpdateBanner(_ rel: Updater.Release, bypassFilter: Bool = false) {
+        if expanded {
+            pendingUpdateNotification = rel
+            return
+        }
+        guard !hidden, keyboardLockUntil == nil else { return }
+        pendingUpdateNotification = nil
+        showTransient(.updateAvailable(rel), persistent: false, bypassFilter: bypassFilter)
     }
 
     func updateChargingTransient(percent: Int, watts: Double?, adapterWatts: Int?, limit: Int?) {
@@ -484,9 +554,9 @@ final class NotchModel: ObservableObject {
         let updated = Transient.charging(percent: percent, watts: resolvedWatts, adapterWatts: resolvedAdapter, limit: limit ?? oldL)
         guard updated != transient else { return }
         transient = updated
-        if (oldA ?? 0) != (resolvedAdapter ?? 0), (resolvedAdapter ?? 0) > 0, !transientPersistent, !bannerHover {
+        if (oldA ?? 0) != (resolvedAdapter ?? 0), (resolvedAdapter ?? 0) > 0, !transientPersistent, !(bannerHover && Prefs.pauseBannerOnHover) {
             transientTimer?.invalidate()
-            transientTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: false) { [weak self] _ in
+            transientTimer = Timer.scheduledTimer(withTimeInterval: Prefs.standardNotificationDuration, repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated { self?.dismissTransient() }
             }
         }
@@ -494,10 +564,10 @@ final class NotchModel: ObservableObject {
 
     func showCopiedToast(_ item: ClipItem) {
         let allowToast = item.isHandoff ? (Prefs.showCopyToast && Prefs.handoffNotifications) : Prefs.showCopyToast
-        guard allowToast, !hidden, !fullscreenHidden, !expanded, keyboardLockUntil == nil else { return }
+        guard Prefs.notchNotificationsEnabled, allowToast, !hidden, !fullscreenHidden, !expanded, keyboardLockUntil == nil else { return }
         if transientPersistent { return }
         switch transient {
-        case .screenshot, .recording, .permissionRequired: return
+        case .screenshot, .recording, .permissionRequired, .appLeftovers, .updateAvailable: return
         default: break
         }
         bannerHover = false
@@ -505,10 +575,10 @@ final class NotchModel: ObservableObject {
     }
 
     func showHandoffSyncingToast(deviceName: String?, deviceKind: HandoffDeviceKind) {
-        guard Prefs.showCopyToast, Prefs.handoffNotifications, !hidden, !fullscreenHidden, !expanded, keyboardLockUntil == nil else { return }
+        guard Prefs.notchNotificationsEnabled, Prefs.showCopyToast, Prefs.handoffNotifications, !hidden, !fullscreenHidden, !expanded, keyboardLockUntil == nil else { return }
         if transientPersistent { return }
         switch transient {
-        case .screenshot, .recording, .permissionRequired, .copied: return
+        case .screenshot, .recording, .permissionRequired, .copied, .appLeftovers, .updateAvailable: return
         default: break
         }
         bannerHover = false
@@ -524,10 +594,10 @@ final class NotchModel: ObservableObject {
     }
 
     func showHandoffDeviceToast(_ event: HandoffDeviceEvent) {
-        guard Prefs.handoffNotifications, !hidden, !fullscreenHidden, !expanded, keyboardLockUntil == nil else { return }
+        guard Prefs.notchNotificationsEnabled, Prefs.handoffNotifications, !hidden, !fullscreenHidden, !expanded, keyboardLockUntil == nil else { return }
         if transientPersistent { return }
         switch transient {
-        case .screenshot, .recording, .permissionRequired: return
+        case .screenshot, .recording, .permissionRequired, .appLeftovers, .updateAvailable: return
         default: break
         }
         bannerHover = false
@@ -535,10 +605,10 @@ final class NotchModel: ObservableObject {
     }
 
     func showHandoffActivityToast(_ activity: HandoffAppActivity) {
-        guard Prefs.handoffNotifications, !hidden, !fullscreenHidden, !expanded, keyboardLockUntil == nil else { return }
+        guard Prefs.notchNotificationsEnabled, Prefs.handoffNotifications, !hidden, !fullscreenHidden, !expanded, keyboardLockUntil == nil else { return }
         if transientPersistent { return }
         switch transient {
-        case .screenshot, .recording, .permissionRequired, .copied: return
+        case .screenshot, .recording, .permissionRequired, .copied, .appLeftovers, .updateAvailable: return
         default: break
         }
         bannerHover = false
@@ -566,27 +636,37 @@ final class NotchModel: ObservableObject {
         AppDelegate.shared?.controller.transientChanged()
     }
 
+    func showsTransientAsCompact(_ t: Transient) -> Bool {
+        guard Prefs.prefersCompactStyle(for: t) else { return false }
+        if case .copied = t, bannerHover {
+            return false
+        }
+        return true
+    }
+
     func setBannerHover(_ inside: Bool) {
         guard bannerHover != inside else { return }
+        let isHoverExpandableCopy: Bool = {
+            if case .copied = transient, Prefs.compactNotifCopy { return true }
+            return false
+        }()
         withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
             bannerHover = inside
         }
-        if inside {
-            transientTimer?.invalidate()
-            transientTimer = nil
-        } else if transient != nil && !transientPersistent {
-            let delay: Double = {
-                switch transient {
-                case .copied: return 0.9
-                case .handoffActivity: return 1.2
-                case .screenshot, .recording, .permissionRequired: return 2.2
-                default: return 1.6
+        if Prefs.pauseBannerOnHover || isHoverExpandableCopy {
+            if inside {
+                transientTimer?.invalidate()
+                transientTimer = nil
+            } else if transient != nil && !transientPersistent {
+                let base = (transient?.requiresUserAction == true) ? Prefs.actionableNotificationDuration : Prefs.standardNotificationDuration
+                let delay = min(1.6, max(0.9, base * 0.35))
+                transientTimer?.invalidate()
+                transientTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.dismissTransient() }
                 }
-            }()
-            transientTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
-                MainActor.assumeIsolated { self?.dismissTransient() }
             }
         }
+        AppDelegate.shared?.controller.transientChanged()
     }
 
     func pinCopied(_ item: ClipItem) {
@@ -743,6 +823,26 @@ struct IslandShape: Shape {
 
 // MARK: - Giao diện
 
+private struct ExpandedHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+private struct BannerHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+private struct CompactLeadingWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+private struct CompactTrailingWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
 struct IslandView: View {
     @ObservedObject var m: NotchModel
     @ObservedObject private var capture = CaptureEngine.shared
@@ -763,7 +863,9 @@ struct IslandView: View {
     var phase: Phase {
         if m.keyboardLockUntil != nil { return .banner }
         if m.expanded { return .expanded }
-        if m.transient != nil { return .banner }
+        if let t = m.transient {
+            return m.showsTransientAsCompact(t) ? .compact : .banner
+        }
         if scroller.isActive || capture.countdownRemaining > 0 || recorder.isActive || recorder.countdownRemaining > 0 || m.stack != nil || m.recording != nil || m.timerCompact || m.downloads != nil || m.musicCompact || m.keepAwakeCompact { return .compact }
         return .idle
     }
@@ -771,16 +873,17 @@ struct IslandView: View {
     static func bannerWidth(transient: Transient?, keyboardLock: Bool, persistent: Bool, notchWidth: CGFloat, expandedWidth: CGFloat) -> CGFloat {
         let raw: CGFloat = {
             switch transient {
-            case .recording: return 620
-            case .permissionRequired, .appLeftovers: return 560
-            case .screenshot, .copied, .handoffActivity: return 540
-            case .powerAlert: return 480
-            case .handoffSyncing, .handoffDevice: return 460
+            case .recording: return 610
+            case .permissionRequired, .appLeftovers, .updateAvailable: return 560
+            case .screenshot, .copied, .handoffActivity: return 530
+            case .powerAlert: return 460
+            case .handoffSyncing, .handoffDevice: return 440
+            case .displayOSD: return 360
             default:
-                return (keyboardLock || persistent) ? 480 : 420
+                return (keyboardLock || persistent) ? 460 : 380
             }
         }()
-        return min(expandedWidth, max(notchWidth + 170, raw))
+        return min(expandedWidth, max(notchWidth + 140, raw))
     }
 
     var size: CGSize {
@@ -789,13 +892,7 @@ struct IslandView: View {
             if m.idleSize.width > 0 { return m.idleSize }
             return CGSize(width: m.notchWidth, height: m.notchHeight)
         case .compact:
-            let wide = scroller.isActive || capture.countdownRemaining > 0 || recorder.countdownRemaining > 0 || m.stack != nil || m.recording != nil || m.timerCompact || m.downloads != nil || (m.keepAwakeCompact && m.musicCompact)
-            // Viên thuốc không có tai thỏ ở giữa nên hai bên đứng sát nhau hơn.
-            let gap = m.hasNotch ? m.notchWidth : 34
-            if recorder.isActive {
-                return CGSize(width: gap + 236, height: m.notchHeight)
-            }
-            return CGSize(width: gap + (wide ? 236 : 130), height: m.notchHeight)
+            return CGSize(width: m.resolvedCompactWidth, height: m.notchHeight)
         case .banner:
             let w = Self.bannerWidth(
                 transient: m.transient,
@@ -804,9 +901,9 @@ struct IslandView: View {
                 notchWidth: m.notchWidth,
                 expandedWidth: m.expandedWidth
             )
-            return CGSize(width: w, height: m.notchHeight + 80)
+            return CGSize(width: w, height: m.resolvedBannerHeight)
         case .expanded:
-            return CGSize(width: m.expandedWidth, height: m.notchHeight + NotchController.expandedHeight)
+            return CGSize(width: m.expandedWidth, height: m.resolvedExpandedHeight)
         }
     }
 
@@ -841,7 +938,7 @@ struct IslandView: View {
     @AppStorage("showIdlePill") private var showIdlePill = true
     var idleHidden: Bool { phase == .idle && !m.physicalNotch && !showIdlePill }
     /// App toàn màn hình trên màn hình không tai thỏ: chỉ còn thông báo thả xuống và bảng bung (mở bằng phím tắt).
-    var fullscreenHidden: Bool { m.fullscreenHidden && (phase == .idle || phase == .compact) }
+    var fullscreenHidden: Bool { m.fullscreenHidden && m.transient == nil && (phase == .idle || phase == .compact) }
 
     private var targetMetrics: MorphMetrics {
         let s = size
@@ -905,6 +1002,16 @@ struct IslandView: View {
         .onChange(of: target) { old, new in
             applyMorph(from: old, to: new)
         }
+        .onPreferenceChange(BannerHeightKey.self) { h in
+            if phase == .banner && h > 10 {
+                m.setMeasuredBannerHeight(h)
+            }
+        }
+        .onPreferenceChange(ExpandedHeightKey.self) { h in
+            if phase == .expanded && h > 10 {
+                m.setMeasuredExpandedHeight(h, for: m.tab)
+            }
+        }
     }
 
     @ViewBuilder
@@ -920,9 +1027,17 @@ struct IslandView: View {
             case .banner:
                 BannerView(m: m)
                     .padding(.horizontal, topRadius)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .background(GeometryReader { g in
+                        Color.clear.preference(key: BannerHeightKey.self, value: g.size.height)
+                    })
             case .expanded:
                 ExpandedView(m: m)
                     .padding(.horizontal, topRadius)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .background(GeometryReader { g in
+                        Color.clear.preference(key: ExpandedHeightKey.self, value: g.size.height)
+                    })
             }
         }
         .transition(.asymmetric(
@@ -961,24 +1076,81 @@ struct IslandView: View {
 
 // MARK: Dạng gọn (ôm hai bên tai thỏ)
 
+private struct CompactWingSlot: Layout {
+    let targetWidth: CGFloat
+    let maxMeasureWidth: CGFloat
+    let alignment: HorizontalAlignment
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(width: targetWidth, height: proposal.height ?? 32)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let sub = subviews.first else { return }
+        let measured = sub.sizeThatFits(ProposedViewSize(width: maxMeasureWidth, height: bounds.height))
+        let w = min(measured.width, maxMeasureWidth)
+        if alignment == .leading {
+            sub.place(
+                at: CGPoint(x: bounds.minX, y: bounds.midY),
+                anchor: .leading,
+                proposal: ProposedViewSize(width: w, height: bounds.height)
+            )
+        } else {
+            sub.place(
+                at: CGPoint(x: bounds.maxX, y: bounds.midY),
+                anchor: .trailing,
+                proposal: ProposedViewSize(width: w, height: bounds.height)
+            )
+        }
+    }
+}
+
 struct CompactView: View {
     @ObservedObject var m: NotchModel
     @ObservedObject private var capture = CaptureEngine.shared
     @ObservedObject private var scroller = ScrollingCaptureController.shared
     @ObservedObject private var recorder = ScreenRecorderEngine.shared
+    @State private var leadingW: CGFloat = 24
+    @State private var trailingW: CGFloat = 24
 
     var body: some View {
         HStack(spacing: 0) {
-            leading
-            Spacer(minLength: m.hasNotch ? m.notchWidth : 34)
-            trailing
+            CompactWingSlot(targetWidth: m.compactWingWidth, maxMeasureWidth: m.maxCompactWingWidth, alignment: .leading) {
+                leading
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .background(GeometryReader { g in
+                        Color.clear.preference(key: CompactLeadingWidthKey.self, value: g.size.width)
+                    })
+            }
+            .clipped()
+            Color.clear.frame(width: m.compactCenterGap)
+            CompactWingSlot(targetWidth: m.compactWingWidth, maxMeasureWidth: m.maxCompactWingWidth, alignment: .trailing) {
+                trailing
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .background(GeometryReader { g in
+                        Color.clear.preference(key: CompactTrailingWidthKey.self, value: g.size.width)
+                    })
+            }
+            .clipped()
         }
         .padding(.horizontal, 14)
         .foregroundStyle(.white)
+        .onPreferenceChange(CompactLeadingWidthKey.self) { w in
+            leadingW = w
+            m.setMeasuredCompactWingWidth(max(leadingW, trailingW))
+        }
+        .onPreferenceChange(CompactTrailingWidthKey.self) { w in
+            trailingW = w
+            m.setMeasuredCompactWingWidth(max(leadingW, trailingW))
+        }
     }
 
     @ViewBuilder var leading: some View {
-        if scroller.isActive {
+        if let t = m.transient, m.showsTransientAsCompact(t) {
+            compactTransientLeading(t)
+        } else if scroller.isActive {
             HStack(spacing: 5) {
                 Image(systemName: "arrow.up.and.down.text.horizontal")
                 Text(L("Chụp cuộn", "Scrolling"))
@@ -1052,7 +1224,9 @@ struct CompactView: View {
     }
 
     @ViewBuilder var trailing: some View {
-        if scroller.isActive {
+        if let t = m.transient, m.showsTransientAsCompact(t) {
+            compactTransientTrailing(t)
+        } else if scroller.isActive {
             Text("\(scroller.stitchedHeightPx)px")
                 .font(.system(size: 12, weight: .bold, design: .rounded))
                 .monospacedDigit()
@@ -1156,6 +1330,294 @@ struct CompactView: View {
             }
         }
     }
+
+    @ViewBuilder
+    private func compactTransientLeading(_ t: Transient) -> some View {
+        switch t {
+        case .copied(let item, let stackIndex):
+            let accent: Color = stackIndex != nil ? .orange : (item.isHandoff ? HandoffCenter.accentColor : Color(red: 0.35, green: 0.9, blue: 0.5))
+            let labelText: String = {
+                if let stackIndex { return L("Copy #\(stackIndex)", "Stack #\(stackIndex)") }
+                if item.isHandoff { return "Handoff" }
+                return L("Đã chép", "Copied")
+            }()
+            HStack(spacing: 5) {
+                compactCopyThumb(item: item, accent: accent)
+                Text(labelText)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(accent)
+            }
+        case .charging(_, _, let adapterWatts, _):
+            HStack(spacing: 4) {
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Color.green)
+                Text(adapterWatts.flatMap { $0 > 0 ? L("Sạc \($0)W", "\($0)W") : nil } ?? L("Đang sạc", "Charging"))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.green)
+            }
+        case .unplugged:
+            HStack(spacing: 4) {
+                Image(systemName: "battery.50percent")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+                Text(L("Rút sạc", "Unplugged"))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+            }
+        case .bluetooth(let dev):
+            HStack(spacing: 5) {
+                Image(systemName: dev.resolvedSymbol)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.cyan)
+                Text(dev.name)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+        case .displayOSD(let symbol, let title, _, _, let tintHex):
+            let tint = Color(hex: tintHex)
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(tint)
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.92))
+            }
+        case .colorPicked(let hex):
+            HStack(spacing: 5) {
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(Color(nsColor: ClipParse.color(hex) ?? .gray))
+                    .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Color.white.opacity(0.45), lineWidth: 1))
+                    .frame(width: 15, height: 15)
+                Text(hex)
+                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white)
+            }
+        case .offline:
+            HStack(spacing: 5) {
+                Image(systemName: "wifi.slash")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.red)
+                Text("Wi-Fi")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+        case .online:
+            HStack(spacing: 5) {
+                Image(systemName: "wifi")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.green)
+                Text("Wi-Fi")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+        case .handoffSyncing(let deviceName, let deviceKind):
+            HStack(spacing: 5) {
+                Image(systemName: deviceKind.copySymbol)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(HandoffCenter.accentColor)
+                Text(deviceName ?? "Handoff")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+        case .handoffDevice(let event):
+            let tint = Color(hex: event.tintHex)
+            HStack(spacing: 5) {
+                Image(systemName: event.symbol)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(tint)
+                Text(event.title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+        case .timerDone:
+            HStack(spacing: 5) {
+                Image(systemName: "bell.and.waves.left.and.right.fill")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Color.orange)
+                Text(L("Hết giờ", "Time's up"))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Color.orange)
+            }
+        case .message(let symbol, let title, _):
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+        default:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private func compactTransientTrailing(_ t: Transient) -> some View {
+        switch t {
+        case .copied(let item, let stackIndex):
+            let accent: Color = stackIndex != nil ? .orange : (item.isHandoff ? HandoffCenter.accentColor : Color(red: 0.35, green: 0.9, blue: 0.5))
+            HStack(spacing: 5) {
+                Text(compactCopyPreview(item))
+                    .font(.system(size: 11, weight: .medium, design: item.category == .code || item.category == .color ? .monospaced : .default))
+                    .foregroundStyle(.white.opacity(0.75))
+                Image(systemName: stackIndex != nil ? "square.stack.3d.up.fill" : (item.isHandoff ? item.handoffDeviceSymbol : "checkmark.circle.fill"))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(accent)
+            }
+        case .charging(let percent, _, _, _):
+            HStack(spacing: 4) {
+                Text("\(percent)%")
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.green)
+                Image(systemName: "battery.100percent.bolt")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.green)
+            }
+        case .unplugged(let percent):
+            Text("\(percent)%")
+                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(percent <= 20 ? Color.red : Color.white)
+        case .bluetooth(let dev):
+            if let pct = dev.displayPercentage {
+                HStack(spacing: 4) {
+                    Image(systemName: pct <= 20 ? "battery.25percent" : (pct <= 60 ? "battery.50percent" : "battery.100percent"))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(pct <= 20 ? Color.red : (pct <= 40 ? Color.orange : Color.green))
+                    Text("\(pct)%")
+                        .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(pct <= 20 ? Color.red : (pct <= 40 ? Color.orange : Color.green))
+                }
+            } else {
+                HStack(spacing: 4) {
+                    Circle().fill(Color.green).frame(width: 6, height: 6)
+                    Text(L("Kết nối", "Connected"))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.green)
+                }
+            }
+        case .displayOSD(_, _, let valueText, let fraction, let tintHex):
+            let tint = Color(hex: tintHex)
+            HStack(spacing: 5) {
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.18))
+                    Capsule().fill(tint)
+                        .frame(width: max(4, 44 * CGFloat(min(max(fraction, 0), 1))))
+                }
+                .frame(width: 44, height: 5)
+                Text(valueText)
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(tint)
+            }
+        case .colorPicked:
+            HStack(spacing: 4) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Color.green)
+                Text(L("Đã chép", "Copied"))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.78))
+            }
+        case .offline:
+            Text(L("Mất mạng", "Offline"))
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(Color.red)
+        case .online:
+            Text(L("Có mạng", "Online"))
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(Color.green)
+        case .handoffSyncing:
+            HStack(spacing: 5) {
+                ProgressView()
+                    .controlSize(.mini)
+                    .scaleEffect(0.75)
+                    .tint(HandoffCenter.accentColor)
+                Text(L("Đồng bộ", "Syncing"))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(HandoffCenter.accentColor)
+            }
+        case .handoffDevice(let event):
+            let tint = Color(hex: event.tintHex)
+            HStack(spacing: 4) {
+                Circle().fill(tint).frame(width: 6, height: 6)
+                Text("Handoff")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(tint)
+            }
+        case .timerDone(let minutes):
+            Text(minutes > 0 ? L("\(minutes) phút", "\(minutes)m") : L("Xong", "Done"))
+                .font(.system(size: 11.5, weight: .bold))
+                .monospacedDigit()
+                .foregroundStyle(Color.orange)
+        case .message(_, _, let detail):
+            Text(detail.isEmpty ? "✓" : detail)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.white.opacity(0.68))
+        default:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private func compactCopyThumb(item: ClipItem, accent: Color) -> some View {
+        switch item.kind {
+        case .image(let img):
+            Image(nsImage: img.thumb)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .frame(width: 18, height: 18)
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        case .files:
+            Image(systemName: "doc.fill")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.blue)
+        case .text(let s):
+            if item.category == .color, let c = ClipParse.color(s) {
+                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                    .fill(Color(nsColor: c))
+                    .overlay(RoundedRectangle(cornerRadius: 3.5, style: .continuous).strokeBorder(Color.white.opacity(0.45), lineWidth: 1))
+                    .frame(width: 15, height: 15)
+            } else if item.isHandoff {
+                Image(systemName: item.handoffSymbol)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(accent)
+            } else if let icon = AppIcons.icon(item.sourceID) {
+                Image(nsImage: icon)
+                    .resizable()
+                    .frame(width: 15, height: 15)
+            } else {
+                Image(systemName: item.symbol)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(accent)
+            }
+        }
+    }
+
+    private func compactCopyPreview(_ item: ClipItem) -> String {
+        switch item.kind {
+        case .image:
+            return item.preview
+        case .files(let urls):
+            if urls.count == 1 { return urls[0].lastPathComponent }
+            return L("\(urls.count) file", "\(urls.count) files")
+        case .text(let s):
+            if item.category == .color {
+                return s.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if item.category == .link {
+                return item.linkTitle ?? ClipParse.link(s)?.host ?? item.preview
+            }
+            return item.preview
+        }
+    }
 }
 
 /// Bốn thanh nhạc nhảy. Vẽ bằng Core Animation: hoạt ảnh chạy trong tiến trình vẽ của macOS,
@@ -1225,13 +1687,14 @@ struct BannerView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Color.clear.frame(height: m.notchHeight)
             if let until = m.keyboardLockUntil {
                 lockRow(until: until)
             } else {
                 transientRow
             }
         }
+        .padding(.top, m.bannerTopInset)
+        .padding(.bottom, 10)
         .foregroundStyle(.white)
     }
 
@@ -1253,7 +1716,8 @@ struct BannerView: View {
             Button(L("Mở khoá", "Unlock")) { KeyboardLock.shared.unlock() }.buttonStyle(PillButton(prominent: true))
         }
         .padding(.horizontal, 22)
-        .frame(maxHeight: .infinity)
+        .padding(.vertical, 4)
+        .frame(minHeight: 46)
     }
 
     func simpleRow(symbol: String, tint: Color, title: String, detail: String) -> some View {
@@ -1269,7 +1733,8 @@ struct BannerView: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 22)
-        .frame(maxHeight: .infinity)
+        .padding(.vertical, 4)
+        .frame(minHeight: 44)
     }
 
     @ViewBuilder var transientRow: some View {
@@ -1295,7 +1760,8 @@ struct BannerView: View {
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 22)
-                .frame(maxHeight: .infinity)
+                .padding(.vertical, 4)
+                .frame(minHeight: 46)
             case .charging(let p, let watts, let adapterWatts, let limit):
                 chargeRow(percent: p, charging: true, watts: watts, adapterWatts: adapterWatts, limit: limit)
             case .unplugged(let p):
@@ -1320,6 +1786,8 @@ struct BannerView: View {
                 appLeftoversRow(note)
             case .displayOSD(let symbol, let title, let valueText, let fraction, let tintHex):
                 displayOSDRow(symbol: symbol, title: title, valueText: valueText, fraction: fraction, tintHex: tintHex)
+            case .updateAvailable(let rel):
+                updateAvailableRow(rel)
             case .timerDone(let minutes):
                 HStack(spacing: 14) {
                     Image(systemName: "bell.and.waves.left.and.right.fill")
@@ -1334,7 +1802,8 @@ struct BannerView: View {
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 22)
-                .frame(maxHeight: .infinity)
+                .padding(.vertical, 4)
+                .frame(minHeight: 44)
             case .bluetooth(let dev):
                 HStack(spacing: 14) {
                     Image(systemName: dev.resolvedSymbol)
@@ -1362,7 +1831,8 @@ struct BannerView: View {
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 22)
-                .frame(maxHeight: .infinity)
+                .padding(.vertical, 4)
+                .frame(minHeight: 48)
             case .none:
                 EmptyView()
             }
@@ -1411,7 +1881,8 @@ struct BannerView: View {
             }
         }
         .padding(.horizontal, 20)
-        .frame(maxHeight: .infinity)
+        .padding(.vertical, 4)
+        .frame(minHeight: 46)
     }
 
     func copiedRow(item: ClipItem, stackIndex: Int?) -> some View {
@@ -1488,7 +1959,8 @@ struct BannerView: View {
             }
         }
         .padding(.horizontal, 20)
-        .frame(maxHeight: .infinity)
+        .padding(.vertical, 4)
+        .frame(minHeight: 46)
     }
 
     func handoffSyncingRow(deviceName: String?, deviceKind: HandoffDeviceKind) -> some View {
@@ -1519,7 +1991,8 @@ struct BannerView: View {
                 .tint(tint)
         }
         .padding(.horizontal, 20)
-        .frame(maxHeight: .infinity)
+        .padding(.vertical, 4)
+        .frame(minHeight: 44)
     }
 
     func handoffDeviceRow(_ event: HandoffDeviceEvent) -> some View {
@@ -1544,7 +2017,8 @@ struct BannerView: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 20)
-        .frame(maxHeight: .infinity)
+        .padding(.vertical, 4)
+        .frame(minHeight: 44)
     }
 
     func handoffActivityRow(_ activity: HandoffAppActivity) -> some View {
@@ -1587,7 +2061,8 @@ struct BannerView: View {
             .layoutPriority(1)
         }
         .padding(.horizontal, 18)
-        .frame(maxHeight: .infinity)
+        .padding(.vertical, 4)
+        .frame(minHeight: 44)
     }
 
     @ViewBuilder
@@ -1676,7 +2151,8 @@ struct BannerView: View {
             .layoutPriority(1)
         }
         .padding(.horizontal, 16)
-        .frame(maxHeight: .infinity)
+        .padding(.vertical, 4)
+        .frame(minHeight: 44)
     }
 
     func recordingRow(_ video: RecordedVideo) -> some View {
@@ -1738,7 +2214,8 @@ struct BannerView: View {
             .layoutPriority(1)
         }
         .padding(.horizontal, 16)
-        .frame(maxHeight: .infinity)
+        .padding(.vertical, 4)
+        .frame(minHeight: 44)
     }
 
     func permissionRow(_ kind: PermissionKind) -> some View {
@@ -1796,7 +2273,8 @@ struct BannerView: View {
             .layoutPriority(1)
         }
         .padding(.horizontal, 16)
-        .frame(maxHeight: .infinity)
+        .padding(.vertical, 4)
+        .frame(minHeight: 46)
     }
 
     func appLeftoversRow(_ note: AppLeftoverNotification) -> some View {
@@ -1840,7 +2318,63 @@ struct BannerView: View {
             .layoutPriority(1)
         }
         .padding(.horizontal, 16)
-        .frame(maxHeight: .infinity)
+        .padding(.vertical, 4)
+        .frame(minHeight: 44)
+    }
+
+    func updateAvailableRow(_ rel: Updater.Release) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(Color.blue)
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(Color.blue.opacity(0.18)))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L("Có bản cập nhật mới v\(rel.version)", "Super Notch v\(rel.version) Available"))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(L("Hiện tại v\(AppInfo.version) → v\(rel.version) · Bấm để xem hoặc cài",
+                       "Current v\(AppInfo.version) → v\(rel.version) · Click to view or install"))
+                    .font(.system(size: 10.5))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.65))
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 5) {
+                Button(L("Chi tiết", "Details")) {
+                    m.dismissTransient()
+                    AppDelegate.shared?.showUpdateWindowOnly()
+                }
+                .buttonStyle(PillButton(compact: true))
+
+                if rel.canAutoInstall {
+                    Button(L("Cập nhật", "Update")) {
+                        m.dismissTransient()
+                        AppDelegate.shared?.updatePanel.show(attention: true)
+                        AppDelegate.shared?.updater.install(rel)
+                    }
+                    .buttonStyle(PillButton(prominent: true, tint: .blue, compact: true))
+                } else {
+                    Button(L("Tải về", "Download")) {
+                        m.dismissTransient()
+                        NSWorkspace.shared.open(rel.directDownloadURL)
+                    }
+                    .buttonStyle(PillButton(prominent: true, tint: .blue, compact: true))
+                }
+
+                bannerDismissButton()
+            }
+            .layoutPriority(1)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
+        .frame(minHeight: 46)
     }
 
     private func bannerDismissButton() -> some View {
@@ -1899,7 +2433,8 @@ struct BannerView: View {
             }
         }
         .padding(.horizontal, 20)
-        .frame(maxHeight: .infinity)
+        .padding(.vertical, 4)
+        .frame(minHeight: 42)
     }
 
     func chargeRow(percent: Int, charging: Bool, watts: Double?, adapterWatts: Int?, limit: Int?) -> some View {
@@ -1937,7 +2472,8 @@ struct BannerView: View {
                 .foregroundStyle(charging ? Color.green : Color.white)
         }
         .padding(.horizontal, 22)
-        .frame(maxHeight: .infinity)
+        .padding(.vertical, 4)
+        .frame(minHeight: 46)
     }
 
     private func chargeSubtitle(charging: Bool, watts: Double?, adapterWatts: Int?, limit: Int?) -> String {
@@ -2119,8 +2655,7 @@ struct ExpandedView: View {
     @ObservedObject private var perms = PermissionCenter.shared
 
     var body: some View {
-        VStack(spacing: 10) {
-            Color.clear.frame(height: max(m.notchHeight - 4, 0))
+        VStack(spacing: 8) {
             HStack(spacing: 6) {
                 TabBar(m: m)
                 Spacer(minLength: 0)
@@ -2237,10 +2772,11 @@ struct ExpandedView: View {
                 case .cleaner: CleanerHubView()
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .frame(maxWidth: .infinity, alignment: .top)
         }
-        .padding(.horizontal, 18)
-        .padding(.bottom, 16)
+        .padding(.top, m.expandedTopInset)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 14)
         .foregroundStyle(.white)
         .onDrop(of: [UTType.fileURL], isTargeted: $m.dropTargeted) { providers in
             m.tab = .shelf
@@ -2404,7 +2940,8 @@ struct MediaView: View {
                     .multilineTextAlignment(.center)
             }
             .foregroundStyle(.white.opacity(0.8))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity)
         }
     }
 
@@ -2439,7 +2976,7 @@ struct TimerView: View {
                 case .keepAwake: keepAwakeContent
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
     }
 
@@ -2613,6 +3150,7 @@ struct TimerView: View {
             .frame(maxHeight: .infinity, alignment: .topLeading)
             .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.07)))
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     func modeButton(_ mode: TimerMode, _ title: String, _ symbol: String) -> some View {
@@ -2896,35 +3434,38 @@ struct ShelfView: View {
     var body: some View {
         Group {
         if m.shelf.isEmpty && m.downloadItems.isEmpty {
-            RoundedRectangle(cornerRadius: 16)
-                .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
-                .foregroundStyle(Color.white.opacity(m.dropTargeted ? 0.85 : 0.3))
-                .background(RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(m.dropTargeted ? 0.08 : 0)))
-                .overlay(
-                    VStack(spacing: 6) {
-                        Image(systemName: "tray.and.arrow.down").font(.system(size: 22))
-                        Text(L("Kéo file thả vào tai thỏ", "Drop files onto the notch")).font(.system(size: 12, weight: .semibold))
-                        Text(L("Kéo ra = sao chép · giữ ⌘ khi kéo = chuyển file · ⌘X / ⌘V di chuyển", "Drag out = copy · hold ⌘ = move · ⌘X / ⌘V to move"))
-                            .font(.system(size: 11)).foregroundStyle(.white.opacity(0.55))
-                        if !perms.accessibilityTrusted {
-                            accessibilityGrantControl(
-                                title: L("Cấp quyền Trợ năng ⌘X / ⌘V", "Grant Accessibility for ⌘X / ⌘V"),
-                                prominent: true
-                            )
-                            .padding(.top, 2)
-                        } else {
-                            Button {
-                                finderCutMove.toggle()
-                                FileCutMove.shared.refresh()
-                            } label: {
-                                Label(finderCutMove ? L("⌘X / ⌘V Finder: Đang bật", "Finder ⌘X / ⌘V: On") : L("⌘X / ⌘V Finder: Đang tắt", "Finder ⌘X / ⌘V: Off"), systemImage: "scissors")
-                            }
-                            .buttonStyle(PillButton(prominent: finderCutMove, tint: Tab.shelf.tint))
-                            .padding(.top, 2)
-                        }
+            VStack(spacing: 6) {
+                Image(systemName: "tray.and.arrow.down").font(.system(size: 22))
+                Text(L("Kéo file thả vào tai thỏ", "Drop files onto the notch")).font(.system(size: 12, weight: .semibold))
+                Text(L("Kéo ra = sao chép · giữ ⌘ khi kéo = chuyển file · ⌘X / ⌘V di chuyển", "Drag out = copy · hold ⌘ = move · ⌘X / ⌘V to move"))
+                    .font(.system(size: 11)).foregroundStyle(.white.opacity(0.55))
+                if !perms.accessibilityTrusted {
+                    accessibilityGrantControl(
+                        title: L("Cấp quyền Trợ năng ⌘X / ⌘V", "Grant Accessibility for ⌘X / ⌘V"),
+                        prominent: true
+                    )
+                    .padding(.top, 2)
+                } else {
+                    Button {
+                        finderCutMove.toggle()
+                        FileCutMove.shared.refresh()
+                    } label: {
+                        Label(finderCutMove ? L("⌘X / ⌘V Finder: Đang bật", "Finder ⌘X / ⌘V: On") : L("⌘X / ⌘V Finder: Đang tắt", "Finder ⌘X / ⌘V: Off"), systemImage: "scissors")
                     }
-                    .foregroundStyle(.white.opacity(0.8))
-                )
+                    .buttonStyle(PillButton(prominent: finderCutMove, tint: Tab.shelf.tint))
+                    .padding(.top, 2)
+                }
+            }
+            .foregroundStyle(.white.opacity(0.8))
+            .padding(.vertical, 16)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity)
+            .background(RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(m.dropTargeted ? 0.08 : 0)))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+                    .foregroundStyle(Color.white.opacity(m.dropTargeted ? 0.85 : 0.3))
+            )
         } else {
             let sel = m.selectedShelf
             let list = m.visibleShelf
@@ -3381,6 +3922,7 @@ struct NotesView: View {
                             .allowsHitTesting(false)
                     }
                 }
+                .frame(height: 108)
                 .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.09)))
                 .hoverOutline()
                 HStack(spacing: 8) {
@@ -3426,6 +3968,7 @@ struct NotesView: View {
                             }
                         }
                     }
+                    .frame(height: 122)
                 }
                 .frame(width: 170)
             }
@@ -4481,9 +5024,10 @@ final class NotchController {
         model.expandedWidth = geo.expandedWidth
         model.notchWidth = geo.width
         model.notchHeight = geo.height
+        model.clearCachedHeights()
         panelSize = CGSize(
             width: max(760, geo.expandedWidth + 80),
-            height: max(340, geo.topInset + geo.height + NotchController.expandedHeight + 48)
+            height: max(380, geo.topInset + geo.height + 300 + 48)
         )
         let f = geo.screenFrame
         expectedPanelFrame = CGRect(
@@ -4681,8 +5225,9 @@ final class NotchController {
         return CGRect(x: f.midX - geo.width / 2 - 8, y: f.maxY - h - 6, width: geo.width + 16, height: h + 8)
     }
 
-    /// Đang hiện dạng gọn hai bên (nhạc, hẹn giờ, ghi âm, giữ thức…): giống điều kiện phase .compact của IslandView.
+    /// Đang hiện dạng gọn hai bên (nhạc, hẹn giờ, ghi âm, giữ thức, hoặc thông báo dạng gọn…): giống điều kiện phase .compact của IslandView.
     private var compactShowing: Bool {
+        if let t = model.transient, model.showsTransientAsCompact(t) { return true }
         if ScrollingCaptureController.shared.isActive { return true }
         if CaptureEngine.shared.countdownRemaining > 0 { return true }
         if ScreenRecorderEngine.shared.isActive || ScreenRecorderEngine.shared.countdownRemaining > 0 { return true }
@@ -4694,9 +5239,16 @@ final class NotchController {
         return model.musicCompact
     }
 
+    private var compactRect: CGRect {
+        let f = geo.screenFrame
+        let w = model.resolvedCompactWidth + 16
+        let h = geo.height + geo.topInset + 10
+        return CGRect(x: f.midX - w / 2, y: f.maxY - h, width: w, height: h + 6)
+    }
+
     private var transientSupportsMouse: Bool {
         switch model.transient {
-        case .copied, .handoffActivity, .powerAlert, .screenshot, .recording, .permissionRequired, .appLeftovers: return true
+        case .copied, .handoffActivity, .powerAlert, .screenshot, .recording, .permissionRequired, .appLeftovers, .updateAvailable: return true
         default: return false
         }
     }
@@ -4710,13 +5262,14 @@ final class NotchController {
             notchWidth: geo.width,
             expandedWidth: geo.expandedWidth
         ) + 12
-        let h = geo.height + 80 + 8
+        let h = model.resolvedBannerHeight + 8
         return CGRect(x: f.midX - w / 2, y: f.maxY - geo.topInset - h, width: w, height: h + geo.topInset + 8)
     }
 
     func transientChanged() {
         let p = NSEvent.mouseLocation
-        let bannerInteractive = (model.transient != nil) && transientSupportsMouse && bannerRect.contains(p)
+        let showingBanner = model.transient.map { !model.showsTransientAsCompact($0) } ?? false
+        let bannerInteractive = showingBanner && transientSupportsMouse && bannerRect.contains(p)
         panel.ignoresMouseEvents = !(model.expanded || model.keyboardLockUntil != nil || bannerInteractive)
         syncPanelVisibility(immediateHide: false)
     }
@@ -4724,7 +5277,7 @@ final class NotchController {
     private var expandedRect: CGRect {
         let f = geo.screenFrame
         let w: CGFloat = geo.expandedWidth + 20
-        let h = geo.height + geo.topInset + NotchController.expandedHeight + 10
+        let h = geo.topInset + model.resolvedExpandedHeight + 10
         // Chừa thêm phía trên mép màn hình (giống notchRect): chuột dí sát cạnh trên (y == f.maxY) vẫn là ở trong.
         return CGRect(x: f.midX - w / 2, y: f.maxY - h, width: w, height: h + 6)
     }
@@ -4814,25 +5367,43 @@ final class NotchController {
         let p = NSEvent.mouseLocation
         followMouse(p)
         if !model.expanded {
-            if model.transient != nil && transientSupportsMouse {
-                let inBanner = bannerRect.contains(p)
-                let inNotch = notchRect.contains(p)
+            if let t = model.transient {
                 let draggingFile = (NSEvent.pressedMouseButtons & 1 != 0)
                     && (NSPasteboard(name: .drag).changeCount != dragCountAtDown)
-                let keepBanner = inBanner || inNotch
-                model.setBannerHover(keepBanner)
-                panel.ignoresMouseEvents = !inBanner
-                if keepBanner && !draggingFile {
-                    dwellWork?.cancel()
-                    dwellWork = nil
-                    return
+                if model.showsTransientAsCompact(t) {
+                    let inCompact = compactRect.contains(p) || notchRect.contains(p)
+                    if case .copied = t {
+                        if inCompact && !draggingFile {
+                            model.setBannerHover(true)
+                            panel.ignoresMouseEvents = !bannerRect.contains(p)
+                            dwellWork?.cancel()
+                            dwellWork = nil
+                            return
+                        } else {
+                            model.setBannerHover(false)
+                            panel.ignoresMouseEvents = true
+                        }
+                    } else {
+                        model.setBannerHover(inCompact)
+                        panel.ignoresMouseEvents = true
+                    }
+                } else if transientSupportsMouse {
+                    let inBanner = bannerRect.contains(p)
+                    let inNotch = notchRect.contains(p)
+                    let keepBanner = inBanner || inNotch
+                    model.setBannerHover(keepBanner)
+                    panel.ignoresMouseEvents = !inBanner
+                    if keepBanner && !draggingFile {
+                        dwellWork?.cancel()
+                        dwellWork = nil
+                        return
+                    }
+                } else {
+                    model.setBannerHover(bannerRect.contains(p))
+                    panel.ignoresMouseEvents = true
                 }
             } else if ScreenRecorderEngine.shared.isActive {
                 model.setBannerHover(false)
-                let f = geo.screenFrame
-                let w = (geo.hasNotch ? geo.width : 34) + 236 + 12
-                let h = geo.height + geo.topInset + 10
-                let compactRect = CGRect(x: f.midX - w / 2, y: f.maxY - h, width: w, height: h + 6)
                 panel.ignoresMouseEvents = !compactRect.contains(p)
                 dwellWork?.cancel()
                 dwellWork = nil
@@ -5042,6 +5613,14 @@ final class NotchController {
             }
         }
         syncPanelVisibility(immediateHide: false)
+        if let rel = model.pendingUpdateNotification {
+            model.pendingUpdateNotification = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.model.showUpdateBanner(rel)
+                }
+            }
+        }
     }
 
     func setHidden(_ hidden: Bool) {
@@ -5113,8 +5692,78 @@ enum OpenMode: String, CaseIterable {
 enum Prefs {
     private static let d = UserDefaults.standard
     private static func bool(_ k: String) -> Bool { d.object(forKey: k) as? Bool ?? true }
+    private static func bool(_ k: String, default def: Bool) -> Bool { d.object(forKey: k) as? Bool ?? def }
 
     static var openMode: OpenMode { OpenMode(rawValue: d.string(forKey: "openMode") ?? "") ?? .both }
+    static var windowHotkeysEnabled: Bool { bool("windowHotkeysEnabled") }
+    static var notchNotificationsEnabled: Bool { bool("notchNotificationsEnabled") }
+    static var standardNotificationDuration: Double {
+        let v = d.object(forKey: "standardNotificationDuration") as? Double ?? 4.0
+        return min(max(v, 1.5), 15.0)
+    }
+    static var keepActionableNotifications: Bool { bool("keepActionableNotifications") }
+    static var actionableNotificationDuration: Double {
+        let v = d.object(forKey: "actionableNotificationDuration") as? Double ?? 10.0
+        return min(max(v, 3.0), 60.0)
+    }
+    static var pauseBannerOnHover: Bool { bool("pauseBannerOnHover") }
+    static var showCaptureNotifications: Bool { bool("showCaptureNotifications") }
+    static var showTimerNotifications: Bool { bool("showTimerNotifications") }
+    static var showDisplayOSDNotifications: Bool { bool("showDisplayOSDNotifications") }
+    static var showColorNotifications: Bool { bool("showColorNotifications") }
+    static var showUtilityNotifications: Bool { bool("showUtilityNotifications") }
+    static var showPermissionNotifications: Bool { bool("showPermissionNotifications") }
+    static var showUpdateNotifications: Bool { bool("showUpdateNotifications") }
+
+    // Chế độ hiển thị gọn 2 bên tai thỏ cho các thông báo không bắt buộc tương tác.
+    static var compactNotifCopy: Bool { bool("compactNotif.copy", default: true) }
+    static var compactNotifPower: Bool { bool("compactNotif.power", default: false) }
+    static var compactNotifBluetooth: Bool { bool("compactNotif.bluetooth", default: false) }
+    static var compactNotifDisplayOSD: Bool { bool("compactNotif.displayOSD", default: true) }
+    static var compactNotifColor: Bool { bool("compactNotif.color", default: true) }
+    static var compactNotifNetwork: Bool { bool("compactNotif.network", default: true) }
+    static var compactNotifHandoff: Bool { bool("compactNotif.handoff", default: false) }
+    static var compactNotifTimer: Bool { bool("compactNotif.timer", default: false) }
+    static var compactNotifUtility: Bool { bool("compactNotif.utility", default: false) }
+
+    static func prefersCompactStyle(for t: Transient) -> Bool {
+        switch t {
+        case .copied: return compactNotifCopy
+        case .charging, .unplugged: return compactNotifPower
+        case .bluetooth: return compactNotifBluetooth
+        case .displayOSD: return compactNotifDisplayOSD
+        case .colorPicked: return compactNotifColor
+        case .offline, .online: return compactNotifNetwork
+        case .handoffSyncing, .handoffDevice: return compactNotifHandoff
+        case .timerDone: return compactNotifTimer
+        case .message: return compactNotifUtility
+        case .powerAlert, .handoffActivity, .screenshot, .recording, .permissionRequired, .appLeftovers, .updateAvailable:
+            return false
+        }
+    }
+
+    @MainActor
+    static func isNotificationAllowed(for t: Transient) -> Bool {
+        guard notchNotificationsEnabled else { return false }
+        switch t {
+        case .bluetooth: return showHeadphones
+        case .offline, .online: return showNetwork
+        case .copied(let item, _): return item.isHandoff ? (showCopyToast && handoffNotifications) : showCopyToast
+        case .handoffSyncing: return showCopyToast && handoffNotifications
+        case .handoffDevice: return handoffNotifications && handoffDeviceAlerts
+        case .handoffActivity: return handoffNotifications && handoffAppActivity
+        case .screenshot, .recording: return showCaptureNotifications
+        case .appLeftovers: return CleanerSettings.shared.watchAppTrashLeftovers
+        case .timerDone: return showTimerNotifications
+        case .displayOSD: return showDisplayOSDNotifications
+        case .permissionRequired: return showPermissionNotifications
+        case .updateAvailable: return showUpdateNotifications
+        case .colorPicked: return showColorNotifications
+        case .message: return showUtilityNotifications
+        case .charging, .unplugged, .powerAlert: return true
+        }
+    }
+
     static var showNetwork: Bool { bool("showNetwork") }
     static var showCopyToast: Bool { bool("showCopyToast") }
     static var handoffClipboard: Bool { bool("handoffClipboard") }
@@ -6468,7 +7117,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Phím tắt toàn hệ thống vừa được bấm.
     func perform(_ a: HotAction) {
+        if let layout = a.windowLayout {
+            WindowSnap.apply(layout, model: model)
+            return
+        }
+        if let multi = a.multiLayout {
+            WindowSnap.arrange(multi, model: model)
+            return
+        }
         switch a {
+        case .winRestore:
+            WindowSnap.restore(model: model)
+        case .winMinimize:
+            WindowSnap.minimize(model: model)
         case .toggleHidden:
             toggleHidden()
         case .translate:
@@ -6506,9 +7167,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             self.model.updateAvailableVersion = rel.version
             switch Prefs.updateMode {
-            case .auto: self.updater.install(rel)
-            case .ask: self.updatePanel.show(attention: true)
-            case .notify: break
+            case .auto:
+                if Prefs.showUpdateNotifications {
+                    self.model.showTransient(
+                        .message(
+                            symbol: "arrow.down.circle.fill",
+                            title: L("Đang cập nhật Super Notch v\(rel.version)…", "Updating to Super Notch v\(rel.version)…"),
+                            detail: L("Ứng dụng sẽ tự khởi động lại sau khi tải xong", "Super Notch will relaunch automatically once installed")
+                        ),
+                        seconds: 4.0
+                    )
+                }
+                self.updater.install(rel)
+            case .ask:
+                self.model.showUpdateBanner(rel)
+                self.updatePanel.show(attention: true)
+            case .notify:
+                self.model.showUpdateBanner(rel)
             }
         }
         updater.onInstallFailed = { [weak self] in self?.updatePanel.show(attention: true) }
@@ -6521,6 +7196,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         } else if justUpdated {
             updatePanel.show(attention: true)
+            if Prefs.showUpdateNotifications {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                    MainActor.assumeIsolated {
+                        self?.model.showTransient(
+                            .message(
+                                symbol: "checkmark.seal.fill",
+                                title: L("Đã cập nhật lên Super Notch v\(AppInfo.version)", "Updated to Super Notch v\(AppInfo.version)"),
+                                detail: L("Mọi tính năng đã sẵn sàng", "All features are ready")
+                            ),
+                            seconds: 4.0
+                        )
+                    }
+                }
+            }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
             MainActor.assumeIsolated { self?.updater.checkIfDue() }
@@ -6568,6 +7257,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Luôn hỏi lại GitHub: bản tìm thấy lần trước có thể đã cũ.
         if !updater.isBusy { updater.check() }
         updatePanel.show()
+    }
+
+    func showUpdateWindowOnly() {
+        controller.collapse(restoreFocus: false)
+        updatePanel.show(attention: true)
     }
 
     @objc func copyDiag() {

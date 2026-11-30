@@ -517,7 +517,7 @@ struct TranslateView: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 6)
-        .frame(maxHeight: .infinity)
+        .padding(.vertical, 8)
     }
 
     private var content: some View {
@@ -543,6 +543,7 @@ struct TranslateView: View {
                                 .allowsHitTesting(false)
                         }
                     }
+                    .frame(height: 104)
                     .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.08)))
                     .hoverOutline()
                 }
@@ -573,11 +574,11 @@ struct TranslateView: View {
                             .padding(10)
                         }
                     }
+                    .frame(height: 104)
                     .background(RoundedRectangle(cornerRadius: 10).fill(Color.accentColor.opacity(0.14)))
                     .hoverOutline()
                 }
             }
-            .frame(maxHeight: .infinity)
             HStack(spacing: 8) {
                 Text(t.status ?? (t.canReplace ? L("Thay chỗ chọn: đưa bản dịch vào đúng chỗ bạn vừa bôi đen", "Replace selection: put the translation where you selected the text") : L("Dịch trên máy bằng bộ dịch của macOS", "Translated on-device by macOS")))
                     .font(.system(size: 11)).foregroundStyle(.white.opacity(0.55)).lineLimit(2)

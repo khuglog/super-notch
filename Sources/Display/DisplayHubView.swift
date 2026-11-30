@@ -30,7 +30,7 @@ struct DisplayHubView: View {
                 case .virtualPiP: virtualPiPContent
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .frame(maxWidth: .infinity, alignment: .top)
             if let msg = dm.statusMessage {
                 HStack(spacing: 5) {
                     Image(systemName: "info.circle.fill")
@@ -126,6 +126,7 @@ struct DisplayHubView: View {
                 colorProtectionCard(d)
                     .frame(maxWidth: .infinity)
             }
+            .fixedSize(horizontal: false, vertical: true)
         } else {
             emptyDisplayCard
         }
@@ -401,6 +402,7 @@ struct DisplayHubView: View {
                 refreshRotationMirrorCard(d)
                     .frame(maxWidth: .infinity)
             }
+            .fixedSize(horizontal: false, vertical: true)
         } else {
             emptyDisplayCard
         }
@@ -467,6 +469,7 @@ struct DisplayHubView: View {
                     }
                 }
             }
+            .frame(height: 118)
         }
         .padding(10)
         .frame(maxHeight: .infinity, alignment: .topLeading)
@@ -600,6 +603,7 @@ struct DisplayHubView: View {
             pipDisplaysCard
                 .frame(maxWidth: .infinity)
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var virtualDisplayCard: some View {
@@ -680,6 +684,7 @@ struct DisplayHubView: View {
                         }
                     }
                 }
+                .frame(height: 108)
             }
         }
         .padding(10)
@@ -730,6 +735,7 @@ struct DisplayHubView: View {
                     }
                 }
             }
+            .frame(height: 108)
         }
         .padding(10)
         .frame(maxHeight: .infinity, alignment: .topLeading)
@@ -743,7 +749,8 @@ struct DisplayHubView: View {
             Image(systemName: Tab.display.symbol).font(.system(size: 20)).foregroundStyle(Tab.display.tint)
             Text(L("Chưa phát hiện màn hình", "No displays detected")).font(.system(size: 12, weight: .semibold))
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.vertical, 24)
+        .frame(maxWidth: .infinity)
         .background(RoundedRectangle(cornerRadius: NotchTokens.cardCornerRadius).fill(Color.white.opacity(0.07)))
     }
 

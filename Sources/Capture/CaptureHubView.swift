@@ -47,7 +47,7 @@ struct CaptureHubView: View {
                 case .recording: recordingGrid
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .frame(maxWidth: .infinity, alignment: .top)
         }
     }
 
