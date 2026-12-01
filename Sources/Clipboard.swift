@@ -1259,7 +1259,7 @@ struct ClipChips: View {
                         Text("\(a.count)").foregroundStyle(.white.opacity(selectedApp ? 0.82 : 0.48))
                     }
                 }
-                .buttonStyle(NotchChipStyle(selected: selectedApp, tint: .white, size: .compact))
+                .buttonStyle(NotchChipStyle(selected: selectedApp, size: .compact))
                 .help(a.id == ClipItem.handoffSourceID
                       ? L("Chỉ hiện thứ chép qua Handoff từ \(a.name)", "Only show items copied via Handoff from \(a.name)")
                       : L("Chỉ hiện thứ chép từ \(a.name)", "Only show items copied from \(a.name)"))
@@ -1302,7 +1302,7 @@ struct ClipChips: View {
                 Text("\(count)").foregroundStyle(.white.opacity(on ? 0.78 : 0.48))
             }
         }
-        .buttonStyle(NotchChipStyle(selected: on, tint: .white, size: .compact))
+        .buttonStyle(NotchChipStyle(selected: on, size: .compact))
     }
 }
 

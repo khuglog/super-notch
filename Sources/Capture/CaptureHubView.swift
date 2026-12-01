@@ -52,13 +52,12 @@ struct CaptureHubView: View {
     }
 
     private var subTabBar: some View {
-        let tint = Tab.capture.tint
         let subTabBinding = Binding<CaptureHubSubTab>(
             get: { subTab },
             set: { subTabRaw = $0.rawValue }
         )
         return HStack(spacing: 6) {
-            NotchSubTabBar(items: CaptureHubSubTab.allCases, selection: subTabBinding, tint: tint)
+            NotchSubTabBar(items: CaptureHubSubTab.allCases, selection: subTabBinding, tint: NotchPalette.accent)
             Spacer(minLength: 0)
 
             if subTab == .screenshot {
@@ -74,7 +73,7 @@ struct CaptureHubView: View {
                             Text(L("Sửa ảnh vừa chụp", "Edit Latest"))
                         }
                     }
-                    .buttonStyle(NotchButtonStyle(.tinted, tint: tint, size: .compact))
+                    .buttonStyle(NotchButtonStyle(.tinted, tint: NotchPalette.accent, size: .compact))
                 } else {
                     Text(L("⌃⇧A vùng · ⌃⇧S cuộn · ⌃⇧W cửa sổ · ⌃⇧O OCR", "⌃⇧A region · ⌃⇧S scroll · ⌃⇧W window · ⌃⇧O OCR"))
                         .font(.system(size: 10.5))
@@ -87,16 +86,16 @@ struct CaptureHubView: View {
                 } else if recorder.isActive {
                     HStack(spacing: 6) {
                         Circle()
-                            .fill(recorder.isPaused ? Color.orange : Color.red)
+                            .fill(recorder.isPaused ? NotchPalette.warning : NotchPalette.destructive)
                             .frame(width: 7, height: 7)
                         Text(Self.formatDuration(recorder.elapsedSeconds))
                             .font(.system(size: 11, weight: .bold))
                             .monospacedDigit()
-                            .foregroundStyle(recorder.isPaused ? .orange : .red)
+                            .foregroundStyle(recorder.isPaused ? NotchPalette.warning : NotchPalette.destructive)
                         Button(L("Dừng", "Stop")) {
                             recorder.stopRecording()
                         }
-                        .buttonStyle(PillButton(prominent: true, tint: .red, compact: true))
+                        .buttonStyle(NotchButtonStyle(.destructivePrimary, size: .compact))
                     }
                 } else if let last = recorder.recentRecordings.first {
                     Button {
@@ -108,7 +107,7 @@ struct CaptureHubView: View {
                             Text(L("Cắt / Xuất video vừa quay", "Trim Latest"))
                         }
                     }
-                    .buttonStyle(NotchButtonStyle(.tinted, tint: .red, size: .compact))
+                    .buttonStyle(NotchButtonStyle(.tinted, tint: NotchPalette.accent, size: .compact))
                 } else {
                     Text(L("⌃⇧R quay/dừng · H.264/HEVC 60fps · xuất MP4 & GIF", "⌃⇧R record/stop · H.264/HEVC 60fps · MP4 & GIF"))
                         .font(.system(size: 10.5))
@@ -124,7 +123,7 @@ struct CaptureHubView: View {
         return LazyVGrid(columns: cols, spacing: 8) {
             activeCard(
                 symbol: "crop",
-                tint: Tab.capture.tint,
+                tint: NotchPalette.neutral,
                 title: L("Chụp vùng, Cuộn & Ghim", "Region, Scroll & Pin"),
                 detail: L("Vùng 8× · Cuộn web dài · Ghim nổi", "8× region · Long scroll · Pin")
             ) {
@@ -145,12 +144,12 @@ struct CaptureHubView: View {
                 Button(L("Chụp vùng", "Region")) {
                     engine.startCapture(.region)
                 }
-                .buttonStyle(PillButton(prominent: true, tint: Tab.capture.tint, compact: true))
+                .buttonStyle(PillButton(prominent: true, compact: true))
             }
 
             activeCard(
                 symbol: "macwindow.badge.plus",
-                tint: .orange,
+                tint: NotchPalette.neutral,
                 title: L("Cửa sổ & Toàn màn hình", "Window & Full Screen"),
                 detail: L("Hẹn giờ: \(settings.delaySeconds == 0 ? L("Tắt", "Off") : "\(settings.delaySeconds)s") · \(settings.windowShadow ? "Kèm bóng đổ" : "Không bóng đổ")",
                           "Timer: \(settings.delaySeconds == 0 ? "Off" : "\(settings.delaySeconds)s") · \(settings.windowShadow ? "Shadow" : "No shadow")")
@@ -181,24 +180,24 @@ struct CaptureHubView: View {
                 Button(L("Toàn MH", "Full Screen")) {
                     engine.startCapture(.fullScreen)
                 }
-                .buttonStyle(PillButton(prominent: true, tint: .orange, compact: true))
+                .buttonStyle(PillButton(prominent: true, compact: true))
             }
 
             activeCard(
                 symbol: "text.viewfinder",
-                tint: .cyan,
+                tint: NotchPalette.neutral,
                 title: L("Chụp chữ (OCR)", "Capture Text (OCR)"),
                 detail: L("Quét chữ Việt/Anh vào Bộ nhớ tạm", "Recognize text directly to Clipboard")
             ) {
                 Button(L("Quét chữ", "OCR")) {
                     engine.startCapture(.ocr)
                 }
-                .buttonStyle(PillButton(prominent: true, tint: .cyan, compact: true))
+                .buttonStyle(PillButton(prominent: true, compact: true))
             }
 
             activeCard(
                 symbol: "eyedropper.halffull",
-                tint: .pink,
+                tint: NotchPalette.neutral,
                 title: L("Lấy mã màu", "Color Picker"),
                 detail: m.lastColor.map { L("Vừa lấy \($0) · đã chép", "Picked \($0) · copied") }
                     ?? L("Chọn điểm bất kỳ trên màn hình", "Pick any pixel color on screen")
@@ -210,17 +209,20 @@ struct CaptureHubView: View {
                         .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.white.opacity(0.3)))
                 }
                 Button(L("Lấy màu", "Pick")) { ColorPick.start(m) }
-                    .buttonStyle(PillButton(prominent: true, tint: .pink, compact: true))
+                    .buttonStyle(PillButton(prominent: true, compact: true))
             }
         }
     }
 
     private var recordingGrid: some View {
         let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+        let recCardTint: Color = recorder.isActive
+            ? (recorder.isPaused ? NotchPalette.warning : NotchPalette.destructive)
+            : NotchPalette.neutral
         return LazyVGrid(columns: cols, spacing: 8) {
             activeCard(
                 symbol: "record.circle",
-                tint: .red,
+                tint: recCardTint,
                 title: L("Quay toàn màn hình", "Record Full Screen"),
                 detail: L("\(recSettings.codec.shortTitle) \(recSettings.fps.title) · Hẹn giờ: \(recSettings.countdownSeconds == 0 ? L("Tắt", "Off") : "\(recSettings.countdownSeconds)s")",
                           "\(recSettings.codec.shortTitle) \(recSettings.fps.title) · Timer: \(recSettings.countdownSeconds == 0 ? "Off" : "\(recSettings.countdownSeconds)s")")
@@ -234,7 +236,7 @@ struct CaptureHubView: View {
                     Button(L("Dừng", "Stop")) {
                         recorder.stopRecording()
                     }
-                    .buttonStyle(PillButton(prominent: true, tint: .red, compact: true))
+                    .buttonStyle(NotchButtonStyle(.destructivePrimary, size: .compact))
                 } else {
                     NotchPillMenu(
                         title: recSettings.countdownSeconds == 0 ? "0s" : "\(recSettings.countdownSeconds)s",
@@ -257,13 +259,13 @@ struct CaptureHubView: View {
                     Button(L("Quay MH", "Record")) {
                         recorder.startRecording(.fullScreen)
                     }
-                    .buttonStyle(PillButton(prominent: true, tint: .red, compact: true))
+                    .buttonStyle(PillButton(prominent: true, compact: true))
                 }
             }
 
             activeCard(
                 symbol: "rectangle.dashed.badge.record",
-                tint: .orange,
+                tint: NotchPalette.neutral,
                 title: L("Quay vùng & Cửa sổ", "Record Region & Window"),
                 detail: L("Chọn vùng/cửa sổ · bấm Space để đổi", "Select region or window · Space switches")
             ) {
@@ -276,13 +278,13 @@ struct CaptureHubView: View {
                 Button(L("Quay vùng", "Region")) {
                     recorder.startRecording(.region)
                 }
-                .buttonStyle(PillButton(prominent: true, tint: .orange, compact: true))
+                .buttonStyle(PillButton(prominent: true, compact: true))
                 .disabled(recorder.isActive)
             }
 
             activeCard(
                 symbol: "waveform.and.mic",
-                tint: .mint,
+                tint: NotchPalette.neutral,
                 title: L("Âm thanh hệ thống & Micro", "System Audio & Mic"),
                 detail: L("Thu trực tiếp qua ScreenCaptureKit", "Native ScreenCaptureKit audio + mic")
             ) {
@@ -290,7 +292,7 @@ struct CaptureHubView: View {
                     symbol: "speaker.wave.2.fill",
                     label: L("Máy", "System"),
                     active: recSettings.captureSystemAudio,
-                    tint: .mint,
+                    tint: NotchPalette.accent,
                     help: L("Thu âm thanh hệ thống", "Capture system audio")
                 ) {
                     recSettings.captureSystemAudio.toggle()
@@ -299,7 +301,7 @@ struct CaptureHubView: View {
                     symbol: recSettings.captureMicrophone ? "mic.fill" : "mic.slash",
                     label: "Mic",
                     active: recSettings.captureMicrophone,
-                    tint: .green,
+                    tint: NotchPalette.accent,
                     help: L("Thu âm từ Micro", "Capture microphone audio")
                 ) {
                     if recSettings.captureMicrophone {
@@ -319,7 +321,7 @@ struct CaptureHubView: View {
 
             activeCard(
                 symbol: "person.crop.circle",
-                tint: .purple,
+                tint: NotchPalette.neutral,
                 title: L("Webcam & Hiệu ứng HUD", "Webcam & Input HUD"),
                 detail: L("Camera kéo thả · hiệu ứng click & phím", "Draggable camera · click & key HUD")
             ) {
@@ -327,7 +329,7 @@ struct CaptureHubView: View {
                     symbol: "video.fill",
                     label: "Cam",
                     active: recSettings.showWebcam,
-                    tint: .purple,
+                    tint: NotchPalette.accent,
                     help: L("Hiện khung Webcam nổi khi quay", "Show floating Webcam overlay")
                 ) {
                     recSettings.showWebcam.toggle()
@@ -341,7 +343,7 @@ struct CaptureHubView: View {
                     symbol: "cursorarrow.click.2",
                     label: L("Click", "Click"),
                     active: recSettings.showClickHighlight,
-                    tint: .blue,
+                    tint: NotchPalette.accent,
                     help: L("Hiệu ứng vòng tròn khi bấm chuột", "Show click ripple overlay")
                 ) {
                     recSettings.showClickHighlight.toggle()
@@ -350,7 +352,7 @@ struct CaptureHubView: View {
                     symbol: "keyboard",
                     label: L("Phím", "Keys"),
                     active: recSettings.showKeystrokes,
-                    tint: .indigo,
+                    tint: NotchPalette.accent,
                     help: L("Hiện tổ hợp phím bấm (cần Trợ năng)", "Show keystroke HUD (needs Accessibility)")
                 ) {
                     if !recSettings.showKeystrokes && !PermissionCenter.shared.accessibilityTrusted {
@@ -395,7 +397,7 @@ struct CaptureHubView: View {
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(tint)
                     .frame(width: 24, height: 24)
-                    .background(Circle().fill(tint.opacity(0.16)))
+                    .background(Circle().fill(tint == .white ? Color.white.opacity(0.10) : tint.opacity(0.16)))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
                         .font(.system(size: 12, weight: .semibold))

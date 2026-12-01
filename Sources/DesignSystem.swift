@@ -2,6 +2,48 @@
 
 import SwiftUI
 
+// MARK: - Bảng màu ngữ nghĩa chuẩn Apple HIG + 60-30-10 (Single Source of Truth toàn app)
+
+/// Quy tắc phối màu thống nhất (60% Nền tối / 30% Khung kính trung tính / 10% 1 Màu nhấn duy nhất + 3 trạng thái):
+/// - `neutral` (30%): khung kính, icon tiêu đề thẻ, nút phụ, thông báo tĩnh (Cut ⌘X, Rút sạc > 20%, OSD).
+/// - `accent` (10%): MỘT màu nhấn thống nhất theo hệ thống macOS (Color.accentColor) cho mọi điểm tương tác đang chọn & CTA chính.
+/// - `positive` (#30D158): sạc / pin đầy, mức pin ổn định trong biểu đồ, có mạng, kết nối, xác nhận xong.
+/// - `warning` (#FF9F0A): pin yếu 11–20%, tạm dừng sạc, nhiệt ấm/nóng, quá tải 70–89%, chế độ đang giữ (Hẹn giờ, Giữ thức, LPM, Khoá phím, Paste Stack).
+/// - `destructive` (#FF453A): quay / thu âm trực tiếp, pin <= 10%, quá nóng, >= 90%, mất mạng, xoá / dừng / thoát.
+enum NotchPalette {
+    static let neutral = Color.white
+    static let textPrimary = Color.white
+    static let textSecondary = Color.white.opacity(0.62)
+    static let textMuted = Color.white.opacity(0.42)
+
+    static let accent = Color.accentColor
+    static let info = Color.accentColor
+    static let windowAccent = Color.accentColor
+    static let positive = Color(red: 0.19, green: 0.82, blue: 0.35)
+    static let warning = Color(red: 1.0, green: 0.62, blue: 0.04)
+    static let destructive = Color(red: 1.0, green: 0.27, blue: 0.23)
+    static let destructiveSoftText = Color(red: 1.0, green: 0.45, blue: 0.42)
+
+    static func batteryColor(
+        percent: Int,
+        charging: Bool = false,
+        pausedLimit: Bool = false,
+        onNotch: Bool = true
+    ) -> Color {
+        if pausedLimit { return warning }
+        if charging { return positive }
+        if percent <= 10 { return destructive }
+        if percent <= 20 { return warning }
+        return onNotch ? textPrimary : .primary
+    }
+
+    static func loadColor(fraction: Double) -> Color {
+        if fraction >= 0.90 { return destructive }
+        if fraction >= 0.70 { return warning }
+        return accent
+    }
+}
+
 // MARK: - Token & Animation chuẩn toàn dự án
 
 enum NotchTokens {
@@ -272,57 +314,68 @@ private struct NotchButtonBody: View {
     @Environment(\.isEnabled) private var enabled
 
     var body: some View {
-        let accent = tint ?? Color.accentColor
+        let isNeutralTinted = (tier == .tinted && tint == .white)
+        let accent = tint ?? NotchPalette.accent
         let activeHover = hovered && enabled
         let pressed = configuration.isPressed && enabled
 
         let fillColor: Color = {
+            if isNeutralTinted {
+                return Color.white.opacity(pressed ? 0.30 : (activeHover ? 0.24 : 0.16))
+            }
             switch tier {
             case .primary:
                 return accent
             case .tinted:
-                return accent.opacity(pressed ? 0.34 : (activeHover ? 0.28 : 0.18))
+                return accent.opacity(pressed ? 0.34 : (activeHover ? 0.28 : 0.20))
             case .secondary:
                 return Color.white.opacity(pressed ? NotchTokens.pillPressedFill : (activeHover ? NotchTokens.pillHoverFill : NotchTokens.pillIdleFill))
             case .destructive:
-                return Color.red.opacity(pressed ? 0.36 : (activeHover ? 0.28 : 0.18))
+                return NotchPalette.destructive.opacity(pressed ? 0.36 : (activeHover ? 0.28 : 0.18))
             case .destructivePrimary:
-                return Color.red
+                return NotchPalette.destructive
             }
         }()
 
         let strokeColor: Color = {
+            if isNeutralTinted {
+                return Color.white.opacity(activeHover ? 0.50 : 0.30)
+            }
             switch tier {
             case .primary:
-                return Color.white.opacity(activeHover ? 0.28 : 0.14)
+                return Color.white.opacity(activeHover ? 0.30 : 0.16)
             case .tinted:
-                return accent.opacity(activeHover ? 0.62 : 0.36)
+                return accent.opacity(activeHover ? 0.68 : 0.45)
             case .secondary:
                 return Color.white.opacity(activeHover ? NotchTokens.pillHoverStroke : 0.08)
             case .destructive:
-                return Color.red.opacity(activeHover ? 0.65 : 0.38)
+                return NotchPalette.destructive.opacity(activeHover ? 0.65 : 0.38)
             case .destructivePrimary:
                 return Color.white.opacity(activeHover ? 0.28 : 0.14)
             }
         }()
 
         let fgColor: Color = {
+            if isNeutralTinted { return .white }
             switch tier {
             case .primary, .secondary, .destructivePrimary:
                 return .white
             case .tinted:
-                return accent
+                return (tint == nil || tint == NotchPalette.accent) ? .white : accent
             case .destructive:
-                return Color(red: 1.0, green: 0.42, blue: 0.42)
+                return NotchPalette.destructiveSoftText
             }
         }()
 
         let glowColor: Color = {
+            if isNeutralTinted {
+                return Color.white.opacity(activeHover ? 0.16 : 0)
+            }
             switch tier {
             case .primary, .tinted:
                 return accent.opacity(activeHover ? (tier == .primary ? 0.32 : 0.22) : 0)
             case .destructive, .destructivePrimary:
-                return Color.red.opacity(activeHover ? 0.28 : 0)
+                return NotchPalette.destructive.opacity(activeHover ? 0.28 : 0)
             case .secondary:
                 return Color.white.opacity(activeHover ? 0.14 : 0)
             }
@@ -330,7 +383,7 @@ private struct NotchButtonBody: View {
 
         let scale: CGFloat = pressed ? NotchTokens.pillPressedScale : (activeHover ? size.hoverScale : 1)
         let brightnessBoost: Double = {
-            guard activeHover else { return 0 }
+            guard activeHover, !isNeutralTinted else { return 0 }
             switch tier {
             case .primary, .destructivePrimary: return 0.07
             case .tinted, .destructive: return 0.06
@@ -412,7 +465,7 @@ struct NotchPillMenu<MenuContent: View>: View {
 /// Chip chọn / lọc / preset chuẩn trên Tai thỏ & Bảng lớn (Cấp 5a).
 struct NotchChipStyle: ButtonStyle {
     let selected: Bool
-    var tint: Color = .white
+    var tint: Color = NotchPalette.accent
     var size: NotchControlSize = .compact
     var fixedWidth: CGFloat? = nil
 
@@ -440,7 +493,7 @@ private struct NotchChipBody: View {
                 if isNeutral {
                     return Color.white.opacity(pressed ? 0.35 : (activeHover ? 0.30 : 0.24))
                 }
-                return tint.opacity(pressed ? 0.38 : (activeHover ? 0.32 : 0.24))
+                return tint.opacity(pressed ? 0.36 : (activeHover ? 0.30 : 0.24))
             }
             return Color.white.opacity(pressed ? 0.21 : (activeHover ? 0.15 : 0.08))
         }()
@@ -449,13 +502,15 @@ private struct NotchChipBody: View {
             if selected {
                 return isNeutral
                     ? Color.white.opacity(activeHover ? 0.48 : 0.32)
-                    : tint.opacity(activeHover ? 0.72 : 0.50)
+                    : tint.opacity(activeHover ? 0.75 : 0.52)
             }
             return Color.white.opacity(activeHover ? 0.22 : 0.09)
         }()
 
         let fgColor: Color = {
-            if selected { return isNeutral ? .white : tint }
+            if selected {
+                return (isNeutral || tint == NotchPalette.accent) ? .white : tint
+            }
             return Color.white.opacity(activeHover ? 0.96 : 0.76)
         }()
 
@@ -496,7 +551,7 @@ protocol NotchSubTabItem: Identifiable, Hashable {
 struct NotchSubTabBar<Item: NotchSubTabItem>: View {
     let items: [Item]
     @Binding var selection: Item
-    let tint: Color
+    var tint: Color = NotchPalette.accent
 
     var body: some View {
         HStack(spacing: 6) {
@@ -635,7 +690,7 @@ struct NotchMiniIconButton: View {
 /// Hàng chọn được trong danh sách trên Tai thỏ (Độ phân giải, Danh sách ứng dụng Cleaner… — Cấp 5d).
 struct NotchRowButtonStyle: ButtonStyle {
     var selected: Bool = false
-    var tint: Color = .accentColor
+    var tint: Color = NotchPalette.accent
     var cornerRadius: CGFloat = 8
 
     func makeBody(configuration: Configuration) -> some View {
@@ -654,14 +709,25 @@ private struct NotchRowButtonBody: View {
     var body: some View {
         let activeHover = hovered && enabled
         let pressed = configuration.isPressed && enabled
+        let isNeutral = tint == .white
 
         let fill: Color = {
-            if selected { return tint.opacity(pressed ? 0.28 : (activeHover ? 0.24 : 0.18)) }
+            if selected {
+                if isNeutral {
+                    return Color.white.opacity(pressed ? 0.26 : (activeHover ? 0.22 : 0.16))
+                }
+                return tint.opacity(pressed ? 0.28 : (activeHover ? 0.24 : 0.18))
+            }
             return Color.white.opacity(pressed ? 0.16 : (activeHover ? 0.11 : 0.05))
         }()
 
         let stroke: Color = {
-            if selected { return tint.opacity(activeHover ? 0.58 : 0.42) }
+            if selected {
+                if isNeutral {
+                    return Color.white.opacity(activeHover ? 0.45 : 0.32)
+                }
+                return tint.opacity(activeHover ? 0.58 : 0.42)
+            }
             return Color.white.opacity(activeHover ? 0.16 : 0)
         }()
 
@@ -687,7 +753,7 @@ struct ScreenRecordingPermissionMenu: View {
             symbol: "lock.open",
             compact: true,
             prominent: true,
-            tint: .orange
+            tint: NotchPalette.warning
         ) {
             Button(L("Đặt lại quyền cũ & cấp lại…", "Reset & Re-grant…")) {
                 PermissionCenter.shared.resetScreenRecordingAndPrompt(collapseNotch: collapseNotch)

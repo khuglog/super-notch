@@ -74,7 +74,7 @@ struct PowerSystemHubView: View {
 
     private var subTabBar: some View {
         HStack(spacing: 6) {
-            NotchSubTabBar(items: SystemHubSubTab.allCases, selection: $subTab, tint: .cyan)
+            NotchSubTabBar(items: SystemHubSubTab.allCases, selection: $subTab, tint: NotchPalette.accent)
             Spacer(minLength: 0)
             if power.isKeepAwakeActive {
                 TimelineView(.periodic(from: .now, by: power.keepAwakeEndsAt != nil ? 1.0 : 3600.0)) { ctx in
@@ -83,10 +83,10 @@ struct PowerSystemHubView: View {
                         Text(power.keepAwakeFormattedRemaining(at: ctx.date)).monospacedDigit()
                     }
                     .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(NotchPalette.warning)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.orange.opacity(0.18)))
+                    .background(Capsule().fill(NotchPalette.warning.opacity(0.18)))
                 }
             }
             if power.isLowPowerModeEnabled {
@@ -95,10 +95,10 @@ struct PowerSystemHubView: View {
                     Text(L("Tiết kiệm", "LPM"))
                 }
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.yellow)
+                .foregroundStyle(NotchPalette.warning)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
-                .background(Capsule().fill(Color.yellow.opacity(0.16)))
+                .background(Capsule().fill(NotchPalette.warning.opacity(0.18)))
             }
         }
     }
@@ -211,20 +211,23 @@ struct PowerSystemHubView: View {
 
     private var systemPerfGrid: some View {
         let therm = thermalInfo
+        let cpuColor = NotchPalette.loadColor(fraction: mon.cpu / 100)
+        let ramFrac = mon.ramUsed / max(mon.ramTotal, 1)
+        let ramColor = NotchPalette.loadColor(fraction: ramFrac)
         return HStack(spacing: 8) {
             RingTile(
                 title: "CPU",
                 value: mon.cpu / 100,
                 text: String(format: "%.0f%%", mon.cpu),
                 detail: L("đang dùng", "used"),
-                colors: [Color.cyan, Color.blue]
+                colors: [cpuColor, cpuColor.opacity(0.68)]
             )
             RingTile(
                 title: "RAM",
-                value: mon.ramUsed / max(mon.ramTotal, 1),
+                value: ramFrac,
                 text: SystemMonitor.gb(mon.ramUsed),
                 detail: "/ \(SystemMonitor.gb(mon.ramTotal))G",
-                colors: [Color.purple, Color.pink]
+                colors: [ramColor, ramColor.opacity(0.68)]
             )
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 4) {
@@ -240,39 +243,39 @@ struct PowerSystemHubView: View {
                         .fixedSize()
                         .padding(.horizontal, 5.5)
                         .padding(.vertical, 2)
-                        .background(Capsule().fill(therm.1.opacity(0.2)))
+                        .background(Capsule().fill(therm.2))
                         .foregroundStyle(therm.1)
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Label(SystemMonitor.speed(mon.down), systemImage: "arrow.down.circle.fill")
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(Color.green)
+                        .foregroundStyle(Color.white.opacity(0.88))
                         .lineLimit(1)
                     Label(SystemMonitor.speed(mon.up), systemImage: "arrow.up.circle.fill")
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(Color.blue)
+                        .foregroundStyle(NotchPalette.textSecondary)
                         .lineLimit(1)
                 }
                 .monospacedDigit()
                 Sparkline(values: mon.cpuHistory, maxValue: 100)
-                    .stroke(Color.cyan.opacity(0.7), lineWidth: 1.3)
+                    .stroke(NotchPalette.accent.opacity(0.80), lineWidth: 1.3)
                     .frame(height: 24)
                 Spacer(minLength: 0)
             }
             .padding(10)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.07)))
-            .hoverCard(tint: .blue)
+            .hoverCard()
         }
     }
 
-    private var thermalInfo: (String, Color) {
+    private var thermalInfo: (String, Color, Color) {
         switch mon.thermal {
-        case .nominal: return (L("Mát", "Normal"), .green)
-        case .fair: return (L("Ấm", "Warm"), .yellow)
-        case .serious: return (L("Nóng", "Hot"), .orange)
-        case .critical: return (L("Quá nóng", "Critical"), .red)
-        @unknown default: return ("--", .gray)
+        case .nominal: return (L("Mát", "Normal"), NotchPalette.positive, NotchPalette.positive.opacity(0.18))
+        case .fair: return (L("Ấm", "Warm"), NotchPalette.warning, NotchPalette.warning.opacity(0.20))
+        case .serious: return (L("Nóng", "Hot"), NotchPalette.warning, NotchPalette.warning.opacity(0.24))
+        case .critical: return (L("Quá nóng", "Critical"), NotchPalette.destructive, NotchPalette.destructive.opacity(0.24))
+        @unknown default: return ("--", NotchPalette.textSecondary, Color.white.opacity(0.10))
         }
     }
 
@@ -308,7 +311,7 @@ struct PowerSystemHubView: View {
                                 HStack(spacing: 8) {
                                     Image(systemName: dev.resolvedSymbol)
                                         .font(.system(size: 13))
-                                        .foregroundStyle(dev.isConnected ? .cyan : .white.opacity(0.4))
+                                        .foregroundStyle(dev.isConnected ? NotchPalette.textPrimary : .white.opacity(0.38))
                                         .frame(width: 18)
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(dev.name).font(.system(size: 11.5, weight: .medium)).lineLimit(1)
@@ -324,7 +327,7 @@ struct PowerSystemHubView: View {
                                         Text("\(pct)%")
                                             .font(.system(size: 11, weight: .bold))
                                             .monospacedDigit()
-                                            .foregroundStyle(pct <= 20 ? .red : (pct <= 40 ? .orange : .green))
+                                            .foregroundStyle(NotchPalette.batteryColor(percent: pct, onNotch: true))
                                     } else {
                                         Text(dev.isConnected ? L("Kết nối", "On") : L("Ngắt", "Off"))
                                             .font(.system(size: 10))
@@ -380,7 +383,7 @@ struct PowerSystemHubView: View {
                                     Text(String(format: "%.0f%%", app.cpuPercent))
                                         .font(.system(size: 11, weight: .bold))
                                         .monospacedDigit()
-                                        .foregroundStyle(app.cpuPercent >= 50 ? .red : (app.cpuPercent >= 20 ? .orange : .cyan))
+                                        .foregroundStyle(app.cpuPercent >= 50 ? NotchPalette.destructive : (app.cpuPercent >= 20 ? NotchPalette.warning : Color.white.opacity(0.82)))
                                 }
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)
@@ -427,7 +430,7 @@ struct PowerSystemHubView: View {
                 } label: {
                     Label(L("Biểu đồ lớn", "Expand"), systemImage: "arrow.up.left.and.arrow.down.right")
                 }
-                .buttonStyle(NotchButtonStyle(.tinted, tint: .cyan, size: .compact))
+                .buttonStyle(NotchButtonStyle(.tinted, tint: NotchPalette.accent, size: .compact))
             }
 
             notchChartCanvas
@@ -450,11 +453,11 @@ struct PowerSystemHubView: View {
                 Chart(samples) { s in
                     AreaMark(x: .value("T", s.timestamp), y: .value("%", s.percentage))
                         .interpolationMethod(.monotone)
-                        .foregroundStyle(LinearGradient(colors: [.green.opacity(0.35), .green.opacity(0.02)], startPoint: .top, endPoint: .bottom))
+                        .foregroundStyle(LinearGradient(colors: [NotchPalette.positive.opacity(0.30), NotchPalette.positive.opacity(0.02)], startPoint: .top, endPoint: .bottom))
                     LineMark(x: .value("T", s.timestamp), y: .value("%", s.percentage))
                         .interpolationMethod(.monotone)
                         .lineStyle(StrokeStyle(lineWidth: 2))
-                        .foregroundStyle(.green)
+                        .foregroundStyle(NotchPalette.positive)
                 }
                 .chartYScale(domain: 0...100)
                 .chartXAxis(.automatic)
@@ -473,9 +476,9 @@ struct PowerSystemHubView: View {
                 Chart {
                     ForEach(days) { d in
                         BarMark(x: .value("Day", d.formattedDate), y: .value("Hours", d.batteryMinutes / 60.0))
-                            .foregroundStyle(.cyan)
+                            .foregroundStyle(NotchPalette.accent)
                         BarMark(x: .value("Day", d.formattedDate), y: .value("Hours", d.chargingMinutes / 60.0))
-                            .foregroundStyle(.green)
+                            .foregroundStyle(NotchPalette.positive)
                     }
                 }
                 .chartYAxis {
@@ -496,7 +499,7 @@ struct PowerSystemHubView: View {
                     let tempVal = settings.useFahrenheit ? (c * 9.0 / 5.0 + 32.0) : c
                     LineMark(x: .value("T", s.timestamp), y: .value(unit, tempVal))
                         .interpolationMethod(.catmullRom)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(NotchPalette.warning)
                 }
                 .chartYAxis {
                     AxisMarks { _ in
@@ -519,11 +522,16 @@ struct PowerSystemHubView: View {
     }
 
     private func batteryAccentColor(percentage: Int, state: ChargingState) -> Color {
-        if case .pausedChargeLimit = state { return .orange }
-        if state == .charging || state == .charged { return .green }
-        if percentage <= 10 { return .red }
-        if percentage <= 20 { return .orange }
-        return .green
+        let pausedLimit: Bool = {
+            if case .pausedChargeLimit = state { return true }
+            return false
+        }()
+        return NotchPalette.batteryColor(
+            percent: percentage,
+            charging: state == .charging || state == .charged,
+            pausedLimit: pausedLimit,
+            onNotch: true
+        )
     }
 }
 
@@ -608,11 +616,19 @@ struct BatteryHistoryDetailView: View {
                 .layoutPriority(1)
             }
 
+            let curBatColor = NotchPalette.batteryColor(
+                percent: power.battery.percentage,
+                charging: power.battery.isCharging || power.battery.isPluggedIn || power.battery.isFullyCharged,
+                pausedLimit: power.isPausedAtChargeLimit,
+                onNotch: false
+            )
+            let tempKpiColor: Color = (avgTempVal ?? 0) >= 38 ? NotchPalette.warning : .primary
+
             HStack(spacing: 10) {
-                kpiBox(L("Mức pin hiện tại", "Current"), "\(power.battery.percentage)%", .green)
-                kpiBox(L("Thấp / Cao nhất", "Min / Max"), (minPct != nil && maxPct != nil) ? "\(minPct!)% – \(maxPct!)%" : "--", .blue)
-                kpiBox(L("Nhiệt độ TB", "Avg Temp"), avgTempVal.map { formatTemp($0) } ?? "--", .orange)
-                kpiBox(L("Số mẫu đã ghi", "Samples"), "\(filtered.count)", .purple)
+                kpiBox(L("Mức pin hiện tại", "Current"), "\(power.battery.percentage)%", curBatColor)
+                kpiBox(L("Thấp / Cao nhất", "Min / Max"), (minPct != nil && maxPct != nil) ? "\(minPct!)% – \(maxPct!)%" : "--", .primary)
+                kpiBox(L("Nhiệt độ TB", "Avg Temp"), avgTempVal.map { formatTemp($0) } ?? "--", tempKpiColor)
+                kpiBox(L("Số mẫu đã ghi", "Samples"), "\(filtered.count)", .primary)
             }
 
             VStack(alignment: .leading, spacing: 6) {
@@ -626,11 +642,11 @@ struct BatteryHistoryDetailView: View {
                     Chart(filtered) { s in
                         AreaMark(x: .value("Time", s.timestamp), y: .value("Level", s.percentage))
                             .interpolationMethod(.monotone)
-                            .foregroundStyle(LinearGradient(colors: [.green.opacity(0.32), .clear], startPoint: .top, endPoint: .bottom))
+                            .foregroundStyle(LinearGradient(colors: [NotchPalette.positive.opacity(0.28), .clear], startPoint: .top, endPoint: .bottom))
                         LineMark(x: .value("Time", s.timestamp), y: .value("Level", s.percentage))
                             .interpolationMethod(.monotone)
                             .lineStyle(StrokeStyle(lineWidth: 2))
-                            .foregroundStyle(.green)
+                            .foregroundStyle(NotchPalette.positive)
                     }
                     .chartYScale(domain: 0...100)
                     .frame(minHeight: 140, maxHeight: .infinity)
@@ -651,8 +667,8 @@ struct BatteryHistoryDetailView: View {
                         }
                     }
                     .chartForegroundStyleScale([
-                        L("Dùng pin", "Battery"): Color.blue,
-                        L("Cắm sạc", "Plugged"): Color.green
+                        L("Dùng pin", "Battery"): NotchPalette.accent,
+                        L("Cắm sạc", "Plugged"): NotchPalette.positive
                     ])
                     .frame(minHeight: 125, maxHeight: .infinity)
                 }

@@ -453,7 +453,7 @@ struct DownloadCard: View {
                     Image(nsImage: icon).resizable().frame(width: 28, height: 28)
                     Text(title)
                         .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(Color.blue.opacity(0.95))
+                        .foregroundStyle(item.paused ? Color.white.opacity(0.65) : NotchPalette.info)
                         .lineLimit(1)
                     Spacer(minLength: 0)
                 }
@@ -472,8 +472,8 @@ struct DownloadCard: View {
             }
             .padding(10)
             .frame(width: w, height: h, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.blue.opacity(hovered ? 0.2 : 0.13)))
-            .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Color.blue.opacity(hovered ? 0.6 : 0.35), lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.white.opacity(hovered ? 0.14 : 0.08)))
+            .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Color.white.opacity(hovered ? 0.30 : 0.14), lineWidth: 1))
             .overlay(alignment: .topTrailing) {
                 if hovered {
                     HStack(spacing: 4) {
@@ -536,13 +536,13 @@ struct DownloadBar: View {
                 Capsule().fill(Color.white.opacity(0.14))
                 if let f = fraction {
                     Capsule()
-                        .fill(LinearGradient(colors: paused ? [.gray, .gray.opacity(0.7)] : [Color.blue, Color.cyan],
+                        .fill(LinearGradient(colors: paused ? [.gray, .gray.opacity(0.7)] : [NotchPalette.info, NotchPalette.info.opacity(0.75)],
                                              startPoint: .leading, endPoint: .trailing))
                         .frame(width: max(g.size.width * CGFloat(f), 5))
                         .animation(.easeOut(duration: 0.45), value: f)
                 } else {
                     Capsule()
-                        .fill(Color.blue)
+                        .fill(NotchPalette.info)
                         .frame(width: g.size.width * 0.3)
                         .offset(x: sweep ? g.size.width * 0.7 : 0)
                         .animation(paused ? nil : .easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: sweep)

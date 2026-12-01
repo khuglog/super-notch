@@ -11,7 +11,7 @@ Super Notch renders on two distinct macOS surfaces. Never mix visual tokens or i
 
 1. **Notch Dark Glass Surface** (Expanded Notch, Compact Notch, Transient Banner, Floating Pinned Panels, Big Board Library)
    - High-contrast dark backdrop (`Color.black` / ultra-thin dark material).
-   - White-alpha layers (`Color.white.opacity(...)`) + semantic tab `tint` accents.
+   - Minimalist monochrome white-alpha layers (`Color.white.opacity(...)`) + strict 5-role `NotchPalette` semantics.
    - Responsive spring hover & press physics (`HoverAnim.interactive`) with subtle rim highlights and soft glow.
    - Floating `HoverTag` pill tooltips on Notch chrome instead of delayed native `.help()` where sibling buttons already use `HoverTag`.
 
@@ -22,14 +22,33 @@ Super Notch renders on two distinct macOS surfaces. Never mix visual tokens or i
 
 ---
 
+## 1.5. Semantic Color System (`NotchPalette`)
+
+Color across Super Notch follows **Apple HIG (macOS Color, Dark Mode & App Accent Color)**, the **60-30-10 Proportion Rule**, and **WCAG AA/AAA dark-surface contrast**:
+
+| Proportion / Role | Notch Token | Window Token | Exact Permitted Meaning |
+| :--- | :--- | :--- | :--- |
+| **60% Base Canvas** | `#000000` hardware glass | `NSColor.windowBackgroundColor` | Primary notch/window backdrop for maximum focus. |
+| **30% Structural Chrome** | `NotchPalette.neutral` (`.white` + alpha) | `.primary`, `.secondary`, `.tertiary` | Card fills (`0.07`), inactive tabs/chips/rows, secondary glass pills, card header icons, labels, and calm toasts (`⌘X` Cut, Unplugged `> 20%`, Display OSD, Copy body text). |
+| **10% Interactive Accent** | `NotchPalette.accent` (`Color.accentColor`) | `Color.accentColor` | **One unified accent** across the whole app (adapts to macOS System Settings Accent Color): active tab pill, active sub-tabs, active chips, active list rows, Primary/Tinted CTAs, sliders, Window target slots, Download bar, Handoff/Continuity, Updates, Disk bar (`<= 88%`), CPU/RAM live load (`< 70%`). |
+| **Semantic Positive** | `NotchPalette.positive` (`#30D158`) | `NotchPalette.positive` | Active charging / plugged in / full battery, Battery Level & Plugged charts, Online network, Connected dot, Granted permission, Thermal Normal, Live PiP dot, confirmation checkmarks. |
+| **Semantic Warning** | `NotchPalette.warning` (`#FF9F0A`) | `NotchPalette.warning` | Low battery (`11–20%`), Paused charge limit, Thermal Warm/Hot, CPU/RAM `70–89%`, App CPU `20–49%`, Disk `> 88%`, Battery Temp chart, Old/Orphaned/System items, Active holds (Timer, Keep Awake, LPM, Keyboard Lock, Paste Stack, Recording Paused, Private Vault, Missing Permission, Hotkey conflict). |
+| **Semantic Destructive / Live** | `NotchPalette.destructive` (`#FF453A`) | `NotchPalette.destructive` | Live screen recording & Mic waveform, Critical battery (`<= 10%`), Thermal Critical, CPU/RAM `>= 90%`, App CPU `>= 50%`, Offline network, Destructive actions (Delete, Clear, Uninstall, Stop, Quit). |
+
+- **WCAG AAA Dark-Glass Legibility Rule**: On Notch dark-glass accent surfaces (`TabBar` selected pill, `NotchChipStyle` selected, `NotchButtonStyle(.tinted)`), labels stay crisp `.white` while the capsule fill (`accent.opacity(0.20–0.26)`) and rim (`accent.opacity(0.45–0.68)`) carry the Accent color so text never sinks into `#000000`.
+- **Unified Battery Color (`NotchPalette.batteryColor`)**: Paused Limit → `warning`, Charging/Plugged → `positive`, `<= 10%` → `destructive`, `<= 20%` → `warning`, `> 20%` discharging → neutral (`onNotch ? .white : .primary`).
+- **Explicit Data-Color Exceptions**: Color Picker & clipboard swatches, code syntax highlighting tokens, `DisplayTintPreset.swatchColor` preview dots, user-configurable `AlertColorPreset` & `powerAlertRow` accent, screenshot editor drawing ink swatches, app icons, and album artwork.
+
+---
+
 ## 2. The 5-Tier Button & Control Hierarchy
 
 Never hand-roll ad-hoc `Capsule().fill(...)` + `.buttonStyle(HoverPlain())` buttons. Choose the exact tier that matches the control's semantic weight:
 
 | Tier | Intent | Notch Surface | Native Window Surface | Rules |
 | :--- | :--- | :--- | :--- | :--- |
-| **1. Primary CTA** | Main action in a card, banner, or bar (max **1** per group) | `NotchButtonStyle(.primary, tint:)` / `PillButton(prominent: true)` / `NotchPillMenu(prominent: true)` | `.glassButton(prominent: true)` | Solid accent fill, bright rim, soft colored glow on hover, white label. |
-| **2. Tinted (Soft Accent)** | Secondary important action tied to tab/feature color (`Edit Latest`, `Expand Chart`, `Top Up`) | `NotchButtonStyle(.tinted, tint:)` / `NotchPillMenu(tier: .tinted, tint:)` | `WindowChipStyle(selected: true, tint:)` | Translucent `tint.opacity(0.18 → 0.28)` fill, `tint` border & text. |
+| **1. Primary CTA** | Main action in a card, banner, or bar (max **1** per group) | `NotchButtonStyle(.primary, tint:)` / `PillButton(prominent: true)` / `NotchPillMenu(prominent: true)` | `.glassButton(prominent: true)` | Unified `NotchPalette.accent` fill (or explicit semantic `tint`), bright rim, hover glow, white label. |
+| **2. Tinted (Soft Accent)** | Secondary important action (`Edit Latest`, `Expand Chart`, `Top Up`) | `NotchButtonStyle(.tinted, tint:)` / `NotchPillMenu(tier: .tinted, tint:)` | `WindowChipStyle(selected: true, tint:)` | Translucent `accent.opacity(0.20 → 0.34)` fill, `accent` border, crisp `.white` label on default/accent tint (or explicit semantic `tint` foreground). |
 | **3. Secondary (Neutral Glass)** | Standard neutral action (`Reset`, `Cancel`, `Open`, `Copy`) | `NotchButtonStyle(.secondary)` / `PillButton()` / `NotchPillMenu()` | `.glassButton()` | Translucent white/primary glass, subtle hairline border, no loud color. |
 | **4. Destructive** | Irreversible / stop / delete actions (`Delete`, `Stop Recording`, `Clear`) | `NotchButtonStyle(.destructive)` (soft red) or `.destructivePrimary` (solid red, e.g. Stop) | `.glassButton(prominent: ..., destructive: true)` / `WindowIconButtonStyle(destructive: true)` | Soft red glass by default; solid red only for active Stop/Confirm alerts. |
 | **5. Subtle (Chips, Icons, Rows)** | **5a** Toggle/filter/preset chips<br>**5b** Notch header chrome<br>**5c** Mini icon buttons (incl. floating overlays)<br>**5d** Selectable list rows | **5a** `NotchChipStyle(selected:tint:size:fixedWidth:)`<br>**5b** `NotchIconButton` / `NotchIconMenu`<br>**5c** `NotchMiniIconButton(tint:prominent:overlay:)`<br>**5d** `NotchRowButtonStyle(selected:tint:)` | **5a** `WindowChipStyle(selected:tint:compact:)`<br>**5c** `WindowIconButtonStyle` / `WindowSelectableIconStyle`<br>**5d** `WindowRowButtonStyle` | Always preserve `.onDisappear { hovered = false }` and `.contentShape(...)`. |

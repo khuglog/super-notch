@@ -729,7 +729,7 @@ final class DisplayManager: ObservableObject {
                     title: displays[idx].name,
                     valueText: "\(Int((clamped * 100).rounded()))%",
                     fraction: clamped,
-                    tintHex: "#FACC15"
+                    tintHex: "#FFFFFF"
                 ),
                 seconds: 1.8
             )

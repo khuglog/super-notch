@@ -915,7 +915,7 @@ struct ScrollingCaptureHUDView: View {
                 } else {
                     Image(systemName: "arrow.up.and.down.text.horizontal")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(Tab.capture.tint)
+                        .foregroundStyle(NotchPalette.textPrimary)
                 }
             }
             .frame(width: 40, height: 54)
@@ -925,7 +925,7 @@ struct ScrollingCaptureHUDView: View {
                 HStack(spacing: 6) {
                     Text(L("Chụp cuộn", "Scrolling"))
                         .font(.system(size: 12.5, weight: .bold))
-                        .foregroundStyle(Tab.capture.tint)
+                        .foregroundStyle(NotchPalette.textPrimary)
                         .lineLimit(1)
                     Text("\(controller.stitchedWidthPx) × \(controller.stitchedHeightPx) px · \(controller.segmentCount)")
                         .font(.system(size: 11, weight: .semibold))
@@ -946,12 +946,12 @@ struct ScrollingCaptureHUDView: View {
                 Button(controller.isAutoScrolling ? L("Dừng", "Stop") : L("Tự cuộn", "Auto-Scroll")) {
                     controller.toggleAutoScroll()
                 }
-                .buttonStyle(PillButton(prominent: controller.isAutoScrolling, tint: .cyan, compact: true))
+                .buttonStyle(PillButton(prominent: controller.isAutoScrolling, tint: controller.isAutoScrolling ? NotchPalette.warning : nil, compact: true))
 
                 Button(L("Xong", "Done")) {
                     controller.finish()
                 }
-                .buttonStyle(PillButton(prominent: true, tint: Tab.capture.tint, compact: true))
+                .buttonStyle(PillButton(prominent: true, compact: true))
 
                 Button {
                     controller.cancel()

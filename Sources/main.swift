@@ -157,22 +157,9 @@ enum Tab: String, CaseIterable, Identifiable {
         case .cleaner: return L("Dọn dẹp", "Cleaner")
         }
     }
-    /// Màu riêng của từng mục: chỉ tô cho icon mục đang chọn / đang rê chuột, các mục còn lại giữ màu trắng.
-    var tint: Color {
-        switch self {
-        case .media: return Color(red: 1.0, green: 0.36, blue: 0.5)
-        case .shelf: return Color(red: 0.35, green: 0.65, blue: 1.0)
-        case .clipboard: return Color(red: 0.35, green: 0.85, blue: 0.5)
-        case .capture: return Color(red: 1.0, green: 0.42, blue: 0.38)
-        case .notes: return Color(red: 1.0, green: 0.82, blue: 0.3)
-        case .translate: return Color(red: 0.4, green: 0.8, blue: 1.0)
-        case .timer: return Color(red: 1.0, green: 0.62, blue: 0.25)
-        case .windows: return Color(red: 0.56, green: 0.52, blue: 1.0)
-        case .display: return Color(red: 0.72, green: 0.55, blue: 1.0)
-        case .system: return Color(red: 0.3, green: 0.85, blue: 0.85)
-        case .cleaner: return Color(red: 0.32, green: 0.86, blue: 0.72)
-        }
-    }
+    /// Một màu nhấn tương tác duy nhất theo Apple HIG macOS (`Color.accentColor`),
+    /// màu trạng thái chỉ dùng đúng 3 mức Positive / Warning / Destructive.
+    var tint: Color { NotchPalette.accent }
     var symbol: String {
         switch self {
         case .media: return "music.note"
@@ -221,6 +208,7 @@ enum Transient: Equatable {
     case unplugged(percent: Int)
     case powerAlert(ActiveAlertPresentation)
     case copied(ClipItem, stackIndex: Int?)
+    case fileCut(count: Int, firstName: String?)
     case handoffSyncing(deviceName: String?, deviceKind: HandoffDeviceKind)
     case handoffDevice(HandoffDeviceEvent)
     case handoffActivity(HandoffAppActivity)
@@ -572,6 +560,17 @@ final class NotchModel: ObservableObject {
         }
         bannerHover = false
         showTransient(.copied(item, stackIndex: stack?.count), seconds: item.isHandoff ? 3.2 : 2.6, persistent: false)
+    }
+
+    func showFileCutToast(urls: [URL]) {
+        guard Prefs.notchNotificationsEnabled, Prefs.showCopyToast, !hidden, !fullscreenHidden, !expanded, keyboardLockUntil == nil else { return }
+        if transientPersistent { return }
+        switch transient {
+        case .screenshot, .recording, .permissionRequired, .appLeftovers, .updateAvailable: return
+        default: break
+        }
+        bannerHover = false
+        showTransient(.fileCut(count: urls.count, firstName: urls.first?.lastPathComponent), seconds: 2.2, persistent: false)
     }
 
     func showHandoffSyncingToast(deviceName: String?, deviceKind: HandoffDeviceKind) {
@@ -1156,30 +1155,30 @@ struct CompactView: View {
                 Text(L("Chụp cuộn", "Scrolling"))
             }
             .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(Tab.capture.tint)
+            .foregroundStyle(NotchPalette.textPrimary)
         } else if capture.countdownRemaining > 0 {
             HStack(spacing: 5) {
                 Image(systemName: "camera.viewfinder")
                 Text(L("Chụp ảnh", "Capture"))
             }
             .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(Tab.capture.tint)
+            .foregroundStyle(NotchPalette.textPrimary)
         } else if recorder.countdownRemaining > 0 {
             HStack(spacing: 5) {
                 Image(systemName: "record.circle")
                 Text(L("Quay MH", "Record"))
             }
             .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(.red)
+            .foregroundStyle(NotchPalette.destructive)
         } else if recorder.isActive {
             HStack(spacing: 6) {
                 Image(systemName: recorder.isPaused ? "pause.circle.fill" : "record.circle.fill")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(recorder.isPaused ? Color.orange : Color.red)
+                    .foregroundStyle(recorder.isPaused ? NotchPalette.warning : NotchPalette.destructive)
                 Text(formatClock(recorder.elapsedSeconds))
                     .font(.system(size: 12, weight: .semibold))
                     .monospacedDigit()
-                    .foregroundStyle(recorder.isPaused ? .orange : .white)
+                    .foregroundStyle(recorder.isPaused ? NotchPalette.warning : NotchPalette.textPrimary)
             }
         } else if m.stack != nil {
             HStack(spacing: 5) {
@@ -1187,24 +1186,24 @@ struct CompactView: View {
                 Text(L("Copy liên tục", "Paste Stack"))
             }
             .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(Color.orange)
+            .foregroundStyle(NotchPalette.warning)
         } else if let r = m.recording {
             RecordingBadge(info: r)
         } else if m.timerCompact {
             HStack(spacing: 5) {
                 Image(systemName: m.timer.mode == .countdown ? "timer" : "stopwatch")
-                    .foregroundStyle(Color.orange)
+                    .foregroundStyle(NotchPalette.warning)
                 TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
                     Text(formatClock(m.timer.display(at: ctx.date)))
                         .monospacedDigit()
-                        .foregroundStyle(Color.orange)
+                        .foregroundStyle(NotchPalette.warning)
                 }
             }
             .font(.system(size: 12, weight: .semibold))
         } else if let d = m.downloads {
             HStack(spacing: 5) {
                 Image(systemName: d.copying ? "doc.on.doc.fill" : "arrow.down.circle.fill")
-                    .foregroundStyle(Color.blue)
+                    .foregroundStyle(NotchPalette.info)
                 Text(d.fraction.map { "\(Int($0 * 100))%" } ?? (d.count > 1 ? L("\(d.count) file", "\(d.count) files") : L("Đang tải", "Downloading")))
                     .monospacedDigit()
             }
@@ -1215,9 +1214,9 @@ struct CompactView: View {
         } else if m.keepAwakeCompact {
             HStack(spacing: 5) {
                 Image(systemName: "cup.and.saucer.fill")
-                    .foregroundStyle(Color.orange)
+                    .foregroundStyle(NotchPalette.warning)
                 Text(L("Thức", "Awake"))
-                    .foregroundStyle(Color.orange)
+                    .foregroundStyle(NotchPalette.warning)
             }
             .font(.system(size: 12, weight: .semibold))
         }
@@ -1230,19 +1229,19 @@ struct CompactView: View {
             Text("\(scroller.stitchedHeightPx)px")
                 .font(.system(size: 12, weight: .bold, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(Tab.capture.tint)
+                .foregroundStyle(NotchPalette.textPrimary)
                 .contentTransition(.numericText())
         } else if capture.countdownRemaining > 0 {
             Text("\(capture.countdownRemaining)s")
                 .font(.system(size: 13, weight: .bold, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(Tab.capture.tint)
+                .foregroundStyle(NotchPalette.textPrimary)
                 .contentTransition(.numericText())
         } else if recorder.countdownRemaining > 0 {
             Text("\(recorder.countdownRemaining)s")
                 .font(.system(size: 13, weight: .bold, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(.red)
+                .foregroundStyle(NotchPalette.destructive)
                 .contentTransition(.numericText())
         } else if recorder.isActive {
             HStack(spacing: 5) {
@@ -1250,8 +1249,8 @@ struct CompactView: View {
                     symbol: recorder.isPaused ? "play.fill" : "pause.fill",
                     size: 22,
                     iconSize: 9.5,
-                    foreground: recorder.isPaused ? Color.green : Color.white,
-                    tint: recorder.isPaused ? .green : nil,
+                    foreground: recorder.isPaused ? NotchPalette.positive : NotchPalette.textPrimary,
+                    tint: recorder.isPaused ? NotchPalette.positive : nil,
                     fillOpacity: 0.16,
                     help: recorder.isPaused ? L("Tiếp tục quay", "Resume recording") : L("Tạm dừng quay", "Pause recording")
                 ) {
@@ -1263,7 +1262,7 @@ struct CompactView: View {
                     size: 22,
                     iconSize: 9.5,
                     foreground: .white,
-                    tint: .red,
+                    tint: NotchPalette.destructive,
                     prominent: true,
                     help: L("Dừng quay (⌃⇧R)", "Stop recording (⌃⇧R)")
                 ) {
@@ -1274,7 +1273,7 @@ struct CompactView: View {
             Text(s.isEmpty ? "0" : "\(m.stackPasted)/\(s.count)")
                 .font(.system(size: 12, weight: .semibold))
                 .monospacedDigit()
-                .foregroundStyle(Color.orange)
+                .foregroundStyle(NotchPalette.warning)
                 .contentTransition(.numericText())
                 .animation(.spring(response: 0.3), value: m.stackPasted)
                 .animation(.spring(response: 0.3), value: s.count)
@@ -1288,7 +1287,7 @@ struct CompactView: View {
                         Circle().stroke(Color.white.opacity(0.18), lineWidth: 2.5)
                         Circle()
                             .trim(from: 0, to: CGFloat(m.timer.display(at: ctx.date) / total))
-                            .stroke(Color.orange, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                            .stroke(NotchPalette.warning, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                             .rotationEffect(.degrees(-90))
                     }
                     .frame(width: 16, height: 16)
@@ -1311,7 +1310,7 @@ struct CompactView: View {
                 if m.keepAwakeCompact {
                     Image(systemName: "cup.and.saucer.fill")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color.orange)
+                        .foregroundStyle(NotchPalette.warning)
                 }
                 MusicBars().frame(width: 18, height: 18)
             }
@@ -1321,12 +1320,12 @@ struct CompactView: View {
                     Text(formatClock(endsAt.timeIntervalSince(ctx.date)))
                         .font(.system(size: 12, weight: .semibold))
                         .monospacedDigit()
-                        .foregroundStyle(Color.orange)
+                        .foregroundStyle(NotchPalette.warning)
                 }
             } else {
                 Text("∞")
                     .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(Color.orange)
+                    .foregroundStyle(NotchPalette.warning)
             }
         }
     }
@@ -1335,7 +1334,7 @@ struct CompactView: View {
     private func compactTransientLeading(_ t: Transient) -> some View {
         switch t {
         case .copied(let item, let stackIndex):
-            let accent: Color = stackIndex != nil ? .orange : (item.isHandoff ? HandoffCenter.accentColor : Color(red: 0.35, green: 0.9, blue: 0.5))
+            let accent: Color = stackIndex != nil ? NotchPalette.warning : (item.isHandoff ? NotchPalette.info : NotchPalette.textPrimary)
             let labelText: String = {
                 if let stackIndex { return L("Copy #\(stackIndex)", "Stack #\(stackIndex)") }
                 if item.isHandoff { return "Handoff" }
@@ -1348,15 +1347,25 @@ struct CompactView: View {
                     .monospacedDigit()
                     .foregroundStyle(accent)
             }
+        case .fileCut(let count, _):
+            HStack(spacing: 5) {
+                Image(systemName: "scissors")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(NotchPalette.textPrimary)
+                Text(count == 1 ? L("Đã cắt", "Cut") : L("Đã cắt \(count) mục", "Cut \(count)"))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(NotchPalette.textPrimary)
+            }
         case .charging(_, _, let adapterWatts, _):
             HStack(spacing: 4) {
                 Image(systemName: "bolt.fill")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(Color.green)
+                    .foregroundStyle(NotchPalette.positive)
                 Text(adapterWatts.flatMap { $0 > 0 ? L("Sạc \($0)W", "\($0)W") : nil } ?? L("Đang sạc", "Charging"))
                     .font(.system(size: 11.5, weight: .semibold))
                     .monospacedDigit()
-                    .foregroundStyle(Color.green)
+                    .foregroundStyle(NotchPalette.positive)
             }
         case .unplugged:
             HStack(spacing: 4) {
@@ -1371,17 +1380,16 @@ struct CompactView: View {
             HStack(spacing: 5) {
                 Image(systemName: dev.resolvedSymbol)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.cyan)
+                    .foregroundStyle(NotchPalette.textPrimary)
                 Text(dev.name)
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(NotchPalette.textPrimary)
             }
-        case .displayOSD(let symbol, let title, _, _, let tintHex):
-            let tint = Color(hex: tintHex)
+        case .displayOSD(let symbol, let title, _, _, _):
             HStack(spacing: 5) {
                 Image(systemName: symbol)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(tint)
+                    .foregroundStyle(NotchPalette.textPrimary)
                 Text(title)
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.92))
@@ -1400,7 +1408,7 @@ struct CompactView: View {
             HStack(spacing: 5) {
                 Image(systemName: "wifi.slash")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.red)
+                    .foregroundStyle(NotchPalette.destructive)
                 Text("Wi-Fi")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.85))
@@ -1409,7 +1417,7 @@ struct CompactView: View {
             HStack(spacing: 5) {
                 Image(systemName: "wifi")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.green)
+                    .foregroundStyle(NotchPalette.positive)
                 Text("Wi-Fi")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.85))
@@ -1418,17 +1426,16 @@ struct CompactView: View {
             HStack(spacing: 5) {
                 Image(systemName: deviceKind.copySymbol)
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(HandoffCenter.accentColor)
+                    .foregroundStyle(NotchPalette.info)
                 Text(deviceName ?? "Handoff")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.white)
             }
         case .handoffDevice(let event):
-            let tint = Color(hex: event.tintHex)
             HStack(spacing: 5) {
                 Image(systemName: event.symbol)
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(tint)
+                    .foregroundStyle(NotchPalette.info)
                 Text(event.title)
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.white)
@@ -1437,10 +1444,10 @@ struct CompactView: View {
             HStack(spacing: 5) {
                 Image(systemName: "bell.and.waves.left.and.right.fill")
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(Color.orange)
+                    .foregroundStyle(NotchPalette.warning)
                 Text(L("Hết giờ", "Time's up"))
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(Color.orange)
+                    .foregroundStyle(NotchPalette.warning)
             }
         case .message(let symbol, let title, _):
             HStack(spacing: 5) {
@@ -1460,68 +1467,84 @@ struct CompactView: View {
     private func compactTransientTrailing(_ t: Transient) -> some View {
         switch t {
         case .copied(let item, let stackIndex):
-            let accent: Color = stackIndex != nil ? .orange : (item.isHandoff ? HandoffCenter.accentColor : Color(red: 0.35, green: 0.9, blue: 0.5))
+            let badgeColor: Color = stackIndex != nil ? NotchPalette.warning : (item.isHandoff ? NotchPalette.info : NotchPalette.positive)
             HStack(spacing: 5) {
                 Text(compactCopyPreview(item))
                     .font(.system(size: 11, weight: .medium, design: item.category == .code || item.category == .color ? .monospaced : .default))
-                    .foregroundStyle(.white.opacity(0.75))
+                    .foregroundStyle(NotchPalette.textSecondary)
                 Image(systemName: stackIndex != nil ? "square.stack.3d.up.fill" : (item.isHandoff ? item.handoffDeviceSymbol : "checkmark.circle.fill"))
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(accent)
+                    .foregroundStyle(badgeColor)
+            }
+        case .fileCut(let count, let firstName):
+            if count == 1, let firstName, !firstName.isEmpty {
+                HStack(spacing: 5) {
+                    Text(firstName)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(NotchPalette.textSecondary)
+                        .truncationMode(.middle)
+                    Text("⌘V")
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(NotchPalette.textPrimary)
+                }
+            } else {
+                Text(L("⌘V để chuyển", "⌘V to move"))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(NotchPalette.textSecondary)
             }
         case .charging(let percent, _, _, _):
             HStack(spacing: 4) {
                 Text("\(percent)%")
                     .font(.system(size: 12, weight: .bold, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(Color.green)
+                    .foregroundStyle(NotchPalette.positive)
                 Image(systemName: "battery.100percent.bolt")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.green)
+                    .foregroundStyle(NotchPalette.positive)
             }
         case .unplugged(let percent):
             Text("\(percent)%")
                 .font(.system(size: 12, weight: .bold, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(percent <= 20 ? Color.red : Color.white)
+                .foregroundStyle(NotchPalette.batteryColor(percent: percent, onNotch: true))
         case .bluetooth(let dev):
             if let pct = dev.displayPercentage {
+                let batColor = NotchPalette.batteryColor(percent: pct, onNotch: true)
                 HStack(spacing: 4) {
                     Image(systemName: pct <= 20 ? "battery.25percent" : (pct <= 60 ? "battery.50percent" : "battery.100percent"))
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(pct <= 20 ? Color.red : (pct <= 40 ? Color.orange : Color.green))
+                        .foregroundStyle(batColor)
                     Text("\(pct)%")
                         .font(.system(size: 11.5, weight: .bold, design: .rounded))
                         .monospacedDigit()
-                        .foregroundStyle(pct <= 20 ? Color.red : (pct <= 40 ? Color.orange : Color.green))
+                        .foregroundStyle(batColor)
                 }
             } else {
                 HStack(spacing: 4) {
-                    Circle().fill(Color.green).frame(width: 6, height: 6)
+                    Circle().fill(NotchPalette.positive).frame(width: 6, height: 6)
                     Text(L("Kết nối", "Connected"))
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color.green)
+                        .foregroundStyle(NotchPalette.positive)
                 }
             }
-        case .displayOSD(_, _, let valueText, let fraction, let tintHex):
-            let tint = Color(hex: tintHex)
+        case .displayOSD(_, _, let valueText, let fraction, _):
             HStack(spacing: 5) {
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.white.opacity(0.18))
-                    Capsule().fill(tint)
+                    Capsule().fill(NotchPalette.textPrimary)
                         .frame(width: max(4, 44 * CGFloat(min(max(fraction, 0), 1))))
                 }
                 .frame(width: 44, height: 5)
                 Text(valueText)
                     .font(.system(size: 11, weight: .bold, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(tint)
+                    .foregroundStyle(NotchPalette.textPrimary)
             }
         case .colorPicked:
             HStack(spacing: 4) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(Color.green)
+                    .foregroundStyle(NotchPalette.positive)
                 Text(L("Đã chép", "Copied"))
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.white.opacity(0.78))
@@ -1529,34 +1552,33 @@ struct CompactView: View {
         case .offline:
             Text(L("Mất mạng", "Offline"))
                 .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(Color.red)
+                .foregroundStyle(NotchPalette.destructive)
         case .online:
             Text(L("Có mạng", "Online"))
                 .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(Color.green)
+                .foregroundStyle(NotchPalette.positive)
         case .handoffSyncing:
             HStack(spacing: 5) {
                 ProgressView()
                     .controlSize(.mini)
                     .scaleEffect(0.75)
-                    .tint(HandoffCenter.accentColor)
+                    .tint(NotchPalette.info)
                 Text(L("Đồng bộ", "Syncing"))
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(HandoffCenter.accentColor)
+                    .foregroundStyle(NotchPalette.info)
             }
-        case .handoffDevice(let event):
-            let tint = Color(hex: event.tintHex)
+        case .handoffDevice:
             HStack(spacing: 4) {
-                Circle().fill(tint).frame(width: 6, height: 6)
+                Circle().fill(NotchPalette.info).frame(width: 6, height: 6)
                 Text("Handoff")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(tint)
+                    .foregroundStyle(NotchPalette.info)
             }
         case .timerDone(let minutes):
             Text(minutes > 0 ? L("\(minutes) phút", "\(minutes)m") : L("Xong", "Done"))
                 .font(.system(size: 11.5, weight: .bold))
                 .monospacedDigit()
-                .foregroundStyle(Color.orange)
+                .foregroundStyle(NotchPalette.warning)
         case .message(_, _, let detail):
             Text(detail.isEmpty ? "✓" : detail)
                 .font(.system(size: 11, weight: .medium))
@@ -1578,7 +1600,7 @@ struct CompactView: View {
         case .files:
             Image(systemName: "doc.fill")
                 .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(.blue)
+                .foregroundStyle(NotchPalette.textPrimary)
         case .text(let s):
             if item.category == .color, let c = ClipParse.color(s) {
                 RoundedRectangle(cornerRadius: 3.5, style: .continuous)
@@ -1669,7 +1691,7 @@ struct ArtworkView: View {
                 Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
             } else {
                 ZStack {
-                    LinearGradient(colors: [Color(red: 1, green: 0.7, blue: 0.28), Color(red: 1, green: 0.31, blue: 0.55)],
+                    LinearGradient(colors: [Color.white.opacity(0.14), Color.white.opacity(0.06)],
                                    startPoint: .topLeading, endPoint: .bottomTrailing)
                     Image(systemName: "music.note").font(.system(size: size * 0.45, weight: .semibold)).foregroundStyle(.white)
                 }
@@ -1770,6 +1792,11 @@ struct BannerView: View {
                 powerAlertRow(alert)
             case .copied(let item, let stackIndex):
                 copiedRow(item: item, stackIndex: stackIndex)
+            case .fileCut(let count, let firstName):
+                let cutTitle = (count == 1 && !(firstName ?? "").isEmpty)
+                    ? L("Đã cắt: \(firstName!)", "Cut: \(firstName!)")
+                    : L("Đã cắt \(count) mục", "Cut \(count) item(s)")
+                simpleRow(symbol: "scissors", tint: NotchPalette.textPrimary, title: cutTitle, detail: L("Bấm ⌘V ở thư mục đích để di chuyển", "Press ⌘V in destination folder to move"))
             case .handoffSyncing(let deviceName, let deviceKind):
                 handoffSyncingRow(deviceName: deviceName, deviceKind: deviceKind)
             case .handoffDevice(let event):
@@ -1886,8 +1913,8 @@ struct BannerView: View {
     }
 
     func copiedRow(item: ClipItem, stackIndex: Int?) -> some View {
-        let handoffAccent = HandoffCenter.accentColor
-        let accent: Color = stackIndex != nil ? .orange : (item.isHandoff ? handoffAccent : Color(red: 0.35, green: 0.9, blue: 0.5))
+        let headerAccent: Color = stackIndex != nil ? NotchPalette.warning : (item.isHandoff ? NotchPalette.info : NotchPalette.textSecondary)
+        let badgeAccent: Color = stackIndex != nil ? NotchPalette.warning : (item.isHandoff ? NotchPalette.info : NotchPalette.positive)
         let _ = m.copyPinTick
         let pinned = ClipboardWatcher.shared?.isPinned(item) ?? false
         let headerTitle: String = {
@@ -1911,14 +1938,14 @@ struct BannerView: View {
                     if item.isHandoff {
                         Image(systemName: item.handoffSymbol)
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(accent)
+                            .foregroundStyle(headerAccent)
                     } else if let icon = AppIcons.icon(item.sourceID) {
                         Image(nsImage: icon).resizable().frame(width: 14, height: 14)
                     }
                     Text(headerTitle)
                         .font(.system(size: 11, weight: .semibold))
                         .monospacedDigit()
-                        .foregroundStyle(accent)
+                        .foregroundStyle(headerAccent)
                         .lineLimit(1)
                 }
                 copiedPreviewText(item: item)
@@ -1940,7 +1967,7 @@ struct BannerView: View {
                             m.translateCopied(item)
                         }
                     }
-                    bannerAction("trash", L("Xoá", "Delete")) {
+                    bannerAction("trash", L("Xoá", "Delete"), tier: .destructive) {
                         m.deleteCopied(item)
                     }
                 }
@@ -1949,13 +1976,13 @@ struct BannerView: View {
             } else if item.isHandoff && stackIndex == nil {
                 Image(systemName: item.handoffDeviceSymbol)
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(accent)
+                    .foregroundStyle(badgeAccent)
                     .frame(width: 32, height: 32)
-                    .background(Circle().fill(accent.opacity(0.18)))
+                    .background(Circle().fill(badgeAccent.opacity(0.18)))
             } else {
                 Image(systemName: stackIndex != nil ? "square.stack.3d.up.fill" : "checkmark.circle.fill")
                     .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(accent)
+                    .foregroundStyle(badgeAccent)
             }
         }
         .padding(.horizontal, 20)
@@ -1964,7 +1991,7 @@ struct BannerView: View {
     }
 
     func handoffSyncingRow(deviceName: String?, deviceKind: HandoffDeviceKind) -> some View {
-        let tint = HandoffCenter.accentColor
+        let tint = NotchPalette.info
         let detail = deviceName.map {
             L("Đang đồng bộ bộ nhớ tạm từ \($0)", "Syncing clipboard from \($0)")
         } ?? L("Đang đồng bộ từ \(deviceKind.displayLabel)", "Syncing from \(deviceKind.displayLabel)")
@@ -1996,7 +2023,7 @@ struct BannerView: View {
     }
 
     func handoffDeviceRow(_ event: HandoffDeviceEvent) -> some View {
-        let tint = Color(hex: event.tintHex)
+        let tint = NotchPalette.info
         return HStack(spacing: 12) {
             ZStack {
                 Circle().fill(tint.opacity(0.18)).frame(width: 40, height: 40)
@@ -2022,7 +2049,7 @@ struct BannerView: View {
     }
 
     func handoffActivityRow(_ activity: HandoffAppActivity) -> some View {
-        let tint = HandoffCenter.accentColor
+        let tint = NotchPalette.info
         let detail = activity.deviceName.map {
             L("Đang mở trên \($0)", "Active on \($0)")
         } ?? L("Đang mở trên \(activity.deviceKind.displayLabel)", "Active on \(activity.deviceKind.displayLabel)")
@@ -2073,8 +2100,8 @@ struct BannerView: View {
                 .frame(width: 40, height: 40).clipShape(RoundedRectangle(cornerRadius: 8))
         case .files:
             ZStack {
-                RoundedRectangle(cornerRadius: 10).fill(Color.blue.opacity(0.2)).frame(width: 40, height: 40)
-                Image(systemName: "doc.fill").font(.system(size: 18)).foregroundStyle(.blue)
+                RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.10)).frame(width: 40, height: 40)
+                Image(systemName: "doc.fill").font(.system(size: 18)).foregroundStyle(.white.opacity(0.9))
             }
         case .text(let s):
             if item.category == .color, let c = ClipParse.color(s) {
@@ -2118,7 +2145,7 @@ struct BannerView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(L("Đã chụp ảnh", "Captured"))
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Tab.capture.tint)
+                    .foregroundStyle(NotchPalette.textPrimary)
                     .lineLimit(1)
                 Text("\(Int(shot.pixelSize.width)) × \(Int(shot.pixelSize.height))")
                     .font(.system(size: 10.5))
@@ -2181,7 +2208,7 @@ struct BannerView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(L("Đã quay xong", "Recorded"))
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.red)
+                    .foregroundStyle(NotchPalette.textPrimary)
                     .lineLimit(1)
                 Text("\(video.formattedDuration) · \(Int(video.pixelSize.width))×\(Int(video.pixelSize.height)) · \(video.formattedFileSize)")
                     .font(.system(size: 10.5))
@@ -2278,13 +2305,12 @@ struct BannerView: View {
     }
 
     func appLeftoversRow(_ note: AppLeftoverNotification) -> some View {
-        let tint = Tab.cleaner.tint
-        return HStack(spacing: 12) {
+        HStack(spacing: 12) {
             Image(systemName: "shippingbox.and.arrow.backward.fill")
                 .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(tint)
+                .foregroundStyle(NotchPalette.textPrimary)
                 .frame(width: 34, height: 34)
-                .background(Circle().fill(tint.opacity(0.18)))
+                .background(Circle().fill(Color.white.opacity(0.12)))
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(L("Đã xoá \(note.appName)", "App Moved to Trash: \(note.appName)"))
@@ -2311,7 +2337,7 @@ struct BannerView: View {
                 Button(L("Dọn thừa", "Clean")) {
                     CleanerManager.shared.cleanAppLeftoverNotification(note)
                 }
-                .buttonStyle(PillButton(prominent: true, tint: tint, compact: true))
+                .buttonStyle(PillButton(prominent: true, compact: true))
 
                 bannerDismissButton()
             }
@@ -2326,9 +2352,9 @@ struct BannerView: View {
         HStack(spacing: 12) {
             Image(systemName: "arrow.down.circle.fill")
                 .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(Color.blue)
+                .foregroundStyle(NotchPalette.info)
                 .frame(width: 34, height: 34)
-                .background(Circle().fill(Color.blue.opacity(0.18)))
+                .background(Circle().fill(NotchPalette.info.opacity(0.18)))
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(L("Có bản cập nhật mới v\(rel.version)", "Super Notch v\(rel.version) Available"))
@@ -2359,13 +2385,13 @@ struct BannerView: View {
                         AppDelegate.shared?.updatePanel.show(attention: true)
                         AppDelegate.shared?.updater.install(rel)
                     }
-                    .buttonStyle(PillButton(prominent: true, tint: .blue, compact: true))
+                    .buttonStyle(PillButton(prominent: true, tint: NotchPalette.info, compact: true))
                 } else {
                     Button(L("Tải về", "Download")) {
                         m.dismissTransient()
                         NSWorkspace.shared.open(rel.directDownloadURL)
                     }
-                    .buttonStyle(PillButton(prominent: true, tint: .blue, compact: true))
+                    .buttonStyle(PillButton(prominent: true, tint: NotchPalette.info, compact: true))
                 }
 
                 bannerDismissButton()
@@ -2401,13 +2427,12 @@ struct BannerView: View {
     }
 
     private func displayOSDRow(symbol: String, title: String, valueText: String, fraction: Double, tintHex: String) -> some View {
-        let tint = Color(hex: tintHex)
-        return HStack(spacing: 12) {
+        HStack(spacing: 12) {
             Image(systemName: symbol)
                 .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(tint)
+                .foregroundStyle(NotchPalette.textPrimary)
                 .frame(width: 34, height: 34)
-                .background(Circle().fill(tint.opacity(0.18)))
+                .background(Circle().fill(Color.white.opacity(0.12)))
 
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
@@ -2418,14 +2443,14 @@ struct BannerView: View {
                     Text(valueText)
                         .font(.system(size: 12.5, weight: .bold, design: .rounded))
                         .monospacedDigit()
-                        .foregroundStyle(tint)
+                        .foregroundStyle(NotchPalette.textPrimary)
                         .lineLimit(1)
                         .fixedSize()
                 }
                 GeometryReader { g in
                     ZStack(alignment: .leading) {
                         Capsule().fill(Color.white.opacity(0.16))
-                        Capsule().fill(tint)
+                        Capsule().fill(NotchPalette.textPrimary)
                             .frame(width: max(4, g.size.width * CGFloat(min(max(fraction, 0), 1))))
                     }
                 }
@@ -2512,7 +2537,7 @@ struct BatteryChip: View {
         HStack(spacing: 4) {
             if let label { Text(label).foregroundStyle(.white.opacity(0.55)) }
             Image(systemName: value <= 20 ? "battery.25percent" : (value <= 60 ? "battery.50percent" : "battery.100percent"))
-                .foregroundStyle(value <= 20 ? Color.red : Color.green)
+                .foregroundStyle(NotchPalette.batteryColor(percent: value, onNotch: true))
             Text("\(value)%").monospacedDigit()
         }
         .font(.system(size: 11, weight: .semibold))
@@ -2526,13 +2551,14 @@ struct BigBattery: View {
     @State private var fill: CGFloat = 0
 
     var body: some View {
+        let batColor = NotchPalette.batteryColor(percent: percent, charging: charging, onNotch: true)
         HStack(spacing: 2) {
             ZStack(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 8)
                     .stroke(Color.white.opacity(0.5), lineWidth: 2)
                     .frame(width: 58, height: 28)
                 RoundedRectangle(cornerRadius: 5)
-                    .fill(charging ? Color.green : (percent <= 20 ? Color.red : Color.white.opacity(0.9)))
+                    .fill(charging || percent <= 20 ? batColor : Color.white.opacity(0.92))
                     .frame(width: max(4, 50 * fill), height: 20)
                     .padding(.leading, 4)
                 if charging {
@@ -2820,7 +2846,7 @@ struct TabBar: View {
             HStack(spacing: 5) {
                 Image(systemName: t.symbol)
                     .font(.system(size: 14.5, weight: .semibold))
-                    .foregroundStyle(selected || hovered ? t.tint : Color.white.opacity(0.72))
+                    .foregroundStyle(selected || hovered ? NotchPalette.accent : Color.white.opacity(0.70))
                     .scaleEffect(hovered ? 1.06 : 1)
                     .offset(y: hovered && !selected ? -1 : 0)
                 if selected && m.recording == nil {
@@ -2835,13 +2861,13 @@ struct TabBar: View {
                 ZStack {
                     Capsule().fill(Color.white.opacity(hovered ? 0.13 : 0.06))
                     if selected {
-                        // Nền mục đang chọn ngả nhẹ theo màu của mục, trượt sang khi đổi mục.
-                        Capsule().fill(t.tint.opacity(0.2)).matchedGeometryEffect(id: "selected", in: ns)
+                        // Nền mục đang chọn dùng 1 Accent thống nhất toàn hệ thống, trượt mượt khi đổi mục.
+                        Capsule().fill(NotchPalette.accent.opacity(0.22)).matchedGeometryEffect(id: "selected", in: ns)
                     }
                 }
             }
-            .overlay(Capsule().strokeBorder(Color.white.opacity(hovered ? 0.22 : 0), lineWidth: 1))
-            .shadow(color: .white.opacity(hovered ? 0.12 : 0), radius: hovered ? 6 : 0)
+            .overlay(Capsule().strokeBorder(selected ? NotchPalette.accent.opacity(0.45) : Color.white.opacity(hovered ? 0.22 : 0), lineWidth: 1))
+            .shadow(color: (selected ? NotchPalette.accent : Color.white).opacity(hovered ? 0.18 : 0), radius: hovered ? 6 : 0)
             .foregroundStyle(.white.opacity(selected || hovered ? 1 : 0.72))
             .contentShape(Capsule())
         }
@@ -3064,7 +3090,7 @@ struct TimerView: View {
                             }
                             .buttonStyle(NotchChipStyle(
                                 selected: Int(m.timer.countdownTotal) == min * 60,
-                                tint: .white,
+                                tint: NotchPalette.accent,
                                 size: .compact,
                                 fixedWidth: 64
                             ))
@@ -3086,22 +3112,24 @@ struct TimerView: View {
     }
 
     private var keepAwakeContent: some View {
-        HStack(spacing: 12) {
+        let active = power.isKeepAwakeActive
+        let stateTint: Color = active ? NotchPalette.warning : NotchPalette.neutral
+        return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 10) {
-                    Image(systemName: power.isKeepAwakeActive ? "cup.and.saucer.fill" : "cup.and.saucer")
+                    Image(systemName: active ? "cup.and.saucer.fill" : "cup.and.saucer")
                         .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(stateTint)
                         .frame(width: 36, height: 36)
-                        .background(Circle().fill(Color.orange.opacity(0.18)))
+                        .background(Circle().fill(active ? NotchPalette.warning.opacity(0.18) : Color.white.opacity(0.10)))
                     VStack(alignment: .leading, spacing: 2) {
-                        TimelineView(.periodic(from: .now, by: (power.isKeepAwakeActive && power.keepAwakeEndsAt != nil) ? 1.0 : 3600.0)) { ctx in
+                        TimelineView(.periodic(from: .now, by: (active && power.keepAwakeEndsAt != nil) ? 1.0 : 3600.0)) { ctx in
                             let kaText = power.keepAwakeFormattedRemaining(at: ctx.date)
-                            Text(power.isKeepAwakeActive
+                            Text(active
                                  ? L("Đang giữ máy thức · \(kaText)", "Keep Awake On · \(kaText)")
                                  : L("Giữ máy thức", "Keep Awake"))
                                 .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(power.isKeepAwakeActive ? .orange : .white)
+                                .foregroundStyle(stateTint)
                                 .monospacedDigit()
                         }
                         Text(L("Ngăn Mac tự ngủ · tự tắt khi pin < 10% hoặc ngủ máy", "Prevents Mac sleep · auto-stops below 10% battery or on sleep"))
@@ -3116,15 +3144,15 @@ struct TimerView: View {
                     Button {
                         power.toggleKeepAwake()
                     } label: {
-                        Text(power.isKeepAwakeActive ? L("Dừng", "Stop") : L("Bật ngay (\(settings.keepAwakeDuration.shortBadge))", "Start (\(settings.keepAwakeDuration.shortBadge))"))
+                        Text(active ? L("Dừng", "Stop") : L("Bật ngay (\(settings.keepAwakeDuration.shortBadge))", "Start (\(settings.keepAwakeDuration.shortBadge))"))
                     }
-                    .buttonStyle(PillButton(prominent: true, tint: power.isKeepAwakeActive ? Color(red: 0.9, green: 0.26, blue: 0.26) : Color.orange))
+                    .buttonStyle(NotchButtonStyle(active ? .destructivePrimary : .primary))
                 }
             }
             .padding(11)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.07)))
-            .hoverCard(tint: .orange)
+            .hoverCard(tint: stateTint)
 
             VStack(alignment: .leading, spacing: 6) {
                 Text(L("Chọn thời lượng", "Duration"))
@@ -3142,7 +3170,7 @@ struct TimerView: View {
                         } label: {
                             Text(dur.shortBadge)
                         }
-                        .buttonStyle(NotchChipStyle(selected: selected, tint: .orange, size: .compact, fixedWidth: 62))
+                        .buttonStyle(NotchChipStyle(selected: selected, tint: active ? NotchPalette.warning : NotchPalette.accent, size: .compact, fixedWidth: 62))
                     }
                 }
             }
@@ -3159,7 +3187,7 @@ struct TimerView: View {
         } label: {
             Label(title, systemImage: symbol)
         }
-        .buttonStyle(NotchChipStyle(selected: m.timer.mode == mode, tint: .white, size: .compact))
+        .buttonStyle(NotchChipStyle(selected: m.timer.mode == mode, tint: NotchPalette.accent, size: .compact))
         .disabled(m.timer.running)
     }
 }
@@ -3452,7 +3480,7 @@ struct ShelfView: View {
                     } label: {
                         Label(finderCutMove ? L("⌘X / ⌘V Finder: Đang bật", "Finder ⌘X / ⌘V: On") : L("⌘X / ⌘V Finder: Đang tắt", "Finder ⌘X / ⌘V: Off"), systemImage: "scissors")
                     }
-                    .buttonStyle(PillButton(prominent: finderCutMove, tint: Tab.shelf.tint))
+                    .buttonStyle(PillButton(prominent: finderCutMove))
                     .padding(.top, 2)
                 }
             }
@@ -3499,7 +3527,7 @@ struct ShelfView: View {
                                 Text("⌘X/⌘V")
                             }
                         }
-                        .buttonStyle(PillButton(prominent: finderCutMove, tint: Tab.shelf.tint))
+                        .buttonStyle(PillButton(prominent: finderCutMove))
                         .help(L("Bật / tắt cắt và di chuyển file bằng ⌘X → ⌘V trong Finder", "Toggle ⌘X → ⌘V file move in Finder"))
                     }
                     NotchMiniIconButton(
@@ -5728,7 +5756,7 @@ enum Prefs {
 
     static func prefersCompactStyle(for t: Transient) -> Bool {
         switch t {
-        case .copied: return compactNotifCopy
+        case .copied, .fileCut: return compactNotifCopy
         case .charging, .unplugged: return compactNotifPower
         case .bluetooth: return compactNotifBluetooth
         case .displayOSD: return compactNotifDisplayOSD
@@ -5749,6 +5777,7 @@ enum Prefs {
         case .bluetooth: return showHeadphones
         case .offline, .online: return showNetwork
         case .copied(let item, _): return item.isHandoff ? (showCopyToast && handoffNotifications) : showCopyToast
+        case .fileCut: return showCopyToast
         case .handoffSyncing: return showCopyToast && handoffNotifications
         case .handoffDevice: return handoffNotifications && handoffDeviceAlerts
         case .handoffActivity: return handoffNotifications && handoffAppActivity

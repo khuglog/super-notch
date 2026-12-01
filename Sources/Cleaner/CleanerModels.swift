@@ -112,16 +112,7 @@ enum JunkCategory: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    var tint: Color {
-        switch self {
-        case .userCaches: return Color(red: 0.32, green: 0.86, blue: 0.72)
-        case .userLogs: return .cyan
-        case .xcodeDeveloper: return .orange
-        case .browserCaches: return .blue
-        case .downloadsInstallers: return .purple
-        case .trash: return .red
-        }
-    }
+    var tint: Color { NotchPalette.neutral }
 
     var defaultSelected: Bool {
         switch self {
@@ -276,9 +267,8 @@ enum StartupScope: String, Sendable {
 
     var tint: Color {
         switch self {
-        case .userAgent: return Color(red: 0.32, green: 0.86, blue: 0.72)
-        case .globalAgent: return .orange
-        case .globalDaemon: return .indigo
+        case .userAgent: return NotchPalette.neutral
+        case .globalAgent, .globalDaemon: return NotchPalette.warning
         }
     }
 }
@@ -364,16 +354,7 @@ enum MaintenanceTaskKind: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    var tint: Color {
-        switch self {
-        case .flushDNS: return .cyan
-        case .resetQuickLook: return .blue
-        case .rebuildLaunchServices: return .purple
-        case .cleanOrphanedAgents: return .orange
-        case .restartFinder: return .teal
-        case .restartDock: return .indigo
-        }
-    }
+    var tint: Color { NotchPalette.neutral }
 }
 
 struct CleanerDiskSummary: Sendable {

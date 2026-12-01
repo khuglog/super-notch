@@ -80,8 +80,8 @@ struct HandoffAppActivity: Equatable, Sendable {
 @MainActor
 final class HandoffCenter: ObservableObject {
     static let shared = HandoffCenter()
-    static let accentColor = Color(red: 0.30, green: 0.78, blue: 1.0)
-    static let accentHex = "#4CC7FF"
+    static let accentColor = NotchPalette.info
+    static let accentHex = "#47A3FF"
 
     @Published private(set) var nearbyDevices: [HandoffDevice] = []
     @Published private(set) var activeHandoffApp: HandoffAppActivity? = nil
@@ -395,7 +395,7 @@ final class HandoffCenter: ObservableObject {
                         symbol: "iphone.gen3.radiowaves.left.and.right",
                         title: L("Phản chiếu iPhone", "iPhone Mirroring"),
                         detail: L("Đang kết nối với iPhone qua Handoff", "Connecting to iPhone via Handoff"),
-                        tintHex: "#5E9EFF"
+                        tintHex: Self.accentHex
                     ))
                 }
             }
@@ -416,7 +416,7 @@ final class HandoffCenter: ObservableObject {
                         symbol: "ipad.landscape",
                         title: "Sidecar",
                         detail: L("Đã kết nối \(screenName) làm màn hình phụ", "Connected \(screenName) as secondary display"),
-                        tintHex: "#5E9EFF"
+                        tintHex: Self.accentHex
                     ))
                     break
                 }

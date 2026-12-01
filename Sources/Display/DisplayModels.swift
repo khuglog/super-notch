@@ -179,13 +179,7 @@ enum DisplayBrightnessMethod: Equatable {
         }
     }
 
-    var tint: Color {
-        switch self {
-        case .native: return .yellow
-        case .ddc: return .cyan
-        case .software: return .purple
-        }
-    }
+    var tint: Color { NotchPalette.neutral }
 }
 
 struct ManagedDisplay: Identifiable {

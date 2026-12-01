@@ -232,16 +232,7 @@ final class FileCutMove {
                     self.cutURLs = urls
                     self.cutFromShelf = false
                     Diag.log("Đã cắt \(urls.count) file trong Finder")
-                    if let m = self.model, !m.expanded, m.transient == nil, m.keyboardLockUntil == nil {
-                        m.showTransient(
-                            .message(
-                                symbol: "scissors",
-                                title: L("Đã cắt \(urls.count) mục", "Cut \(urls.count) item(s)"),
-                                detail: L("Bấm ⌘V ở thư mục đích để di chuyển", "Press ⌘V in destination folder to move")
-                            ),
-                            seconds: 2.0
-                        )
-                    }
+                    self.model?.showFileCutToast(urls: urls)
                 } else if tries > 0 {
                     self.pollCut(before: before, seq: seq, tries: tries - 1)
                 } else {

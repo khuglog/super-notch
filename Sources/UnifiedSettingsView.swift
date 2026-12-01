@@ -38,17 +38,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         }
     }
 
-    var tint: Color {
-        switch self {
-        case .notch: return .blue
-        case .menuBar: return .teal
-        case .battery: return .green
-        case .alerts: return .orange
-        case .devices: return .cyan
-        case .tools: return .purple
-        case .app: return .gray
-        }
-    }
+    var tint: Color { .accentColor }
 }
 
 @MainActor
@@ -193,9 +183,9 @@ struct SettingsView: View {
                     HStack(spacing: 9) {
                         Image(systemName: item.symbol)
                             .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(selected ? .white : item.tint)
+                            .foregroundStyle(selected ? .white : .secondary)
                             .frame(width: 22, height: 22)
-                            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(selected ? item.tint : item.tint.opacity(0.15)))
+                            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(selected ? Color.accentColor : Color.primary.opacity(0.08)))
                         Text(item.title)
                             .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
                             .lineLimit(1)
@@ -236,12 +226,12 @@ struct SettingsView: View {
     private var sectionHeader: some View {
         HStack(spacing: 10) {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(router.section.tint.opacity(0.18))
+                .fill(Color.primary.opacity(0.08))
                 .frame(width: 30, height: 30)
                 .overlay {
                     Image(systemName: router.section.symbol)
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(router.section.tint)
+                        .foregroundStyle(.primary)
                 }
             Text(router.section.title)
                 .font(.system(size: 18, weight: .bold, design: .rounded))
@@ -524,7 +514,7 @@ struct SettingsView: View {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(
                         LinearGradient(
-                            colors: [Color(red: 0.05, green: 0.16, blue: 0.12), Color(red: 0.03, green: 0.08, blue: 0.07)],
+                            colors: [Color(white: 0.14), Color(white: 0.08)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
@@ -605,7 +595,7 @@ struct SettingsView: View {
                 ForEach(Array(pinned.enumerated()), id: \.element.id) { index, dev in
                     Divider()
                     HStack(spacing: 10) {
-                        Image(systemName: dev.resolvedSymbol).foregroundStyle(.cyan).frame(width: 20)
+                        Image(systemName: dev.resolvedSymbol).foregroundStyle(dev.isConnected ? .primary : .secondary).frame(width: 20)
                         Text(dev.name).font(.system(size: 13, weight: .medium))
                         Text(dev.isConnected ? dev.formattedPercentage : L("Ngắt kết nối", "Offline"))
                             .font(.caption).monospacedDigit().foregroundStyle(.secondary)
@@ -911,7 +901,7 @@ struct SettingsView: View {
                     Button(L("Tất cả Banner", "All Banner")) {
                         applyCompactPreset(all: false)
                     }
-                    .buttonStyle(WindowChipStyle(selected: allBanner, tint: .orange, compact: true))
+                    .buttonStyle(WindowChipStyle(selected: allBanner, compact: true))
 
                     Button(L("Thông minh", "Smart Default")) {
                         compactNotifCopy = true
@@ -924,12 +914,12 @@ struct SettingsView: View {
                         compactNotifTimer = false
                         compactNotifUtility = false
                     }
-                    .buttonStyle(WindowChipStyle(selected: smartDefault, tint: .orange, compact: true))
+                    .buttonStyle(WindowChipStyle(selected: smartDefault, compact: true))
 
                     Button(L("Tối đa Gọn", "Max Compact")) {
                         applyCompactPreset(all: true)
                     }
-                    .buttonStyle(WindowChipStyle(selected: maxCompact, tint: .orange, compact: true))
+                    .buttonStyle(WindowChipStyle(selected: maxCompact, compact: true))
                 }
             }
             .disabled(!notchNotificationsEnabled)
@@ -938,8 +928,8 @@ struct SettingsView: View {
             Divider()
 
             notificationCategoryRow(
-                L("\"Đã chép\" trên tai thỏ mỗi lần copy", "\"Copied\" banner on every copy"),
-                subtitle: L("Rê chuột vào dạng gọn để bung nút Ghim, Dịch, Xoá.", "Hover compact pill to expand Pin, Translate & Delete."),
+                L("\"Đã chép / Đã cắt\" (⌘C / ⌘X)", "\"Copied / Cut\" (⌘C / ⌘X)"),
+                subtitle: L("Dạng gọn ôm hai bên tai thỏ. Rê chuột vào Đã chép để bung nút Ghim, Dịch, Xoá.", "Compact extends beside the notch. Hover Copied pill to expand Pin, Translate & Delete."),
                 isOn: $showCopyToast,
                 compactStyle: $compactNotifCopy,
                 disabled: !notchNotificationsEnabled
@@ -1228,7 +1218,7 @@ struct SettingsView: View {
                         HStack(spacing: 10) {
                             Image(systemName: dev.resolvedSymbol)
                                 .font(.system(size: 16))
-                                .foregroundStyle(dev.isConnected ? .cyan : .secondary)
+                                .foregroundStyle(dev.isConnected ? .primary : .secondary)
                                 .frame(width: 24)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(dev.name).font(.system(size: 13, weight: .semibold))
@@ -1246,7 +1236,7 @@ struct SettingsView: View {
                                 Text("\(pct)%")
                                     .font(.system(size: 14, weight: .bold, design: .rounded))
                                     .monospacedDigit()
-                                    .foregroundStyle(pct <= 20 ? .red : .green)
+                                    .foregroundStyle(NotchPalette.batteryColor(percent: pct, onNotch: false))
                             }
                             Button {
                                 settings.togglePinDevice(dev.id)
@@ -1256,7 +1246,7 @@ struct SettingsView: View {
                                     systemImage: pref.isPinnedToMenuBar ? "pin.fill" : "pin"
                                 )
                             }
-                            .buttonStyle(WindowChipStyle(selected: pref.isPinnedToMenuBar, tint: .teal, compact: true))
+                            .buttonStyle(WindowChipStyle(selected: pref.isPinnedToMenuBar, compact: true))
                         }
 
                         HStack(spacing: 16) {
@@ -2032,14 +2022,14 @@ struct SettingsView: View {
 
             contactInfoRow(
                 icon: "person.fill",
-                tint: .blue,
+                tint: .primary,
                 label: L("Tác giả", "Author"),
                 value: AppInfo.authorName
             )
             Divider()
             contactInfoRow(
                 icon: "phone.fill",
-                tint: .green,
+                tint: .primary,
                 label: L("Số điện thoại", "Phone"),
                 value: AppInfo.phone,
                 copyID: "phone"
@@ -2047,7 +2037,7 @@ struct SettingsView: View {
             Divider()
             contactInfoRow(
                 icon: "envelope.fill",
-                tint: .orange,
+                tint: .primary,
                 label: "Email",
                 value: AppInfo.email,
                 openURL: URL(string: "mailto:\(AppInfo.email)"),
@@ -2056,7 +2046,7 @@ struct SettingsView: View {
             Divider()
             contactInfoRow(
                 icon: "chevron.left.forwardslash.chevron.right",
-                tint: .purple,
+                tint: .primary,
                 label: "GitHub",
                 value: "github.com/khuglog/super-notch",
                 openURL: AppInfo.repoURL
@@ -2064,7 +2054,7 @@ struct SettingsView: View {
             Divider()
             contactInfoRow(
                 icon: "doc.text.fill",
-                tint: .teal,
+                tint: .primary,
                 label: L("Giấy phép", "License"),
                 value: L("Miễn phí · Mã nguồn mở (MIT)", "Free · Open source (MIT)")
             )
@@ -2104,10 +2094,10 @@ struct SettingsView: View {
                     Text(L("Có bản v\(ver)", "v\(ver) available"))
                         .font(.system(size: 11, weight: .semibold))
                         .monospacedDigit()
-                        .foregroundStyle(.blue)
+                        .foregroundStyle(Color.accentColor)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background(Capsule().fill(Color.blue.opacity(0.14)))
+                        .background(Capsule().fill(Color.accentColor.opacity(0.14)))
                 }
             }
         }
@@ -2239,12 +2229,12 @@ struct SettingsView: View {
                     Button(L("Banner", "Banner")) {
                         compactStyle.wrappedValue = false
                     }
-                    .buttonStyle(WindowChipStyle(selected: !compactStyle.wrappedValue, tint: .orange, compact: true))
+                    .buttonStyle(WindowChipStyle(selected: !compactStyle.wrappedValue, compact: true))
 
                     Button(L("Gọn", "Compact")) {
                         compactStyle.wrappedValue = true
                     }
-                    .buttonStyle(WindowChipStyle(selected: compactStyle.wrappedValue, tint: .orange, compact: true))
+                    .buttonStyle(WindowChipStyle(selected: compactStyle.wrappedValue, compact: true))
                 }
                 .disabled(styleDisabled)
                 .opacity(styleDisabled ? 0.45 : 1.0)

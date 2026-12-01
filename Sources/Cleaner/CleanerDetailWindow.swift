@@ -164,7 +164,7 @@ struct CleanerDetailView: View {
             HStack(spacing: 8) {
                 Image(systemName: section.symbol)
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(selected ? Tab.cleaner.tint : .secondary)
+                    .foregroundStyle(selected ? Color.accentColor : .secondary)
                     .frame(width: 18)
                 Text(section.title)
                     .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
@@ -179,7 +179,7 @@ struct CleanerDetailView: View {
             .padding(.vertical, 7)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(selected ? Tab.cleaner.tint.opacity(0.16) : Color.clear)
+                    .fill(selected ? Color.accentColor.opacity(0.16) : Color.clear)
             )
             .contentShape(Rectangle())
         }
@@ -208,7 +208,7 @@ struct CleanerDetailView: View {
                     Text(L("Trống \(CleanerFormat.bytes(disk.availableBytes))", "\(CleanerFormat.bytes(disk.availableBytes)) free"))
                         .font(.system(size: 10.5, weight: .semibold))
                         .monospacedDigit()
-                        .foregroundStyle(Tab.cleaner.tint)
+                        .foregroundStyle(.secondary)
                 }
             }
             GeometryReader { g in
@@ -222,11 +222,11 @@ struct CleanerDetailView: View {
                         let purgeW = max(0, g.size.width * purgeFrac)
                         HStack(spacing: 1) {
                             RoundedRectangle(cornerRadius: 3)
-                                .fill(disk.usedFraction > 0.88 ? Color.orange : Tab.cleaner.tint)
+                                .fill(disk.usedFraction > 0.88 ? NotchPalette.warning : Color.accentColor)
                                 .frame(width: usedW)
                             if purgeW > 1 {
                                 RoundedRectangle(cornerRadius: 3)
-                                    .fill(Color.yellow.opacity(0.85))
+                                    .fill(Color.accentColor.opacity(0.35))
                                     .frame(width: purgeW)
                             }
                         }
@@ -251,7 +251,7 @@ struct CleanerDetailView: View {
                            "Purgeable: \(CleanerFormat.bytes(disk.purgeableBytes))"))
                         .font(.system(size: 9.5, weight: .medium))
                         .monospacedDigit()
-                        .foregroundStyle(.yellow)
+                        .foregroundStyle(.secondary)
                 }
             }
         }
@@ -328,7 +328,7 @@ struct CleanerDetailView: View {
                     if let status = cleaner.statusMessage {
                         Text(status)
                             .font(.system(size: 11))
-                            .foregroundStyle(Tab.cleaner.tint)
+                            .foregroundStyle(Color.accentColor)
                     } else {
                         Text(settings.moveToTrashByDefault
                              ? L("Mọi tệp đã chọn sẽ được chuyển an toàn vào Thùng rác (trừ mục Thùng rác).",
@@ -390,13 +390,13 @@ struct CleanerDetailView: View {
                 } label: {
                     Image(systemName: group.isSelected ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 16))
-                        .foregroundStyle(group.isSelected ? group.category.tint : .secondary)
+                        .foregroundStyle(group.isSelected ? Color.accentColor : .secondary)
                 }
                 .buttonStyle(WindowIconButtonStyle(size: 24))
 
                 Image(systemName: group.category.symbol)
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(group.category.tint)
+                    .foregroundStyle(.primary)
                     .frame(width: 24)
 
                 VStack(alignment: .leading, spacing: 1) {
@@ -511,11 +511,11 @@ struct CleanerDetailView: View {
                                 Text(CleanerFormat.bytes(app.totalBytes))
                                     .font(.system(size: 11, weight: .semibold))
                                     .monospacedDigit()
-                                    .foregroundStyle(sel ? Tab.cleaner.tint : .secondary)
+                                    .foregroundStyle(sel ? Color.accentColor : .secondary)
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
-                            .background(RoundedRectangle(cornerRadius: 8).fill(sel ? Tab.cleaner.tint.opacity(0.14) : Color.clear))
+                            .background(RoundedRectangle(cornerRadius: 8).fill(sel ? Color.accentColor.opacity(0.14) : Color.clear))
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(WindowRowButtonStyle(cornerRadius: 8))
@@ -834,12 +834,13 @@ struct CleanerDetailView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
                                     Text(item.programName).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                                    let scopeWarning = item.scope != .userAgent
                                     Text(item.scope.title)
                                         .font(.system(size: 9.5, weight: .semibold))
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 1)
-                                        .background(Capsule().fill(item.scope.tint.opacity(0.16)))
-                                        .foregroundStyle(item.scope.tint)
+                                        .background(Capsule().fill(scopeWarning ? NotchPalette.warning.opacity(0.14) : Color.primary.opacity(0.08)))
+                                        .foregroundStyle(scopeWarning ? NotchPalette.warning : .secondary)
                                     if item.isOrphaned {
                                         Text(L("Mồ côi", "Orphan"))
                                             .font(.system(size: 9.5, weight: .semibold))
@@ -910,7 +911,7 @@ struct CleanerDetailView: View {
                 if let msg = cleaner.statusMessage {
                     Text(msg)
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Tab.cleaner.tint)
+                        .foregroundStyle(Color.accentColor)
                         .lineLimit(1)
                 }
             }
@@ -927,9 +928,9 @@ struct CleanerDetailView: View {
                         HStack(spacing: 12) {
                             Image(systemName: kind.symbol)
                                 .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(kind.tint)
+                                .foregroundStyle(.primary)
                                 .frame(width: 36, height: 36)
-                                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(kind.tint.opacity(0.15)))
+                                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.08)))
 
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 6) {
@@ -955,7 +956,7 @@ struct CleanerDetailView: View {
                                 if let resultText {
                                     Text(resultText)
                                         .font(.system(size: 11, weight: .medium))
-                                        .foregroundStyle(Tab.cleaner.tint)
+                                        .foregroundStyle(Color.accentColor)
                                 }
                             }
 

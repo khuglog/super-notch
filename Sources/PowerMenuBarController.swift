@@ -556,11 +556,12 @@ struct PowerMenuBarPopoverView: View {
     private var battery: BatteryInfo { power.battery }
 
     private var accentStatusColor: Color {
-        if power.isPausedAtChargeLimit { return .orange }
-        if battery.isCharging || battery.isPluggedIn || battery.isFullyCharged { return .green }
-        if battery.percentage <= 10 { return .red }
-        if battery.percentage <= 20 { return .orange }
-        return .green
+        NotchPalette.batteryColor(
+            percent: battery.percentage,
+            charging: battery.isCharging || battery.isPluggedIn || battery.isFullyCharged,
+            pausedLimit: power.isPausedAtChargeLimit,
+            onNotch: false
+        )
     }
 
     private var statusIconName: String {
@@ -679,7 +680,7 @@ struct PowerMenuBarPopoverView: View {
                 withAnimation(.easeInOut(duration: 0.18)) { isBatteryInfoExpanded.toggle() }
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "info.circle.fill").foregroundStyle(.blue)
+                    Image(systemName: "info.circle.fill").foregroundStyle(.secondary)
                     Text(L("Thông tin Pin", "Battery Information")).font(.system(size: 13, weight: .medium))
                     Spacer()
                     Image(systemName: isBatteryInfoExpanded ? "chevron.up" : "chevron.down")

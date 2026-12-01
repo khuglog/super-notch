@@ -99,7 +99,7 @@ private struct PiPWindowContentView: View {
             if hovered {
                 HStack(spacing: 6) {
                     HStack(spacing: 4) {
-                        Circle().fill(Color.cyan).frame(width: 6, height: 6)
+                        Circle().fill(NotchPalette.positive).frame(width: 6, height: 6)
                         Text(title)
                             .font(.system(size: 10.5, weight: .semibold))
                             .lineLimit(1)

@@ -138,7 +138,7 @@ struct DisplayHubView: View {
             HStack(spacing: 6) {
                 Image(systemName: "sun.max.fill")
                     .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.yellow)
+                    .foregroundStyle(NotchPalette.textPrimary)
                 Text(L("Độ sáng", "Brightness"))
                     .font(.system(size: 12, weight: .semibold))
                     .lineLimit(1)
@@ -148,20 +148,20 @@ struct DisplayHubView: View {
                     .fixedSize()
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(Capsule().fill(d.brightnessMethod.tint.opacity(0.18)))
-                    .foregroundStyle(d.brightnessMethod.tint)
+                    .background(Capsule().fill(Color.white.opacity(0.14)))
+                    .foregroundStyle(Color.white.opacity(0.85))
                 Spacer(minLength: 4)
                 Text("\(Int((d.brightness * 100).rounded()))%")
                     .font(.system(size: 11.5, weight: .bold, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(.yellow)
+                    .foregroundStyle(NotchPalette.textPrimary)
             }
 
             Slider(value: Binding(
                 get: { d.brightness },
                 set: { dm.setBrightness($0, for: d.id) }
             ), in: minBright...1.0)
-            .tint(.yellow)
+            .tint(NotchPalette.accent)
             .controlSize(.small)
 
             Divider().overlay(Color.white.opacity(0.08))
@@ -170,7 +170,7 @@ struct DisplayHubView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "speaker.wave.2.fill")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.cyan)
+                        .foregroundStyle(NotchPalette.textPrimary)
                     Text(L("Loa", "Vol"))
                         .font(.system(size: 11, weight: .medium))
                         .lineLimit(1)
@@ -179,7 +179,7 @@ struct DisplayHubView: View {
                         get: { d.volume },
                         set: { dm.setVolume($0, for: d.id) }
                     ), in: 0.0...1.0)
-                    .tint(.cyan)
+                    .tint(NotchPalette.accent)
                     .controlSize(.small)
                     Text("\(Int((d.volume * 100).rounded()))%")
                         .font(.system(size: 10.5, weight: .semibold))
@@ -198,7 +198,7 @@ struct DisplayHubView: View {
                         get: { d.contrast },
                         set: { dm.setContrast($0, for: d.id) }
                     ), in: 0.0...1.0)
-                    .tint(.white)
+                    .tint(NotchPalette.accent)
                     .controlSize(.small)
                     NotchPillMenu(title: L("Ngõ vào", "Input"), symbol: "cable.connector", compact: true) {
                         ForEach(DDCInputSource.allCases) { src in
@@ -211,7 +211,7 @@ struct DisplayHubView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "moon.fill")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.indigo)
+                        .foregroundStyle(NotchPalette.textPrimary)
                     Text(L("Giảm sáng sâu", "Extra Dim"))
                         .font(.system(size: 11.5, weight: .semibold))
                         .lineLimit(1)
@@ -220,7 +220,7 @@ struct DisplayHubView: View {
                     Text("\(Int((d.extraDim * 100).rounded()))%")
                         .font(.system(size: 11, weight: .bold))
                         .monospacedDigit()
-                        .foregroundStyle(d.extraDim > 0.01 ? .indigo : .white.opacity(0.5))
+                        .foregroundStyle(d.extraDim > 0.01 ? NotchPalette.textPrimary : .white.opacity(0.5))
                     if d.extraDim > 0.01 {
                         Button(L("Tắt", "Off")) { dm.setExtraDim(0, for: d.id) }
                             .buttonStyle(PillButton(compact: true))
@@ -231,7 +231,7 @@ struct DisplayHubView: View {
                     get: { d.extraDim },
                     set: { dm.setExtraDim($0, for: d.id) }
                 ), in: 0.0...settings.maxExtraDim)
-                .tint(.indigo)
+                .tint(NotchPalette.accent)
                 .controlSize(.small)
 
                 Text(d.isBuiltin
@@ -246,7 +246,7 @@ struct DisplayHubView: View {
         .padding(10)
         .frame(maxHeight: .infinity, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: NotchTokens.cardCornerRadius).fill(Color.white.opacity(0.07)))
-        .hoverCard(tint: d.brightnessMethod.tint)
+        .hoverCard()
     }
 
     private func colorProtectionCard(_ d: ManagedDisplay) -> some View {
@@ -255,7 +255,7 @@ struct DisplayHubView: View {
             HStack(spacing: 6) {
                 Image(systemName: "sun.haze.fill")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(NotchPalette.textPrimary)
                 Text(L("Màu sắc & Bảo vệ mắt", "Color & Eye Care"))
                     .font(.system(size: 12, weight: .semibold))
                     .lineLimit(1)
@@ -274,7 +274,7 @@ struct DisplayHubView: View {
                         symbol: "moon.stars.fill",
                         label: "Night Shift",
                         active: dm.nightShiftEnabled,
-                        tint: .orange
+                        tint: NotchPalette.accent
                     ) {
                         dm.toggleNightShift()
                     }
@@ -284,7 +284,7 @@ struct DisplayHubView: View {
                         symbol: "aqi.medium",
                         label: "True Tone",
                         active: dm.trueToneEnabled,
-                        tint: .blue
+                        tint: NotchPalette.accent
                     ) {
                         dm.toggleTrueTone()
                     }
@@ -294,7 +294,7 @@ struct DisplayHubView: View {
                         symbol: "moon.fill",
                         label: L("Giảm sáng", "Extra Dim"),
                         active: d.extraDim > 0.01,
-                        tint: .indigo
+                        tint: NotchPalette.accent
                     ) {
                         dm.setExtraDim(d.extraDim > 0.01 ? 0 : 0.35, for: d.id)
                     }
@@ -315,7 +315,7 @@ struct DisplayHubView: View {
                             Text(preset.title)
                         }
                     }
-                    .buttonStyle(NotchChipStyle(selected: active, tint: .orange, size: .micro))
+                    .buttonStyle(NotchChipStyle(selected: active, tint: NotchPalette.accent, size: .micro))
                 }
                 Spacer(minLength: 0)
             }
@@ -331,12 +331,12 @@ struct DisplayHubView: View {
                         get: { d.tintStrength },
                         set: { dm.setTintStrength($0, for: d.id) }
                     ), in: 0.1...1.0)
-                    .tint(.orange)
+                    .tint(NotchPalette.accent)
                     .controlSize(.small)
                     Text("\(Int((d.tintStrength * 100).rounded()))%")
                         .font(.system(size: 10.5, weight: .bold))
                         .monospacedDigit()
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(NotchPalette.textPrimary)
                         .frame(width: 34, alignment: .trailing)
                 }
             } else if d.supportsDDC && d.extraDim > 0.01 {
@@ -350,12 +350,12 @@ struct DisplayHubView: View {
                         get: { d.extraDim },
                         set: { dm.setExtraDim($0, for: d.id) }
                     ), in: 0.0...settings.maxExtraDim)
-                    .tint(.indigo)
+                    .tint(NotchPalette.accent)
                     .controlSize(.small)
                     Text("\(Int((d.extraDim * 100).rounded()))%")
                         .font(.system(size: 10.5, weight: .bold))
                         .monospacedDigit()
-                        .foregroundStyle(.indigo)
+                        .foregroundStyle(NotchPalette.textPrimary)
                         .frame(width: 34, alignment: .trailing)
                 }
             } else if dm.nightShiftEnabled {
@@ -369,12 +369,12 @@ struct DisplayHubView: View {
                         get: { dm.nightShiftStrength },
                         set: { dm.setNightShiftStrength($0) }
                     ), in: 0.0...1.0)
-                    .tint(.orange)
+                    .tint(NotchPalette.accent)
                     .controlSize(.small)
                     Text("\(Int((dm.nightShiftStrength * 100).rounded()))%")
                         .font(.system(size: 10.5, weight: .bold))
                         .monospacedDigit()
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(NotchPalette.textPrimary)
                         .frame(width: 34, alignment: .trailing)
                 }
             } else {
@@ -388,7 +388,7 @@ struct DisplayHubView: View {
         .padding(10)
         .frame(maxHeight: .infinity, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: NotchTokens.cardCornerRadius).fill(Color.white.opacity(0.07)))
-        .hoverCard(tint: .orange)
+        .hoverCard()
     }
 
     // MARK: - Sub-tab 2: Độ phân giải HiDPI, Tần số quét, Xoay & Phản chiếu
@@ -448,8 +448,8 @@ struct DisplayHubView: View {
                                         .fixedSize()
                                         .padding(.horizontal, 5)
                                         .padding(.vertical, 1.5)
-                                        .background(Capsule().fill(Color.cyan.opacity(0.18)))
-                                        .foregroundStyle(.cyan)
+                                        .background(Capsule().fill(Color.white.opacity(0.14)))
+                                        .foregroundStyle(.white.opacity(0.85))
                                 }
                                 Spacer(minLength: 4)
                                 Text("\(opt.pixelWidth)×\(opt.pixelHeight)")
@@ -519,7 +519,7 @@ struct DisplayHubView: View {
         } label: {
             Text("\(hz)Hz")
         }
-        .buttonStyle(NotchChipStyle(selected: active, tint: Tab.display.tint, size: .micro))
+        .buttonStyle(NotchChipStyle(selected: active, tint: NotchPalette.accent, size: .micro))
     }
 
     private func rotationSection(_ d: ManagedDisplay) -> some View {
@@ -543,7 +543,7 @@ struct DisplayHubView: View {
         } label: {
             Text("\(deg)°")
         }
-        .buttonStyle(NotchChipStyle(selected: active, tint: .orange, size: .micro))
+        .buttonStyle(NotchChipStyle(selected: active, tint: NotchPalette.accent, size: .micro))
         .disabled(!canRotate)
     }
 
@@ -628,7 +628,7 @@ struct DisplayHubView: View {
                 Button(L("Tạo", "Add")) {
                     _ = dm.createVirtualDisplay(preset: settings.lastVirtualPreset)
                 }
-                .buttonStyle(PillButton(prominent: true, tint: Tab.display.tint, compact: true))
+                .buttonStyle(PillButton(prominent: true, compact: true))
                 .disabled(!vdisp.isSupported)
             }
 
@@ -651,7 +651,7 @@ struct DisplayHubView: View {
                             HStack(spacing: 6) {
                                 Image(systemName: "rectangle.dashed.badge.record")
                                     .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(Tab.display.tint)
+                                    .foregroundStyle(NotchPalette.textPrimary)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(vd.name)
                                         .font(.system(size: 11, weight: .medium))
@@ -665,7 +665,7 @@ struct DisplayHubView: View {
                                 Button(pipActive ? L("Đóng PiP", "Hide PiP") : "PiP") {
                                     pip.togglePiP(for: vd.displayID, name: vd.name)
                                 }
-                                .buttonStyle(PillButton(prominent: pipActive, tint: .cyan, compact: true))
+                                .buttonStyle(PillButton(prominent: pipActive, compact: true))
                                 Button {
                                     dm.destroyVirtualDisplay(displayID: vd.displayID)
                                 } label: {
@@ -711,7 +711,7 @@ struct DisplayHubView: View {
                         HStack(spacing: 6) {
                             Image(systemName: d.isVirtual ? "rectangle.dashed" : (d.isBuiltin ? "laptopcomputer" : "display"))
                                 .font(.system(size: 11))
-                                .foregroundStyle(active ? .cyan : .white.opacity(0.65))
+                                .foregroundStyle(active ? NotchPalette.positive : .white.opacity(0.65))
                                 .frame(width: 16)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(d.name)
@@ -727,7 +727,7 @@ struct DisplayHubView: View {
                             Button(active ? L("Đóng", "Close") : L("Mở PiP", "Open PiP")) {
                                 pip.togglePiP(for: d.id, name: d.name)
                             }
-                            .buttonStyle(PillButton(prominent: active, tint: .cyan, compact: true))
+                            .buttonStyle(PillButton(prominent: active, compact: true))
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
@@ -760,18 +760,9 @@ struct DisplayHubView: View {
                 Image(systemName: symbol)
                     .font(.system(size: 9.5, weight: .semibold))
                 Text(label)
-                    .font(.system(size: 10, weight: .semibold))
-                    .lineLimit(1)
             }
-            .fixedSize()
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(Capsule().fill(active ? tint.opacity(0.24) : Color.white.opacity(0.08)))
-            .overlay(Capsule().strokeBorder(active ? tint.opacity(0.55) : Color.white.opacity(0.1), lineWidth: 1))
-            .foregroundStyle(active ? tint : .white.opacity(0.72))
-            .contentShape(Capsule())
         }
-        .buttonStyle(HoverPlain(scale: 1.03))
+        .buttonStyle(NotchChipStyle(selected: active, tint: tint, size: .micro))
     }
 
     private func compactName(_ s: String, maxChars: Int) -> String {

@@ -121,7 +121,7 @@ struct CleanerHubView: View {
                         RoundedRectangle(cornerRadius: 3.5).fill(Color.white.opacity(0.12))
                         let frac = cleaner.disk?.usedFraction ?? 0
                         RoundedRectangle(cornerRadius: 3.5)
-                            .fill(frac > 0.88 ? Color.orange : tint)
+                            .fill(frac > 0.88 ? NotchPalette.warning : NotchPalette.accent)
                             .frame(width: max(4, geo.size.width * frac))
                     }
                 }
@@ -140,12 +140,12 @@ struct CleanerHubView: View {
                 Text(CleanerFormat.bytes(selectedBytes))
                     .font(.system(size: 20, weight: .bold, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(selectedBytes > 0 ? tint : .white.opacity(0.5))
+                    .foregroundStyle(selectedBytes > 0 ? NotchPalette.textPrimary : .white.opacity(0.5))
                     .lineLimit(1)
                 if let msg = cleaner.statusMessage {
                     Text(msg)
                         .font(.system(size: 9.5))
-                        .foregroundStyle(.cyan)
+                        .foregroundStyle(NotchPalette.accent)
                         .lineLimit(1)
                 } else {
                     Text(settings.moveToTrashByDefault
@@ -242,7 +242,7 @@ struct CleanerHubView: View {
             } label: {
                 Image(systemName: group.isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 13))
-                    .foregroundStyle(group.isSelected ? group.category.tint : .white.opacity(0.38))
+                    .foregroundStyle(group.isSelected ? NotchPalette.accent : .white.opacity(0.38))
                     .frame(width: 18, height: 18)
                     .contentShape(Rectangle())
             }
@@ -251,7 +251,7 @@ struct CleanerHubView: View {
 
             Image(systemName: group.category.symbol)
                 .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(group.category.tint)
+                .foregroundStyle(Color.white.opacity(0.82))
                 .frame(width: 14)
 
             Text(group.category.title)
@@ -364,7 +364,7 @@ struct CleanerHubView: View {
                                     Text(CleanerFormat.bytes(app.totalBytes))
                                         .font(.system(size: 10.5, weight: .semibold))
                                         .monospacedDigit()
-                                        .foregroundStyle(selected ? Tab.cleaner.tint : .white.opacity(0.8))
+                                        .foregroundStyle(selected ? NotchPalette.textPrimary : .white.opacity(0.8))
                                         .fixedSize()
                                 }
                                 .padding(.horizontal, 7)
@@ -417,7 +417,7 @@ struct CleanerHubView: View {
                             HStack(spacing: 6) {
                                 Text(item.kind.title)
                                     .font(.system(size: 9, weight: .semibold))
-                                    .foregroundStyle(Tab.cleaner.tint)
+                                    .foregroundStyle(Color.white.opacity(0.85))
                                     .frame(width: 106, alignment: .leading)
                                     .lineLimit(1)
                                 Text(item.name)
@@ -471,7 +471,7 @@ struct CleanerHubView: View {
             .hoverCard(tint: .red)
         } else {
             VStack(spacing: 6) {
-                Image(systemName: "shippingbox").font(.system(size: 18)).foregroundStyle(Tab.cleaner.tint)
+                Image(systemName: "shippingbox").font(.system(size: 18)).foregroundStyle(.white.opacity(0.45))
                 Text(L("Chọn ứng dụng để xem tệp thừa", "Select an app to inspect leftovers"))
                     .font(.system(size: 11)).foregroundStyle(.white.opacity(0.6))
             }
@@ -710,9 +710,9 @@ struct CleanerHubView: View {
             HStack(spacing: 8) {
                 Image(systemName: "keyboard")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.indigo)
+                    .foregroundStyle(NotchPalette.textPrimary)
                     .frame(width: 28, height: 28)
-                    .background(Circle().fill(Color.indigo.opacity(0.18)))
+                    .background(Circle().fill(Color.white.opacity(0.10)))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(L("Lau bàn phím", "Clean Keyboard"))
                         .font(.system(size: 12, weight: .semibold))
@@ -731,14 +731,14 @@ struct CleanerHubView: View {
                 Spacer(minLength: 0)
                 if perms.accessibilityTrusted {
                     Button(L("Khoá phím", "Lock Keys")) { KeyboardLock.shared.lock() }
-                        .buttonStyle(PillButton(prominent: true, tint: .indigo, compact: true))
+                        .buttonStyle(PillButton(prominent: true, compact: true))
                 } else {
                     NotchPillMenu(
                         title: L("Cấp quyền", "Grant"),
                         symbol: "lock.open",
                         compact: true,
                         prominent: true,
-                        tint: .indigo
+                        tint: NotchPalette.warning
                     ) {
                         Button(L("Đặt lại quyền cũ & cấp lại…", "Reset & Re-grant…")) {
                             Access.resetAndGrant()
@@ -756,7 +756,7 @@ struct CleanerHubView: View {
         .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: NotchTokens.cardCornerRadius).fill(Color.white.opacity(0.07)))
-        .hoverCard(tint: .indigo)
+        .hoverCard()
     }
 
     private var trashQuickCard: some View {

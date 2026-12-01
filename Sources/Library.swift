@@ -81,7 +81,7 @@ struct ShelfChips: View {
                 Text("\(count)").foregroundStyle(.white.opacity(on ? 0.78 : 0.48))
             }
         }
-        .buttonStyle(NotchChipStyle(selected: on, tint: .white, size: .compact))
+        .buttonStyle(NotchChipStyle(selected: on, size: .compact))
     }
 }
 
