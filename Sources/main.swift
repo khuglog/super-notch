@@ -403,7 +403,7 @@ final class NotchModel: ObservableObject {
     var expandedTopInset: CGFloat { physicalNotch ? notchHeight + 1 : (hasNotch ? 8 : 10) }
     var bannerTopInset: CGFloat { physicalNotch ? notchHeight + 2 : 10 }
     var compactCenterGap: CGFloat { hasNotch ? notchWidth + 12 : 24 }
-    var maxCompactWingWidth: CGFloat { min(155, max(28, floor((expandedWidth - compactCenterGap - 28) / 2))) }
+    var maxCompactWingWidth: CGFloat { min(200, max(28, floor((expandedWidth - compactCenterGap - 28) / 2))) }
     var resolvedCompactWidth: CGFloat { compactCenterGap + 2 * (compactWingWidth + 14) }
     var resolvedBannerHeight: CGFloat { max(bannerTopInset + 44, min(bannerTopInset + 116, bannerHeight)) }
     var resolvedExpandedHeight: CGFloat { max(expandedTopInset + 96, min(expandedTopInset + 296, expandedHeight)) }
@@ -673,7 +673,25 @@ final class NotchModel: ObservableObject {
         if case .copied = t, bannerHover {
             return false
         }
-        return true
+        // Chữ tự do (tên thiết bị, tiêu đề) dài hơn cánh tai thỏ gọn: hiện dạng banner cho đủ chữ thay vì cắt "…".
+        return compactLabelFits(t)
+    }
+
+    /// Ước bề ngang cánh trái của dạng gọn (icon ~17pt + khe 5pt + chữ 11.5pt semibold) so với cánh tối đa.
+    private func compactLabelFits(_ t: Transient) -> Bool {
+        let label: String?
+        switch t {
+        case .bluetooth(let dev): label = dev.name
+        case .displayOSD(_, let title, _, _, _): label = title
+        case .handoffSyncing(let deviceName, _): label = deviceName
+        case .handoffDevice(let event): label = event.title
+        case .message(_, let title, _): label = title
+        default: label = nil
+        }
+        guard let label, !label.isEmpty else { return true }
+        let font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+        let textWidth = ceil((label as NSString).size(withAttributes: [.font: font]).width)
+        return textWidth + 22 <= maxCompactWingWidth - 2
     }
 
     func setBannerHover(_ inside: Bool) {

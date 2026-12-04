@@ -230,22 +230,12 @@ struct PowerSystemHubView: View {
                 colors: [ramColor, ramColor.opacity(0.68)]
             )
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 4) {
-                    Text(L("Mạng & Nhiệt", "Net / Therm"))
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.55))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    Spacer(minLength: 2)
-                    Text(therm.0)
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .padding(.horizontal, 5.5)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(therm.2))
-                        .foregroundStyle(therm.1)
-                }
+                // Tiêu đề một mình một hàng (không còn chen với nhãn nhiệt nên không bị thu nhỏ chữ);
+                // nhãn nhiệt xuống hàng riêng có chữ "Nhiệt" đi kèm.
+                Text(L("Mạng & Nhiệt", "Net & Thermal"))
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.55))
+                    .lineLimit(1)
                 VStack(alignment: .leading, spacing: 3) {
                     Label(SystemMonitor.speed(mon.down), systemImage: "arrow.down.circle.fill")
                         .font(.system(size: 10.5, weight: .semibold))
@@ -255,6 +245,21 @@ struct PowerSystemHubView: View {
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(NotchPalette.textSecondary)
                         .lineLimit(1)
+                    HStack(spacing: 4) {
+                        Label(L("Nhiệt", "Thermal"), systemImage: "thermometer.medium")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(NotchPalette.textSecondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 2)
+                        Text(therm.0)
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.horizontal, 5.5)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(therm.2))
+                            .foregroundStyle(therm.1)
+                    }
                 }
                 .monospacedDigit()
                 Sparkline(values: mon.cpuHistory, maxValue: 100)

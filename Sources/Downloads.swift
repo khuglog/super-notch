@@ -465,9 +465,11 @@ struct DownloadCard: View {
 
     var body: some View {
         Button { DownloadWatcher.shared.openSource(item.id) } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(alignment: .top, spacing: 6) {
-                    Image(nsImage: icon).resizable().frame(width: 28, height: 28)
+            // Ngân sách cao 104pt: icon 22 + tên 2 dòng (~27) + thanh 5 + chi tiết (~12) + 4 khe × 4 + lề 2 × 9 ≈ 100pt,
+            // nên tên file luôn đủ 2 dòng thay vì bị ép còn 1.
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .center, spacing: 6) {
+                    Image(nsImage: icon).resizable().frame(width: 22, height: 22)
                     Text(title)
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(item.paused ? Color.white.opacity(0.65) : NotchPalette.info)
@@ -479,6 +481,8 @@ struct DownloadCard: View {
                     .lineLimit(2)
                     .truncationMode(.middle)
                     .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
                 Spacer(minLength: 0)
                 DownloadBar(fraction: item.fraction, paused: item.paused)
                 // Hai cụm neo hai đầu (thay vì một chuỗi dài bị cắt "…" ở vị trí nhảy theo số):
@@ -496,7 +500,7 @@ struct DownloadCard: View {
                 .monospacedDigit()
                 .foregroundStyle(.white.opacity(0.65))
             }
-            .padding(10)
+            .padding(9)
             .frame(width: w, height: h, alignment: .topLeading)
             .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.white.opacity(hovered ? 0.14 : 0.08)))
             .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Color.white.opacity(hovered ? 0.30 : 0.14), lineWidth: 1))
@@ -536,17 +540,9 @@ struct DownloadCard: View {
         .onDisappear { hovered = false }
     }
 
+    /// Nút nổi trên thẻ (Cấp 5c): dùng primitive chung cho nền tối, hover & press thống nhất.
     private func cardButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 9, weight: .bold))
-                .frame(width: 20, height: 20)
-                .background(Circle().fill(Color.black.opacity(0.55)))
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.2), lineWidth: 1))
-                .contentShape(Circle())
-        }
-        .buttonStyle(HoverPlain(scale: 1.06))
-        .help(help)
+        NotchMiniIconButton(symbol: symbol, size: 20, iconSize: 9, overlay: true, help: help, action: action)
     }
 }
 

@@ -953,18 +953,16 @@ struct ScrollingCaptureHUDView: View {
                 }
                 .buttonStyle(PillButton(prominent: true, compact: true))
 
-                Button {
+                NotchMiniIconButton(
+                    symbol: "xmark",
+                    size: 24,
+                    iconSize: 10,
+                    foreground: .white.opacity(0.85),
+                    fillOpacity: 0.14,
+                    help: L("Huỷ chụp cuộn (Esc)", "Cancel scrolling capture (Esc)")
+                ) {
                     controller.cancel()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.75))
-                        .frame(width: 24, height: 24)
-                        .background(Circle().fill(Color.white.opacity(0.14)))
-                        .contentShape(Circle())
                 }
-                .buttonStyle(HoverPlain(scale: 1.06))
-                .help(L("Huỷ chụp cuộn (Esc)", "Cancel scrolling capture (Esc)"))
             }
             .layoutPriority(1)
         }
