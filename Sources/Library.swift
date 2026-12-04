@@ -351,7 +351,11 @@ struct LibraryView: View {
                         HStack(spacing: 6) {
                             if m.libraryTab == .clipboard { ClipChips(m: m, large: true) } else { ShelfChips(m: m) }
                         }
+                        // Chừa chỗ cho chip phóng to & viền khi rê chuột, không bị ScrollView cắt mép.
+                        .padding(.vertical, 4)
+                        .padding(.horizontal, 3)
                     }
+                    .padding(.horizontal, -3)
                 }
             }
             Group {

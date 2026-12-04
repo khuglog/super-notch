@@ -351,9 +351,8 @@ struct PowerMenuBarIconView: View {
                             Image(systemName: device.resolvedSymbol)
                                 .font(.system(size: 10.5 * scaleFactor, weight: .semibold))
                                 .foregroundStyle(baseForeground.opacity(0.9))
-                            Text(device.formattedPercentage)
+                            NumericReadout(text: device.formattedPercentage, template: NumericReadout.digitTemplate(device.formattedPercentage))
                                 .font(.system(size: 11 * scaleFactor, weight: .semibold, design: .rounded))
-                                .monospacedDigit()
                                 .foregroundStyle(baseForeground)
                         }
                     }
@@ -372,14 +371,13 @@ struct PowerMenuBarIconView: View {
                 }
 
                 if displayMode == .percentage || (displayMode == .iconAndPercentage && style == .boltLogo) {
-                    Text("\(battery.percentage)%")
+                    // Giữ chỗ theo số chữ số để thanh menu không xô các icon khác mỗi lần % / phút đổi.
+                    NumericReadout(text: "\(battery.percentage)%", template: NumericReadout.digitTemplate("\(battery.percentage)%"))
                         .font(.system(size: 11.5 * scaleFactor, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
                         .foregroundStyle(baseForeground)
                 } else if displayMode == .timeRemaining {
-                    Text(timeRemainingText)
+                    NumericReadout(text: timeRemainingText, template: NumericReadout.digitTemplate(timeRemainingText))
                         .font(.system(size: 11.5 * scaleFactor, weight: .medium, design: .rounded))
-                        .monospacedDigit()
                         .foregroundStyle(baseForeground)
                 }
             }

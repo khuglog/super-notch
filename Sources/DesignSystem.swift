@@ -136,6 +136,48 @@ enum NotchControlSize {
     }
 }
 
+// MARK: - Số đọc ổn định bề ngang (dùng chung cả Tai thỏ & Cửa sổ)
+
+/// Số liệu thay đổi liên tục (tốc độ tải, %, px, bộ đếm) mà bề ngang không được nhảy theo từng chữ số.
+/// Giữ chỗ bằng `template` (chuỗi mẫu dài nhất có thể, dùng chữ số `8`) nên khung bên ngoài (tai thỏ gọn,
+/// hàng chip, thẻ) không co giãn khi giá trị đổi; nếu giá trị thật dài hơn mẫu thì vẫn nở ra, không bị cắt.
+/// Font đặt từ bên ngoài (`.font(...)`) để chuỗi mẫu và chuỗi thật luôn cùng cỡ.
+struct NumericReadout: View {
+    let text: String
+    let template: String
+    var alignment: Alignment = .trailing
+
+    /// Mẫu chung cho tốc độ dạng `ByteCountFormatter` / `SystemMonitor.speed` ("950 KB/s", "123,4 MB/s").
+    static let speedTemplate = "888.8 MB/s"
+    static let percentTemplate = "100%"
+
+    /// Mẫu suy ra từ chính chuỗi: mỗi cụm chữ số thành ít nhất `minDigits` chữ `8`
+    /// ("2 giờ 5 phút" → "8 giờ 88 phút", "7%" → "88%") để bề ngang chỉ đổi khi cấu trúc chuỗi đổi.
+    static func digitTemplate(_ s: String, minDigits: Int = 2) -> String {
+        var out = ""
+        var run = 0
+        func flush() {
+            if run > 0 { out += String(repeating: "8", count: max(run, minDigits)) }
+            run = 0
+        }
+        for ch in s {
+            if ch.isASCII && ch.isNumber { run += 1 } else { flush(); out.append(ch) }
+        }
+        flush()
+        return out
+    }
+
+    var body: some View {
+        ZStack(alignment: alignment) {
+            Text(template).hidden()
+            Text(text)
+        }
+        .monospacedDigit()
+        .lineLimit(1)
+        .fixedSize()
+    }
+}
+
 // MARK: - Bề mặt Tai thỏ (Notch Dark Glass)
 
 /// Nhãn nhỏ nổi dưới nút trên tai thỏ khi rê chuột.
@@ -521,7 +563,11 @@ private struct NotchChipBody: View {
 
         return Group {
             if let fixedWidth {
-                labelBase.frame(width: fixedWidth, height: size == .micro ? 22 : 26)
+                // Ô cố định (lưới preset): chữ dài (bản dịch) thu nhỏ nhẹ thay vì bị cắt "…".
+                labelBase
+                    .minimumScaleFactor(0.8)
+                    .padding(.horizontal, 4)
+                    .frame(width: fixedWidth, height: size == .micro ? 22 : 26)
             } else {
                 labelBase
                     .fixedSize()

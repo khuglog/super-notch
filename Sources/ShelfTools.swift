@@ -310,9 +310,14 @@ enum ShelfTools {
             p.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
             p.currentDirectoryURL = URL(fileURLWithPath: dir)
             // "./tên" để tên bắt đầu bằng "-" không bị hiểu là tuỳ chọn. Chỉ bỏ -y khi buộc phải dùng symlink qua ổ đĩa khác.
-            let follow = (staging == nil || !usedSymlink) ? ["-y"] : []
-            p.arguments = ["-r", "-q"] + follow + [out.path] + items.map { "./" + $0.lastPathComponent }
-                + ["-x", "*.DS_Store", "-x", "*/__MACOSX/*"]
+            let follow: [String] = (staging == nil || !usedSymlink) ? ["-y"] : []
+            let relative: [String] = items.map { "./" + $0.lastPathComponent }
+            var args: [String] = ["-r", "-q"]
+            args += follow
+            args.append(out.path)
+            args += relative
+            args += ["-x", "*.DS_Store", "-x", "*/__MACOSX/*"]
+            p.arguments = args
             p.standardOutput = FileHandle.nullDevice
             p.standardError = FileHandle.nullDevice
             do { try p.run() } catch { return ([], L("Không nén được", "Couldn\'t compress")) }

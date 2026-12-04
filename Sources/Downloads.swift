@@ -440,6 +440,23 @@ struct DownloadCard: View {
         return parts.isEmpty ? (item.copying ? L("Đang chép", "Copying") : L("Đang tải", "Downloading")) : parts.joined(separator: " · ")
     }
 
+    @ViewBuilder private var detailLeading: some View {
+        if item.paused {
+            Text(L("Tạm dừng", "Paused")).lineLimit(1).fixedSize()
+        } else if let f = item.fraction {
+            NumericReadout(text: "\(Int(f * 100))%", template: NumericReadout.percentTemplate, alignment: .leading)
+        } else {
+            Text(item.copying ? L("Đang chép", "Copying") : L("Đang tải", "Downloading")).lineLimit(1).fixedSize()
+        }
+    }
+
+    private var detailTrailing: String? {
+        if item.paused { return item.fraction.map { "\(Int($0 * 100))%" } }
+        if let r = item.remaining { return DownloadWatcher.remainingText(r) }
+        if item.bytesPerSecond > 0 { return DownloadWatcher.speedText(item.bytesPerSecond) }
+        return nil
+    }
+
     private var title: String {
         if item.receiving { return "AirDrop" }
         if item.copying { return L("Đang chép", "Copying") }
@@ -464,11 +481,20 @@ struct DownloadCard: View {
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
                 DownloadBar(fraction: item.fraction, paused: item.paused)
-                Text(detail)
-                    .font(.system(size: 9.5, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.65))
-                    .lineLimit(1)
+                // Hai cụm neo hai đầu (thay vì một chuỗi dài bị cắt "…" ở vị trí nhảy theo số):
+                // trái là %, phải là thời gian còn lại (hoặc tốc độ khi chưa ước được). Đủ chi tiết nằm ở tooltip.
+                HStack(spacing: 4) {
+                    detailLeading
+                    Spacer(minLength: 4)
+                    if let trailing = detailTrailing {
+                        Text(trailing)
+                            .lineLimit(1)
+                            .truncationMode(.head)
+                    }
+                }
+                .font(.system(size: 9.5, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(.white.opacity(0.65))
             }
             .padding(10)
             .frame(width: w, height: h, alignment: .topLeading)
@@ -494,7 +520,7 @@ struct DownloadCard: View {
             .contentShape(RoundedRectangle(cornerRadius: 13))
         }
         .buttonStyle(HoverPlain(scale: 1))
-        .help(item.source.map { L("Bấm để mở \($0.name)", "Click to open \($0.name)") } ?? item.name)
+        .help(item.source.map { L("\(item.name)\n\(detail)\nBấm để mở \($0.name)", "\(item.name)\n\(detail)\nClick to open \($0.name)") } ?? "\(item.name)\n\(detail)")
         .contextMenu {
             if let s = item.source { Button(L("Mở \(s.name)", "Open \(s.name)")) { DownloadWatcher.shared.openSource(item.id) } }
             Button(L("Hiện trong Finder", "Show in Finder")) { DownloadWatcher.shared.reveal(item.id) }

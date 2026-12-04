@@ -430,11 +430,44 @@ final class NotchModel: ObservableObject {
         }
     }
 
+    /// Thu hẹp tai thỏ gọn có độ trễ: số đang chạy (tốc độ, %, đồng hồ) dao động vài pt thì không co giãn liên tục.
+    private var compactShrinkWork: DispatchWorkItem?
+    private var compactShrinkImmediate = true
+
+    /// Gọi khi dạng gọn vừa xuất hiện: lần đo đầu tiên được áp ngay (kể cả nhỏ hơn bề ngang cũ).
+    func beginCompactMeasurement() {
+        compactShrinkImmediate = true
+    }
+
     func setMeasuredCompactWingWidth(_ raw: CGFloat) {
         let clamped = max(24, min(maxCompactWingWidth, ceil(raw) + 2))
-        if abs(clamped - compactWingWidth) >= 1 {
+        let delta = clamped - compactWingWidth
+        // Nở ra: áp ngay để nội dung không bị cắt.
+        // Thu lại nhiều (đổi hẳn loại nội dung) hoặc lần đo đầu: áp ngay.
+        if delta >= 1 || delta <= -24 || (compactShrinkImmediate && delta <= -1) {
+            compactShrinkWork?.cancel()
+            compactShrinkWork = nil
+            compactShrinkImmediate = false
             compactWingWidth = clamped
+            return
         }
+        compactShrinkImmediate = false
+        guard delta <= -1 else {
+            compactShrinkWork?.cancel()
+            compactShrinkWork = nil
+            return
+        }
+        // Thu lại ít: chờ giá trị ổn định 1,5 giây rồi mới thu.
+        compactShrinkWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.compactShrinkWork = nil
+                if clamped < self.compactWingWidth { self.compactWingWidth = clamped }
+            }
+        }
+        compactShrinkWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
     }
 
     var musicCompact: Bool { Prefs.showMusic && nowPlaying?.playing == true && !(nowPlaying?.title.isEmpty ?? true) }
@@ -1136,6 +1169,7 @@ struct CompactView: View {
         }
         .padding(.horizontal, 14)
         .foregroundStyle(.white)
+        .onAppear { m.beginCompactMeasurement() }
         .onPreferenceChange(CompactLeadingWidthKey.self) { w in
             leadingW = w
             m.setMeasuredCompactWingWidth(max(leadingW, trailingW))
@@ -1204,8 +1238,13 @@ struct CompactView: View {
             HStack(spacing: 5) {
                 Image(systemName: d.copying ? "doc.on.doc.fill" : "arrow.down.circle.fill")
                     .foregroundStyle(NotchPalette.info)
-                Text(d.fraction.map { "\(Int($0 * 100))%" } ?? (d.count > 1 ? L("\(d.count) file", "\(d.count) files") : L("Đang tải", "Downloading")))
-                    .monospacedDigit()
+                if let f = d.fraction {
+                    // Giữ chỗ bằng "100%" để 9% → 10% → 100% không làm tai thỏ co giãn.
+                    NumericReadout(text: "\(Int(f * 100))%", template: NumericReadout.percentTemplate, alignment: .leading)
+                } else {
+                    Text(d.count > 1 ? L("\(d.count) file", "\(d.count) files") : L("Đang tải", "Downloading"))
+                        .monospacedDigit()
+                }
             }
             .font(.system(size: 12, weight: .semibold))
             .help(d.name)
@@ -1226,9 +1265,8 @@ struct CompactView: View {
         if let t = m.transient, m.showsTransientAsCompact(t) {
             compactTransientTrailing(t)
         } else if scroller.isActive {
-            Text("\(scroller.stitchedHeightPx)px")
+            NumericReadout(text: "\(scroller.stitchedHeightPx)px", template: "88888px")
                 .font(.system(size: 12, weight: .bold, design: .rounded))
-                .monospacedDigit()
                 .foregroundStyle(NotchPalette.textPrimary)
                 .contentTransition(.numericText())
         } else if capture.countdownRemaining > 0 {
@@ -1297,12 +1335,13 @@ struct CompactView: View {
             }
         } else if let d = m.downloads {
             HStack(spacing: 6) {
-                if d.bytesPerSecond > 0 {
-                    Text(DownloadWatcher.speedText(d.bytesPerSecond))
-                        .font(.system(size: 10, weight: .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(.white.opacity(0.6))
-                }
+                // Luôn giữ chỗ cho tốc độ (kể cả lúc chưa đo / tạm đứng) để tai thỏ không co giãn theo từng chữ số.
+                NumericReadout(
+                    text: d.bytesPerSecond > 0 ? DownloadWatcher.speedText(d.bytesPerSecond) : "—",
+                    template: NumericReadout.speedTemplate
+                )
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.white.opacity(d.bytesPerSecond > 0 ? 0.6 : 0.35))
                 ProgressRing(fraction: d.fraction)
             }
         } else if m.musicCompact {
@@ -3509,7 +3548,11 @@ struct ShelfView: View {
                         }
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 5) { ShelfChips(m: m) }
+                                // Chừa chỗ cho chip phóng to & viền khi rê chuột, không bị ScrollView cắt mép.
+                                .padding(.vertical, 4)
+                                .padding(.horizontal, 3)
                         }
+                        .padding(.vertical, -4)
                     }
                     if !perms.accessibilityTrusted {
                         accessibilityGrantControl(
