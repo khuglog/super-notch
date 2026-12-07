@@ -10,6 +10,7 @@ struct DisplayHubView: View {
     @ObservedObject private var vdisp = VirtualDisplayManager.shared
     @ObservedObject private var pip = DisplayPiPManager.shared
     @ObservedObject private var perms = PermissionCenter.shared
+    @ObservedObject private var hidpi = HiDPIOverrideManager.shared
     @AppStorage("displayHubSubTab") private var subTabRaw = DisplayHubSubTab.brightness.rawValue
 
     private var subTab: DisplayHubSubTab {
@@ -396,6 +397,7 @@ struct DisplayHubView: View {
     @ViewBuilder
     private var resolutionContent: some View {
         if let d = currentDisplay {
+            let editorID = hidpi.editorDisplayID
             HStack(spacing: 8) {
                 resolutionListCard(d)
                     .frame(width: 326)
@@ -403,6 +405,19 @@ struct DisplayHubView: View {
                     .frame(maxWidth: .infinity)
             }
             .fixedSize(horizontal: false, vertical: true)
+            // Trình thêm HiDPI phủ đúng khung hai thẻ nên tai thỏ giữ nguyên chiều cao.
+            .opacity(editorID == nil ? 1 : 0)
+            .allowsHitTesting(editorID == nil)
+            .accessibilityHidden(editorID != nil)
+            .overlay {
+                if let editorID {
+                    HiDPIOverrideEditor(displayID: editorID)
+                        .transition(.opacity)
+                }
+            }
+            .onChange(of: dm.selectedDisplayID) { _, newID in
+                hidpi.followSelection(newID)
+            }
         } else {
             emptyDisplayCard
         }
@@ -413,6 +428,7 @@ struct DisplayHubView: View {
             ? d.modes.filter(\.isHiDPI)
             : d.modes
         let shownModes = filteredModes.isEmpty ? d.modes : filteredModes
+        let addedByOverride = hidpi.addedSizes(forDisplayID: d.id)
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
@@ -420,6 +436,18 @@ struct DisplayHubView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .lineLimit(1)
                 Spacer(minLength: 4)
+                if !d.isVirtual {
+                    displayChip(
+                        symbol: "plus",
+                        label: L("Thêm HiDPI", "Add HiDPI"),
+                        active: false,
+                        tint: Tab.display.tint
+                    ) {
+                        withAnimation(HoverAnim.layout) {
+                            hidpi.openEditor(for: d.id)
+                        }
+                    }
+                }
                 displayChip(
                     symbol: "sparkles",
                     label: settings.preferHiDPIOnly ? "HiDPI" : L("Tất cả", "All"),
@@ -450,6 +478,9 @@ struct DisplayHubView: View {
                                         .padding(.vertical, 1.5)
                                         .background(Capsule().fill(Color.white.opacity(0.14)))
                                         .foregroundStyle(.white.opacity(0.85))
+                                    if addedByOverride.contains(HiDPISize(width: opt.logicalWidth, height: opt.logicalHeight)) {
+                                        HiDPIAddedBadge()
+                                    }
                                 }
                                 Spacer(minLength: 4)
                                 Text("\(opt.pixelWidth)×\(opt.pixelHeight)")

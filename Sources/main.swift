@@ -7099,6 +7099,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         KeyboardLock.shared.model = model
         PasteStack.shared.setup(model: model)
         FileCutMove.shared.setup(model: model)
+        SmoothScrollManager.shared.setup()
         PrivateVault.shared.setup(model: model)
         // Mở cùng máy bật sẵn cho người cài mới. Người đang dùng bản cũ đã tự chọn bật / tắt
         // trong Cài đặt thì giữ nguyên. Đăng ký không được (ví dụ đang chạy thẳng từ .dmg) thì lần mở sau thử lại.
@@ -7158,6 +7159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MediaWatcher.shared?.stop()
         KeyboardLock.shared.unlock()
         PasteStack.shared.stop(.quit)
+        SmoothScrollManager.shared.tearDown()
     }
 
     private func setupPowerManager() {

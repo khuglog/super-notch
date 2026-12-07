@@ -9,6 +9,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case battery
     case alerts
     case devices
+    case mouse
     case tools
     case app
 
@@ -21,6 +22,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .battery: return L("Pin & Sạc", "Battery & Charging")
         case .alerts: return L("Thông báo & Cảnh báo", "Notifications & Alerts")
         case .devices: return L("Thiết bị", "Devices")
+        case .mouse: return L("Chuột & Cuộn", "Mouse & Scrolling")
         case .tools: return L("Tiện ích & Phím tắt", "Utilities & Shortcuts")
         case .app: return L("Thông tin & Cập nhật", "About & Updates")
         }
@@ -33,6 +35,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .battery: return "battery.100.bolt"
         case .alerts: return "bell.badge.fill"
         case .devices: return "airpodspro"
+        case .mouse: return "computermouse.fill"
         case .tools: return "keyboard"
         case .app: return "info.circle.fill"
         }
@@ -250,6 +253,7 @@ struct SettingsView: View {
         case .battery: batterySection
         case .alerts: alertsSection
         case .devices: devicesSection
+        case .mouse: MouseScrollSettingsView()
         case .tools: toolsAndShortcutsSection
         case .app: updatesAndAppSection
         }
@@ -1751,6 +1755,10 @@ struct SettingsView: View {
                 .labelsHidden()
                 .frame(width: 190)
             }
+
+            Divider()
+
+            HiDPIOverrideSettingsSection()
 
             Divider()
 

@@ -49,6 +49,8 @@ struct PowerSystemHubView: View {
     @StateObject private var mon = SystemMonitor()
     @ObservedObject private var power = PowerManager.shared
     @ObservedObject private var settings = PowerSettings.shared
+    @ObservedObject private var smoothScroll = SmoothScrollSettings.shared
+    @ObservedObject private var smoothScrollManager = SmoothScrollManager.shared
     @State private var subTab: SystemHubSubTab = .overview
     @State private var timeframe: HistoryTimeframe = .twentyFourHours
     @State private var chartMode: NotchChartMode = .level
@@ -346,7 +348,9 @@ struct PowerSystemHubView: View {
                         }
                     }
                 }
-                .frame(height: 118)
+                // 118 − (hàng Cuộn mượt 22 + khoảng cách 6): giữ nguyên chiều cao thẻ, tai thỏ không cao thêm.
+                .frame(height: 90)
+                smoothScrollQuickRow
             }
             .padding(10)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -404,6 +408,39 @@ struct PowerSystemHubView: View {
             .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.07)))
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// Công tắc nhanh Cuộn mượt cho chuột rời (chip bật / tắt cấp 5a + nút mở mục Chuột & Cuộn trong Cài đặt).
+    private var smoothScrollQuickRow: some View {
+        let on = smoothScroll.enabled
+        let needsAccess = on && (smoothScrollManager.status == .needsAccessibility || smoothScrollManager.status == .failed)
+        return HStack(spacing: 6) {
+            Button {
+                SmoothScrollManager.shared.toggleFromNotch()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: needsAccess ? "exclamationmark.triangle.fill" : "computermouse.fill")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text(needsAccess ? L("Cuộn mượt · cấp quyền", "Smooth scroll · allow") : L("Cuộn mượt", "Smooth scroll"))
+                }
+            }
+            .buttonStyle(NotchChipStyle(selected: on, tint: needsAccess ? NotchPalette.warning : NotchPalette.accent, size: .micro))
+            .help(needsAccess
+                  ? L("Cần quyền Trợ năng để làm mượt con lăn chuột", "Needs Accessibility access to smooth the mouse wheel")
+                  : (on ? L("Đang bật cuộn mượt cho chuột rời, bấm để tắt", "Smooth scrolling is on for mouse wheels, click to turn off")
+                        : L("Bật cuộn mượt cho chuột rời", "Turn on smooth scrolling for mouse wheels")))
+            Spacer(minLength: 4)
+            NotchMiniIconButton(
+                symbol: "slider.horizontal.3",
+                size: 22,
+                iconSize: 10,
+                foreground: .white.opacity(0.8),
+                help: L("Cài đặt Chuột & Cuộn", "Mouse & Scrolling settings")
+            ) {
+                AppDelegate.shared?.showSettings(section: .mouse)
+            }
+        }
+        .frame(height: 22)
     }
 
     // MARK: 4. Lịch sử & Biểu đồ (Swift Charts)
