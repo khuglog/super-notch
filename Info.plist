@@ -4,51 +4,51 @@
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>vi</string>
+	<key>CFBundleDisplayName</key>
+	<string>Super Notch</string>
 	<key>CFBundleExecutable</key>
 	<string>SuperNotch</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.hungnguyen719.supernotch</string>
 	<key>CFBundleName</key>
 	<string>Super Notch</string>
-	<key>CFBundleDisplayName</key>
-	<string>Super Notch</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.2.2</string>
+	<string>1.2.3</string>
 	<key>CFBundleVersion</key>
-	<string>10</string>
+	<string>11</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
-	<key>NSHighResolutionCapable</key>
-	<true/>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Super Notch dùng micro để vẽ sóng âm khi có app ghi âm và thu giọng nói khi bạn bật micro lúc quay màn hình. Không lưu hay gửi âm thanh đi đâu ngoài tệp bạn tự quay.</string>
-	<key>NSCameraUsageDescription</key>
-	<string>Super Notch dùng camera khi bạn bật tuỳ chọn hiển thị webcam lúc quay màn hình. Không ghi hay gửi hình ảnh khi bạn không quay.</string>
-	<key>CFBundleIconFile</key>
-	<string>AppIcon</string>
-	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>Super Notch đọc phần trăm pin tai nghe Bluetooth để hiện trên tai thỏ khi tai nghe kết nối.</string>
-	<key>NSAppleEventsUsageDescription</key>
-	<string>Super Notch lưu ghi chú nhanh vào app Notes, và hỏi Apple Music, Spotify đang phát bài gì để hiện trên tai thỏ.</string>
 	<key>NSAccessibilityUsageDescription</key>
 	<string>Super Notch cần quyền Trợ năng để dịch nhanh chữ đang bôi đen, xếp cửa sổ, di chuyển file Finder bằng ⌘X/⌘V, Paste Stack và khoá bàn phím khi lau.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Super Notch lưu ghi chú nhanh vào app Notes, và hỏi Apple Music, Spotify đang phát bài gì để hiện trên tai thỏ.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Super Notch đọc phần trăm pin tai nghe Bluetooth để hiện trên tai thỏ khi tai nghe kết nối.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Super Notch dùng camera khi bạn bật tuỳ chọn hiển thị webcam lúc quay màn hình. Không ghi hay gửi hình ảnh khi bạn không quay.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>Hưng Nguyễn 719</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Super Notch dùng micro để vẽ sóng âm khi có app ghi âm và thu giọng nói khi bạn bật micro lúc quay màn hình. Không lưu hay gửi âm thanh đi đâu ngoài tệp bạn tự quay.</string>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
 		<dict>
-			<key>UTTypeIdentifier</key>
-			<string>com.hungnguyen719.supernotch.clip</string>
-			<key>UTTypeDescription</key>
-			<string>Super Notch clipboard item</string>
 			<key>UTTypeConformsTo</key>
 			<array>
 				<string>public.data</string>
 			</array>
+			<key>UTTypeDescription</key>
+			<string>Super Notch clipboard item</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.hungnguyen719.supernotch.clip</string>
 		</dict>
 	</array>
 </dict>
