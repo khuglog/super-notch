@@ -563,6 +563,7 @@ final class DisplayManager: ObservableObject {
         rawModesByDisplay.removeAll()
 
         let activeScreens = NSScreen.screens
+        var unnamedExternalCount = 0
         for screen in activeScreens {
             guard let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { continue }
             let did = CGDirectDisplayID(num.uint32Value)
@@ -612,7 +613,7 @@ final class DisplayManager: ObservableObject {
 
             let managed = ManagedDisplay(
                 id: did,
-                name: screen.localizedName,
+                name: Self.displayName(screen.localizedName, isBuiltin: isBuiltin, unnamedIndex: &unnamedExternalCount),
                 isBuiltin: isBuiltin,
                 isVirtual: isVirtual,
                 isMain: isMain,
@@ -650,6 +651,16 @@ final class DisplayManager: ObservableObject {
         if !newList.contains(where: { $0.id == selectedDisplayID }), let first = newList.first {
             selectedDisplayID = first.id
         }
+    }
+
+    /// Màn hình không khai tên trong EDID (hay gặp ở màn hình di động) khiến macOS trả tên rỗng: đặt tên dự phòng
+    /// để menu chọn màn hình không chỉ còn mỗi độ phân giải.
+    private static func displayName(_ raw: String, isBuiltin: Bool, unnamedIndex: inout Int) -> String {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty { return name }
+        if isBuiltin { return L("Màn hình tích hợp", "Built-in Display") }
+        unnamedIndex += 1
+        return unnamedIndex == 1 ? L("Màn hình rời", "External Display") : L("Màn hình rời \(unnamedIndex)", "External Display \(unnamedIndex)")
     }
 
     private func buildModeOptions(
