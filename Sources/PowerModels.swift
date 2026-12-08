@@ -63,6 +63,8 @@ enum ChargingState: Equatable, Sendable {
     case charged
     case pluggedNotCharging
     case pausedChargeLimit(limit: Int)
+    /// macOS tạm bỏ qua giới hạn để sạc đầy, hiệu chỉnh lại bộ đo pin (PowerUI "ChargingUpForGauging").
+    case calibratingBattery(limit: Int)
     case unknown
 
     var title: String {
@@ -73,6 +75,8 @@ enum ChargingState: Equatable, Sendable {
         case .pluggedNotCharging: return L("Đã cắm sạc (không sạc)", "Plugged In (Not Charging)")
         case .pausedChargeLimit(let limit):
             return L("Tạm dừng ở giới hạn \(limit)%", "Paused at \(limit)% Limit")
+        case .calibratingBattery:
+            return L("Đang hiệu chỉnh pin", "Calibrating Battery")
         case .unknown: return L("Không rõ", "Unknown")
         }
     }
@@ -167,9 +171,11 @@ struct BatteryInfo: Equatable, Sendable {
         return L("\(m) phút", "\(m)m")
     }
 
-    func resolvedChargingState(chargeLimit: Int?) -> ChargingState {
+    /// `calibratingLimit`: mức giới hạn người dùng đặt, khi macOS đang tạm bỏ qua nó để hiệu chỉnh pin.
+    func resolvedChargingState(chargeLimit: Int?, calibratingLimit: Int? = nil) -> ChargingState {
         guard hasBattery else { return .unknown }
         if !isPluggedIn { return .discharging }
+        if let limit = calibratingLimit { return .calibratingBattery(limit: limit) }
         if isFullyCharged || percentage >= 100 { return .charged }
         if isCharging { return .charging }
         if let limit = chargeLimit, limit < 100, abs(percentage - limit) <= 2 || percentage >= limit {
@@ -575,6 +581,8 @@ struct ChargeLimitStatus: Equatable, Sendable {
     var limitPercentage: Int
     var availableLimits: [Int]
     var lastError: String?
+    /// macOS đang sạc đầy để hiệu chỉnh bộ đo pin, nên tạm bỏ qua giới hạn (chỉ có nghĩa khi `isEnabled`).
+    var isCalibrating: Bool = false
 
     static let unsupported = ChargeLimitStatus(
         isSupported: false,

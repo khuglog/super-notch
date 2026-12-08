@@ -564,6 +564,7 @@ struct PowerMenuBarPopoverView: View {
 
     private var statusIconName: String {
         if power.isPausedAtChargeLimit { return "pause.circle.fill" }
+        if power.calibratingChargeLimit != nil && battery.isPluggedIn { return "gauge.with.dots.needle.67percent" }
         if battery.isCharging || battery.isPluggedIn { return "bolt.fill" }
         return "battery.100"
     }
@@ -624,6 +625,22 @@ struct PowerMenuBarPopoverView: View {
             }
 
             SegmentedBatteryProgressBar(percentage: battery.percentage, tint: accentStatusColor)
+
+            if let limit = power.calibratingChargeLimit, battery.isPluggedIn {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "info.circle.fill").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                    Text(L("macOS đang sạc đầy để hiệu chỉnh pin. Giới hạn \(limit)% sẽ tự bật lại sau đó.",
+                           "macOS is charging to full to calibrate the battery. The \(limit)% limit resumes afterward."))
+                        .font(.system(size: 11, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.06)))
+            }
 
             if power.canActivateTemporaryChargeOverride {
                 Button {

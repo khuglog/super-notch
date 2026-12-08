@@ -7166,7 +7166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let pm = PowerManager.shared
         pm.onPowerStateAlert = { [weak self] pluggedIn, info, _ in
             guard let self else { return }
-            let activeLimit = (pm.chargeLimitStatus.isSupported && pm.chargeLimitStatus.isEnabled) ? pm.chargeLimitStatus.limitPercentage : nil
+            let activeLimit = pm.effectiveChargeLimit
             if pluggedIn {
                 self.model.showTransient(
                     .charging(percent: info.percentage, watts: info.wattageWatts, adapterWatts: info.adapterWatts, limit: activeLimit),
@@ -7178,7 +7178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         pm.onBatteryUpdated = { [weak self] info in
             guard let self, info.isPluggedIn else { return }
-            let activeLimit = (pm.chargeLimitStatus.isSupported && pm.chargeLimitStatus.isEnabled) ? pm.chargeLimitStatus.limitPercentage : nil
+            let activeLimit = pm.effectiveChargeLimit
             self.model.updateChargingTransient(
                 percent: info.percentage,
                 watts: info.wattageWatts,

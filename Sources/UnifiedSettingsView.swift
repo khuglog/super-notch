@@ -687,6 +687,18 @@ struct SettingsView: View {
                         }
                         .glassButton()
                     }
+                } else if let limit = power.calibratingChargeLimit {
+                    Divider()
+                    Label {
+                        Text(L("macOS đang tạm sạc đầy 100% để hiệu chỉnh lại bộ đo pin. Giới hạn \(limit)% sẽ tự bật lại khi hiệu chỉnh xong, không cần làm gì thêm.",
+                               "macOS is temporarily charging to 100% to recalibrate the battery gauge. The \(limit)% limit resumes on its own once it finishes; no action needed."))
+                            .monospacedDigit()
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "gauge.with.dots.needle.67percent")
+                    }
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
                 } else {
                     Text(L("Bật/tắt nhanh Sạc 100% lần này, Chế độ nguồn điện thấp và xem pin trực tiếp ở biểu tượng pin Thanh Menu hoặc Tai thỏ → Hệ thống.",
                            "Quick toggles for 100% Top Up, Low Power Mode, and live battery status live in the Menu Bar battery popover and Notch → System."))

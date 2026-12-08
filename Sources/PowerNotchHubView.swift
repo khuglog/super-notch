@@ -139,7 +139,14 @@ struct PowerSystemHubView: View {
                         .foregroundStyle(.white)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
-                    if let rem = b.formattedTimeRemaining {
+                    if case .calibratingBattery(let limit) = state {
+                        Text(L("Giới hạn \(limit)% tạm hoãn", "\(limit)% limit on hold"))
+                            .font(.system(size: 10))
+                            .monospacedDigit()
+                            .foregroundStyle(.white.opacity(0.6))
+                            .help(L("macOS đang sạc đầy để hiệu chỉnh lại bộ đo pin, rồi sẽ tự quay về giới hạn \(limit)%.",
+                                    "macOS is charging to full to recalibrate the battery gauge, then returns to the \(limit)% limit."))
+                    } else if let rem = b.formattedTimeRemaining {
                         Text(b.isCharging ? L("Đầy sau \(rem)", "Full in \(rem)") : L("Còn \(rem)", "\(rem) left"))
                             .font(.system(size: 10))
                             .monospacedDigit()
@@ -152,7 +159,8 @@ struct PowerSystemHubView: View {
                     }
                 }
                 Spacer(minLength: 0)
-                if power.chargeLimitStatus.isSupported && (power.chargeLimitStatus.isEnabled || power.chargeOverride?.isActive == true) {
+                if power.chargeLimitStatus.isSupported
+                    && ((power.chargeLimitStatus.isEnabled && !power.chargeLimitStatus.isCalibrating) || power.chargeOverride?.isActive == true) {
                     Button {
                         if power.chargeOverride?.isActive == true {
                             power.cancelTemporaryChargeOverride()
@@ -570,7 +578,12 @@ struct PowerSystemHubView: View {
         }()
         return NotchPalette.batteryColor(
             percent: percentage,
-            charging: state == .charging || state == .charged,
+            charging: {
+                switch state {
+                case .charging, .charged, .calibratingBattery: return true
+                default: return false
+                }
+            }(),
             pausedLimit: pausedLimit,
             onNotch: true
         )

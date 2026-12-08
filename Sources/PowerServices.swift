@@ -1016,8 +1016,15 @@ final class NativeChargeLimitService {
             isEnabled: enabledRaw != 0,
             limitPercentage: snappedLimit,
             availableLimits: limits,
-            lastError: firstError ?? error?.localizedDescription
+            lastError: firstError ?? error?.localizedDescription,
+            isCalibrating: enabledRaw != 0 && isCalibratingBattery(client)
         )
+    }
+
+    /// Hỏi lại riêng cờ hiệu chỉnh pin (nhẹ, gọi mỗi lần pin cập nhật khi đang cắm sạc).
+    func fetchIsCalibrating() -> Bool {
+        guard let client, isMCLSupported(client) else { return false }
+        return isCalibratingBattery(client)
     }
 
     func setEnabled(_ enabled: Bool, targetLimit: Int) -> ChargeLimitStatus {
@@ -1056,6 +1063,27 @@ final class NativeChargeLimitService {
         typealias Fn = @convention(c) (AnyObject, Selector) -> ObjCBool
         let imp = unsafeBitCast(client.method(for: sel), to: Fn.self)
         return imp(client, sel).boolValue
+    }
+
+    /// PowerUI `smartChargingUIState`: 18 = "ChargingUpForGauging" (theo
+    /// `+[PowerUISmartChargeUtilities stringForSmartChargingUIState:]`). Lúc này macOS bỏ qua giới hạn
+    /// và sạc tới 100% để hiệu chỉnh bộ đo pin; log PowerUIAgent ghi "MCL will be ignored".
+    private static let uiStateChargingUpForGauging: UInt64 = 18
+
+    private func isCalibratingBattery(_ client: NSObject) -> Bool {
+        let sel = NSSelectorFromString("smartChargingUIState:chargeLimit:chargingOverrideAllowed:withError:")
+        guard client.responds(to: sel) else { return false }
+        typealias Fn = @convention(c) (
+            AnyObject, Selector,
+            UnsafeMutablePointer<UInt64>, UnsafeMutablePointer<UInt64>, UnsafeMutablePointer<ObjCBool>, NSErrorPointer
+        ) -> ObjCBool
+        let imp = unsafeBitCast(client.method(for: sel), to: Fn.self)
+        var state: UInt64 = 0
+        var limit: UInt64 = 0
+        var overrideAllowed = ObjCBool(false)
+        var error: NSError?
+        guard imp(client, sel, &state, &limit, &overrideAllowed, &error).boolValue else { return false }
+        return state == Self.uiStateChargingUpForGauging
     }
 
     private func readMCLEnabled(_ client: NSObject, error: inout NSError?) -> UInt64 {

@@ -135,11 +135,20 @@ final class PowerManager: ObservableObject {
 
     // MARK: - Computed Properties
 
+    /// Mức giới hạn macOS đang thực sự áp dụng; nil khi tắt giới hạn hoặc macOS đang hiệu chỉnh pin.
+    var effectiveChargeLimit: Int? {
+        guard chargeLimitStatus.isSupported, chargeLimitStatus.isEnabled, !chargeLimitStatus.isCalibrating else { return nil }
+        return chargeLimitStatus.limitPercentage
+    }
+
+    /// Mức giới hạn người dùng đặt khi macOS đang tạm bỏ qua nó để hiệu chỉnh pin.
+    var calibratingChargeLimit: Int? {
+        guard chargeLimitStatus.isSupported, chargeLimitStatus.isEnabled, chargeLimitStatus.isCalibrating else { return nil }
+        return chargeLimitStatus.limitPercentage
+    }
+
     var currentChargingState: ChargingState {
-        let activeLimit = (chargeLimitStatus.isSupported && chargeLimitStatus.isEnabled)
-            ? chargeLimitStatus.limitPercentage
-            : nil
-        return battery.resolvedChargingState(chargeLimit: activeLimit)
+        battery.resolvedChargingState(chargeLimit: effectiveChargeLimit, calibratingLimit: calibratingChargeLimit)
     }
 
     var isPausedAtChargeLimit: Bool {
@@ -150,6 +159,7 @@ final class PowerManager: ObservableObject {
     var canActivateTemporaryChargeOverride: Bool {
         chargeLimitStatus.isSupported
             && chargeLimitStatus.isEnabled
+            && !chargeLimitStatus.isCalibrating
             && chargeOverride?.isActive != true
             && battery.isPluggedIn
             && !battery.isFullyCharged
@@ -221,6 +231,7 @@ final class PowerManager: ObservableObject {
     }
 
     private func handleBatteryUpdate(_ info: BatteryInfo) {
+        refreshCalibrationState(info)
         battery = info
         appendHistoryIfNeeded(info)
         evaluateChargeOverrideEnd(info)
@@ -401,6 +412,16 @@ final class PowerManager: ObservableObject {
             }
         }
         onMenuBarUpdate?()
+    }
+
+    /// macOS có thể bắt đầu/kết thúc hiệu chỉnh pin bất cứ lúc nào, nên hỏi lại khi đang cắm sạc.
+    private func refreshCalibrationState(_ info: BatteryInfo) {
+        guard info.hasBattery, info.isPluggedIn,
+              chargeLimitStatus.isSupported, chargeLimitStatus.isEnabled else { return }
+        let calibrating = chargeLimitService.fetchIsCalibrating()
+        if calibrating != chargeLimitStatus.isCalibrating {
+            chargeLimitStatus.isCalibrating = calibrating
+        }
     }
 
     func setChargeLimitEnabled(_ enabled: Bool) {
