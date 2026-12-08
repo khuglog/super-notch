@@ -88,6 +88,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: SuperNotch-build
+          # Chỉ là bản build thử để tải về kiểm tra; file chính thức nằm trong Release. Tự xoá sau 7 ngày.
+          retention-days: 7
           path: |
             build/SuperNotch-*.dmg
             build/SuperNotch-*.zip
