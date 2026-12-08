@@ -68,20 +68,31 @@ struct DisplayOverrideKey: Hashable, Codable, Sendable, Identifiable {
 }
 
 /// Cách mã hoá một mục trong `scale-resolutions` (mọi trường là UInt32 big-endian).
-/// Mặc định `backing16` = [2W, 2H, 0x1, 0x00200000]: dạng cộng đồng đã kiểm chứng (one-key-hidpi; chạy được 1920×1200 HiDPI trên M1 Pro).
-/// Các dạng khác thấy trong tệp của chính Apple trên máy này: 12 byte [W, H, 0x1] (logic, phổ biến nhất), 12 byte [2W, 2H, 0x1],
-/// 16 byte [2W, 2H, 0x9, 0x00a00000] và [2W, 2H, 0x9, 0x00200000], 8 byte [W, H].
-/// Thử dạng khác mà không cần build lại (rồi Cập nhật lại trong tai thỏ):
-/// `defaults write com.hungnguyen719.supernotch displayHiDPIEntryFormat backingBoth` (backing16 | backing12 | logical12 | backingBoth).
+/// - Mac chip Apple: `backing8` = [2W, 2H]. SkyLight (`GenerateModeListForDisplay`) chỉ nhận dạng này, giống mọi tệp Apple
+///   viết cho màn đời Apple Silicon (Studio Display, MacBook Pro 14/16, MacBook Air). Đã kiểm chứng trên Mac mini M4, macOS 27:
+///   dạng 16 byte bị bỏ qua, dạng 8 byte hiện đủ 1440×900 → 2240×1400 HiDPI trên màn 2560×1600 sau khi khởi tạo lại màn hình.
+/// - Mac Intel: `backing16` = [2W, 2H, 0x1, 0x00200000] (IOFramebuffer, dạng one-key-hidpi).
+/// Các dạng còn lại chỉ để đọc / gỡ tệp do bản cũ ghi.
 enum HiDPIEntryFormat: String, CaseIterable, Sendable {
+    case backing8
     case backing16
     case backing12
     case logical12
-    /// one-key-hidpi ghi cả hai mục 12 + 16 byte cho mỗi cỡ.
     case backingBoth
 
     static var current: HiDPIEntryFormat {
-        UserDefaults.standard.string(forKey: "displayHiDPIEntryFormat").flatMap(HiDPIEntryFormat.init(rawValue:)) ?? .backing16
+        #if arch(arm64)
+        return .backing8
+        #else
+        // Bản x86_64 vẫn có thể chạy qua Rosetta trên Mac chip Apple.
+        return HiDPIEntryFormat.isTranslated ? .backing8 : .backing16
+        #endif
+    }
+
+    private static var isTranslated: Bool {
+        var flag: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        return sysctlbyname("sysctl.proc_translated", &flag, &size, nil, 0) == 0 && flag == 1
     }
 }
 
@@ -112,6 +123,9 @@ struct HiDPIDisplayAnalysis {
     let installedSizes: [HiDPISize]
     let candidates: [HiDPICandidate]
     let recommendedSelection: Set<HiDPISize>
+    /// Bộ cỡ nút "Mở khoá HiDPI" cài một lần: mọi cỡ quen thuộc còn thiếu từ ½ bề ngang gốc tới bằng gốc
+    /// (đúng tỉ lệ, trong giới hạn máy chạy được), cộng các cỡ đề xuất.
+    let unlockSelection: Set<HiDPISize>
 
     static let minCustomWidth = 640
     static let minCustomHeight = 360
@@ -182,7 +196,7 @@ struct InstalledHiDPIOverride: Identifiable, Hashable {
     let format: String?
 
     var id: String { key.id }
-    /// Đã đổi cách mã hoá (defaults write) sau khi cài: cho bấm Cập nhật dù chưa đổi lựa chọn.
+    /// Tệp do bản cũ ghi bằng dạng khác (ví dụ 16 byte trên Mac chip Apple): cho bấm Cập nhật để ghi lại đúng dạng.
     var formatIsStale: Bool { format != HiDPIEntryFormat.current.rawValue }
 }
 
@@ -338,6 +352,7 @@ enum HiDPIOverrideFile {
         }
         let w = UInt32(size.width), h = UInt32(size.height)
         switch format {
+        case .backing8: return [pack([w * 2, h * 2])]
         case .backing16: return [pack([w * 2, h * 2, 0x1, 0x0020_0000])]
         case .backing12: return [pack([w * 2, h * 2, 0x1])]
         case .logical12: return [pack([w, h, 0x1])]
@@ -379,7 +394,6 @@ enum HiDPIOverrideFile {
     static func build(
         base: [String: Any],
         key: DisplayOverrideKey,
-        productName: String,
         sizes: [HiDPISize],
         format: HiDPIEntryFormat,
         createdFile: Bool
@@ -387,9 +401,7 @@ enum HiDPIOverrideFile {
         var d = stripped(base)
         d["DisplayVendorID"] = Int(key.vendor)
         d["DisplayProductID"] = Int(key.product)
-        if ((d["DisplayProductName"] as? String) ?? "").isEmpty, !productName.isEmpty {
-            d["DisplayProductName"] = productName
-        }
+        // Không tự điền DisplayProductName: macOS lấy tên từ EDID; ghi tên vào đây sẽ ghim tên đó trong Cài đặt hệ thống.
         var list = (d[scaleKey] as? [Any]) ?? []
         var present = Set(list.compactMap { $0 as? Data })
         var addedSizes: [HiDPISize] = []
@@ -613,6 +625,8 @@ final class HiDPIOverrideManager: ObservableObject {
         }
         let missing = base.filter { !$0.alreadyAvailable && !$0.installed && !$0.mayNotBeSupported && !$0.aspectMismatch }.map(\.size)
         let rec = HiDPICandidates.recommended(missing: missing, nativeW: nw)
+        let wellKnown = Set(HiDPICandidates.wellKnownSizes(nativeW: nw, nativeH: nh))
+        let unlock = Set(missing.filter { $0.width * 2 >= nw && wellKnown.contains($0) }).union(rec)
         let candidates = base.map { c in
             HiDPICandidate(
                 size: c.size,
@@ -633,7 +647,8 @@ final class HiDPIOverrideManager: ObservableObject {
             offeredNow: snap.hidpi,
             installedSizes: ours,
             candidates: candidates,
-            recommendedSelection: rec
+            recommendedSelection: rec,
+            unlockSelection: unlock
         ))
     }
 
@@ -824,12 +839,13 @@ final class HiDPIOverrideManager: ObservableObject {
         // Tệp của công cụ khác (BetterDisplay…): giữ nguyên bản gốc để sao lưu sau khi ghi thành công.
         let foreignOriginal = (fileExists && !alreadyOurs) ? FileManager.default.contents(atPath: path) : nil
         let createdFile = !fileExists || ((current?[HiDPIOverrideFile.Marker.createdFile] as? Bool) ?? false)
-        let base = current ?? HiDPIOverrideFile.read(at: key.systemPath) ?? [:]
+        // Tệp do chính Super Notch tạo: dựng lại từ tệp của Apple (hoặc rỗng) thay vì từ tệp cũ, để bỏ các khoá
+        // bản 1.2.0 từng ghi thêm (DisplayProductName ghim tên màn hình).
+        let base = (createdFile ? nil : current) ?? HiDPIOverrideFile.read(at: key.systemPath) ?? [:]
         let previous = Set(HiDPIOverrideFile.ourSizes(in: current))
         let built = HiDPIOverrideFile.build(
             base: base,
             key: key,
-            productName: productName(displayID),
             sizes: sizes,
             format: HiDPIEntryFormat.current,
             createdFile: createdFile
@@ -1070,13 +1086,6 @@ final class HiDPIOverrideManager: ObservableObject {
         default: symbol = "display"
         }
         model.showTransient(.message(symbol: symbol, title: L("HiDPI màn hình", "Display HiDPI"), detail: text), seconds: 5)
-    }
-
-    private func productName(_ displayID: CGDirectDisplayID) -> String {
-        var name = DisplayManager.shared.displays.first(where: { $0.id == displayID })?.name ?? ""
-        // macOS thêm " (1)", " (2)" khi có hai màn hình trùng tên.
-        if let r = name.range(of: #" \(\d+\)$"#, options: .regularExpression) { name.removeSubrange(r) }
-        return name
     }
 
     private func onlineDisplayIDs() -> [CGDirectDisplayID] {

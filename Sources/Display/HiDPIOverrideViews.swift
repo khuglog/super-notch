@@ -21,6 +21,8 @@ struct HiDPIOverrideEditor: View {
     @State private var customH = ""
     @State private var note: EditorNote?
     @State private var lastName = ""
+    /// false: chế độ gọn (một nút Mở khoá). true: tự chọn từng cỡ.
+    @State private var advanced = false
 
     private struct EditorNote: Equatable {
         let text: String
@@ -42,9 +44,13 @@ struct HiDPIOverrideEditor: View {
             header
             switch result {
             case .ready(let a):
-                chipArea(a)
-                statusLine(a)
-                footer(a)
+                if advanced {
+                    chipArea(a)
+                    statusLine(a)
+                    footer(a)
+                } else {
+                    simpleContent(a)
+                }
             case .blocked(let reason):
                 blockedContent(reason)
             case nil:
@@ -57,6 +63,7 @@ struct HiDPIOverrideEditor: View {
         .onAppear { refresh() }
         .onChange(of: refreshToken) { refresh() }
         .onChange(of: displayID) {
+            advanced = false
             customSizes = []
             customW = ""
             customH = ""
@@ -68,10 +75,17 @@ struct HiDPIOverrideEditor: View {
 
     private var header: some View {
         HStack(spacing: 6) {
-            Image(systemName: "sparkles")
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(NotchPalette.textPrimary)
-            Text(L("Thêm độ phân giải HiDPI", "Add HiDPI resolutions"))
+            if advanced {
+                NotchMiniIconButton(symbol: "chevron.left", size: 22, iconSize: 9.5, help: L("Quay lại", "Back")) {
+                    withAnimation(HoverAnim.layout) { advanced = false }
+                    note = nil
+                }
+            } else {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(NotchPalette.textPrimary)
+            }
+            Text(advanced ? L("Tự chọn cỡ HiDPI", "Choose HiDPI sizes") : L("Mở khoá HiDPI", "Unlock HiDPI"))
                 .font(.system(size: 12, weight: .semibold))
                 .lineLimit(1)
                 .fixedSize()
@@ -79,7 +93,7 @@ struct HiDPIOverrideEditor: View {
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(NotchPalette.textSecondary)
                 .lineLimit(1)
-            if case .ready(let a) = result {
+            if advanced, case .ready(let a) = result {
                 Text(L("gốc \(a.nativeWidth)×\(a.nativeHeight) · \(a.aspectLabel)", "native \(a.nativeWidth)×\(a.nativeHeight) · \(a.aspectLabel)"))
                     .font(.system(size: 10, weight: .semibold))
                     .monospacedDigit()
@@ -88,7 +102,7 @@ struct HiDPIOverrideEditor: View {
                     .fixedSize()
             }
             Spacer(minLength: 4)
-            if case .ready(let a) = result {
+            if advanced, case .ready(let a) = result {
                 legend(a)
             }
             NotchMiniIconButton(symbol: "xmark", size: 22, iconSize: 9.5, help: L("Đóng", "Close")) {
@@ -121,6 +135,192 @@ struct HiDPIOverrideEditor: View {
         .foregroundStyle(NotchPalette.textMuted)
         .lineLimit(1)
         .fixedSize()
+    }
+
+    // MARK: Chế độ gọn
+
+    private enum SimpleState {
+        case unlock([HiDPISize])
+        case nothingMissing
+        case stale([HiDPISize])
+        case notLoaded([HiDPISize])
+        case unlocked([HiDPISize])
+    }
+
+    private func simpleState(_ a: HiDPIDisplayAnalysis) -> SimpleState {
+        let ours = a.installedSizes.sorted()
+        if ours.isEmpty {
+            let toAdd = a.unlockSelection.sorted()
+            return toAdd.isEmpty ? .nothingMissing : .unlock(toAdd)
+        }
+        if hm.installed[a.key]?.formatIsStale ?? false { return .stale(ours) }
+        if a.installedButNotLoaded { return .notLoaded(ours) }
+        return .unlocked(ours)
+    }
+
+    private func simpleContent(_ a: HiDPIDisplayAnalysis) -> some View {
+        let state = simpleState(a)
+        return VStack(alignment: .leading, spacing: 6) {
+            simpleTitle(state)
+            sizeTags(state)
+            Spacer(minLength: 0)
+            simpleStatus(a, state: state)
+            simpleFooter(a, state: state)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func simpleTitle(_ state: SimpleState) -> some View {
+        let (icon, color, text): (String?, Color, String) = {
+            switch state {
+            case .unlock(let s):
+                return (nil, NotchPalette.textPrimary,
+                        L("Thêm \(s.count) độ phân giải HiDPI mà macOS chưa cho chọn:",
+                          "Add \(s.count) HiDPI resolutions macOS doesn't offer:"))
+            case .nothingMissing:
+                return ("checkmark.circle.fill", NotchPalette.textSecondary,
+                        L("macOS đã có đủ các độ phân giải HiDPI phổ biến cho màn này.",
+                          "macOS already offers the common HiDPI resolutions for this display."))
+            case .stale(let s):
+                return ("exclamationmark.triangle.fill", NotchPalette.warning,
+                        L("\(s.count) độ phân giải đã thêm bằng bản cũ bị macOS bỏ qua (sai định dạng). Bấm Sửa lại.",
+                          "\(s.count) resolutions added by an older version are ignored by macOS (wrong format). Click Fix."))
+            case .notLoaded(let s):
+                return ("clock.fill", NotchPalette.warning,
+                        L("Đã ghi \(s.count) độ phân giải nhưng macOS chưa nạp.",
+                          "\(s.count) resolutions are written but macOS hasn't loaded them yet."))
+            case .unlocked(let s):
+                return ("checkmark.circle.fill", NotchPalette.positive,
+                        L("Đã mở khoá \(s.count) độ phân giải HiDPI. Chọn trong danh sách Độ phân giải.",
+                          "\(s.count) HiDPI resolutions unlocked. Pick one in the Resolutions list."))
+            }
+        }()
+        return HStack(alignment: .top, spacing: 5) {
+            if let icon {
+                Image(systemName: icon)
+                    .font(.system(size: 11))
+                    .foregroundStyle(color)
+            }
+            Text(text)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(NotchPalette.textPrimary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private func sizeTags(_ state: SimpleState) -> some View {
+        let sizes: [HiDPISize] = {
+            switch state {
+            case .unlock(let s), .stale(let s), .notLoaded(let s), .unlocked(let s): return s
+            case .nothingMissing: return []
+            }
+        }()
+        if !sizes.isEmpty {
+            ScrollView(.vertical, showsIndicators: false) {
+                HiDPIChipFlow(spacing: 4, lineSpacing: 4) {
+                    ForEach(sizes, id: \.self) { size in
+                        Text(size.label)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.white.opacity(0.10)))
+                            .foregroundStyle(NotchPalette.textPrimary)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    @ViewBuilder
+    private func simpleStatus(_ a: HiDPIDisplayAnalysis, state: SimpleState) -> some View {
+        let st = hm.status.flatMap { $0.key == a.key ? $0 : nil }
+        let showHint: Bool = {
+            switch state {
+            case .unlock, .stale, .notLoaded: return true
+            case .nothingMissing, .unlocked: return false
+            }
+        }()
+        if st != nil || note != nil || showHint {
+            statusLine(a)
+        }
+    }
+
+    private func simpleFooter(_ a: HiDPIDisplayAnalysis, state: SimpleState) -> some View {
+        let busy = hm.isBusy
+        return HStack(spacing: 6) {
+            Button(L("Tự chọn cỡ…", "Choose sizes…")) {
+                note = nil
+                withAnimation(HoverAnim.layout) { advanced = true }
+            }
+            .buttonStyle(NotchButtonStyle(.secondary, size: .compact))
+            .disabled(busy)
+            Spacer(minLength: 6)
+            switch state {
+            case .unlock(let sizes):
+                Button(L("Huỷ", "Cancel")) { close() }
+                    .buttonStyle(NotchButtonStyle(.secondary, size: .compact))
+                lockedPrimary(L("Mở khoá", "Unlock"), disabled: busy) {
+                    hm.install(sizes, displayID: displayID)
+                }
+            case .nothingMissing:
+                Button(L("Đóng", "Close")) { close() }
+                    .buttonStyle(NotchButtonStyle(.secondary, size: .compact))
+            case .stale(let sizes):
+                removeButton(a, disabled: busy)
+                lockedPrimary(L("Sửa lại", "Fix"), disabled: busy) {
+                    hm.install(sizes, displayID: displayID)
+                }
+            case .notLoaded:
+                removeButton(a, disabled: busy)
+                if hm.canAutoReinitialize(displayID) {
+                    Button(L("Kết nối lại", "Reconnect")) {
+                        note = nil
+                        hm.reconnect(displayID)
+                    }
+                    .buttonStyle(NotchButtonStyle(.tinted, size: .compact))
+                    .disabled(busy)
+                }
+                Button(L("Xong", "Done")) { close() }
+                    .buttonStyle(NotchButtonStyle(.secondary, size: .compact))
+            case .unlocked:
+                removeButton(a, disabled: busy)
+                Button(L("Xong", "Done")) { close() }
+                    .buttonStyle(NotchButtonStyle(.primary, size: .compact))
+            }
+        }
+    }
+
+    private func removeButton(_ a: HiDPIDisplayAnalysis, disabled: Bool) -> some View {
+        Button(L("Gỡ", "Remove")) {
+            note = nil
+            hm.remove(a.key)
+        }
+        .buttonStyle(NotchButtonStyle(.destructive, size: .compact))
+        .disabled(disabled)
+        .help(L("Cần mật khẩu quản trị", "Needs an admin password"))
+    }
+
+    private func lockedPrimary(_ title: String, disabled: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            note = nil
+            action()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 9, weight: .bold))
+                Text(title)
+            }
+        }
+        .buttonStyle(NotchButtonStyle(.primary, size: .compact))
+        .disabled(disabled)
+        .help(L("Cần mật khẩu quản trị", "Needs an admin password"))
     }
 
     // MARK: Chip cỡ
@@ -358,7 +558,7 @@ struct HiDPIOverrideEditor: View {
         let r = hm.analyze(displayID)
         result = r
         if case .ready(let a) = r {
-            selection = a.installedSizes.isEmpty ? a.recommendedSelection : Set(a.installedSizes)
+            selection = a.installedSizes.isEmpty ? a.unlockSelection : Set(a.installedSizes)
         }
     }
 
@@ -473,8 +673,8 @@ struct HiDPIOverrideSettingsSection: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(L("Độ phân giải HiDPI bổ sung", "Extra HiDPI resolutions"))
                     .font(.system(size: 13))
-                Text(L("Super Notch ghi tệp ghi đè vào /Library/Displays để macOS cho chọn thêm cỡ HiDPI. Thêm ở tai thỏ: Màn hình → Phân giải & Hz → Thêm HiDPI.",
-                       "Super Notch writes an override file in /Library/Displays so macOS offers more HiDPI sizes. Add them from the notch: Display → HiDPI & Refresh → Add HiDPI."))
+                Text(L("Super Notch ghi tệp ghi đè vào /Library/Displays để macOS cho chọn thêm cỡ HiDPI. Mở ở tai thỏ: Màn hình → Phân giải & Hz → Mở khoá HiDPI.",
+                       "Super Notch writes an override file in /Library/Displays so macOS offers more HiDPI sizes. Open it from the notch: Display → HiDPI & Refresh → Unlock HiDPI."))
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -515,10 +715,12 @@ struct HiDPIOverrideSettingsSection: View {
                 Text(rec.displayName)
                     .font(.system(size: 13))
                     .lineLimit(1)
-                Text(rec.sizes.map(\.label).joined(separator: ", "))
+                Text(rec.formatIsStale
+                     ? L("Bản cũ ghi sai định dạng, mở ở tai thỏ để Sửa lại", "Written in an old format; open it in the notch to Fix")
+                     : rec.sizes.map(\.label).joined(separator: ", "))
                     .font(.system(size: 11.5))
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(rec.formatIsStale ? AnyShapeStyle(NotchPalette.warning) : AnyShapeStyle(.secondary))
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .help(rec.sizes.map(\.label).joined(separator: ", "))

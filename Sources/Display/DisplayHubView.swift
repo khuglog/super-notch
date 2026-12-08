@@ -437,10 +437,11 @@ struct DisplayHubView: View {
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if !d.isVirtual {
+                    let unlocked = !addedByOverride.isEmpty
                     displayChip(
-                        symbol: "plus",
-                        label: L("Thêm HiDPI", "Add HiDPI"),
-                        active: false,
+                        symbol: unlocked ? "lock.open.fill" : "lock.open",
+                        label: unlocked ? L("HiDPI+", "HiDPI+") : L("Mở khoá HiDPI", "Unlock HiDPI"),
+                        active: unlocked,
                         tint: Tab.display.tint
                     ) {
                         withAnimation(HoverAnim.layout) {
