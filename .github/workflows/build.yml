@@ -1,6 +1,6 @@
 # GitHub tự build Super Notch trên máy Mac của GitHub:
 #  - Mỗi lần đẩy code lên main (hoặc bấm Run workflow): build thử, file .dmg nằm ở mục Artifacts.
-#  - Mỗi lần Publish một Release (tag vX.Y): ký app, gắn SuperNotch-X.Y.dmg, SuperNotch.dmg, .zip, .zip.sig vào Release.
+#  - Mỗi lần Publish một Release (tag vX.Y): ký app, gắn SuperNotch-X.Y.dmg, .zip, .zip.sig vào Release.
 # Ký app cần secret SUPERNOTCH_SIGNING (chứng chỉ ký app + khoá ký gói cập nhật).
 name: Build Super Notch
 
@@ -100,12 +100,16 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cp build/SuperNotch-*.dmg build/SuperNotch.dmg
-          FILES=(build/SuperNotch-*.dmg build/SuperNotch.dmg build/SuperNotch-*.zip)
+          # Không gắn SuperNotch.dmg (cùng tên mọi bản): Safari không ghi đè được SuperNotch.dmg cũ trong Downloads.
+          # Gắn lần lượt .sig → .zip → .dmg: app thấy .zip mà chưa có .sig thì hiểu là bản không ký, khỏi chờ.
+          FILES=()
           if ls build/SuperNotch-*.zip.sig >/dev/null 2>&1; then
             FILES+=(build/SuperNotch-*.zip.sig)
           fi
-          gh release upload "$GITHUB_REF_NAME" "${FILES[@]}" --clobber
+          FILES+=(build/SuperNotch-*.zip build/SuperNotch-*.dmg)
+          for f in "${FILES[@]}"; do
+            gh release upload "$GITHUB_REF_NAME" "$f" --clobber
+          done
 
       - name: Xoá keychain tạm
         if: always()

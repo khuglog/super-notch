@@ -5908,7 +5908,6 @@ enum AppInfo {
     static var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?" }
     static var build: String { Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?" }
     static let repoURL = URL(string: "https://github.com/khuglog/super-notch")!
-    static let latestDmgURL = URL(string: "https://github.com/khuglog/super-notch/releases/latest/download/SuperNotch.dmg")!
     static let apiLatestRelease = URL(string: "https://api.github.com/repos/khuglog/super-notch/releases/latest")!
     static let apiReleases = URL(string: "https://api.github.com/repos/khuglog/super-notch/releases?per_page=1")!
     static let authorName = "Hưng Nguyễn 719"
@@ -6564,7 +6563,9 @@ struct BugReportView: View {
 
 /// Kiểm tra chữ ký gói cập nhật. Khoá bí mật tương ứng nằm trong secret SUPERNOTCH_SIGNING.
 enum UpdateSecurity {
-    static let publicKeyBase64 = ""
+    /// Khoá công khai ed25519 của gói cập nhật. Khoá bí mật nằm trong secret SUPERNOTCH_SIGNING của GitHub
+    /// (bản sao ở Keychain: "Super Notch release signing (SUPERNOTCH_SIGNING)"). Đổi khoá là bản cũ không tự cài được bản mới.
+    static let publicKeyBase64 = "k5uehSWPHdeB115NpmtoGB3xrnx/UD7rowHWVvKKYbM="
 
     static func verify(_ data: Data, signature: Data) -> Bool {
         guard !publicKeyBase64.isEmpty,
@@ -6649,11 +6650,18 @@ final class Updater: ObservableObject {
         var notes: String { body ?? "" }
         var zipURL: URL? { assets.first { $0.name.hasSuffix(".zip") }?.browser_download_url }
         var sigURL: URL? { assets.first { $0.name.hasSuffix(".zip.sig") }?.browser_download_url }
+        /// Ưu tiên gói mang số phiên bản (SuperNotch-X.Y.Z.dmg). Các bản đến 1.2.3 còn kèm SuperNotch.dmg cùng tên:
+        /// Downloads còn SuperNotch.dmg cũ (nhất là khi đang mở) thì Safari tải xong mà không ghi được
+        /// (NSURLErrorCannotMoveFile), người dùng mở ra lại là bản cũ.
         var dmgURL: URL? {
-            assets.first { $0.name.caseInsensitiveCompare("SuperNotch.dmg") == .orderedSame }?.browser_download_url
-                ?? assets.first { $0.name.lowercased().hasSuffix(".dmg") }?.browser_download_url
+            let dmgs = assets.filter { $0.name.lowercased().hasSuffix(".dmg") }
+            return (dmgs.first { $0.name.caseInsensitiveCompare("SuperNotch-\(version).dmg") == .orderedSame }
+                ?? dmgs.first { $0.name.caseInsensitiveCompare("SuperNotch.dmg") != .orderedSame }
+                ?? dmgs.first)?.browser_download_url
         }
-        var directDownloadURL: URL { dmgURL ?? AppInfo.latestDmgURL }
+        /// Chưa có .dmg (vừa phát hành, gói đang gắn) thì mở trang Release.
+        var directDownloadURL: URL { dmgURL ?? html_url }
+        var dmgFileName: String { dmgURL?.lastPathComponent ?? "SuperNotch-\(version).dmg" }
         var canAutoInstall: Bool { zipURL != nil && sigURL != nil && !UpdateSecurity.publicKeyBase64.isEmpty }
     }
 
@@ -6758,9 +6766,9 @@ final class Updater: ObservableObject {
                 // Vừa bấm phát hành thì GitHub đã coi là bản mới nhất nhưng gói cài phải ~5 phút sau mới gắn vào.
                 // Lúc đó chưa báo (kiểm tra nền) và hẹn hỏi lại, để không kẹt ở nút tải thủ công.
                 // Hết lượt chờ mà vẫn thiếu gói (bản phát hành lỗi) thì vẫn báo, người dùng tải thủ công.
+                // CI gắn .sig trước .zip, nên đã có .zip mà không có .sig là bản không ký: báo luôn, khỏi chờ.
                 let waitingForAssets = rel.dmgURL == nil && rel.zipURL == nil
-                let waitingForSig = !UpdateSecurity.publicKeyBase64.isEmpty && !rel.canAutoInstall && rel.zipURL != nil
-                if waitingForAssets || waitingForSig {
+                if waitingForAssets {
                     if scheduleRetry(for: rel.version), background { return }
                 } else {
                     Prefs.lastUpdateCheck = Date()
@@ -6790,6 +6798,10 @@ final class Updater: ObservableObject {
         case .downloading, .installing: return
         default: break
         }
+        // Đặt trạng thái ngay tại đây, không đợi Task: hai lần gọi liền nhau (vd chế độ tự cập nhật + bấm nút)
+        // sẽ không chạy hai lượt cài song song, tranh nhau thay app.
+        state = .downloading(rel)
+        onChange?()
         Task { await performInstall(rel) }
     }
 
@@ -6797,8 +6809,6 @@ final class Updater: ObservableObject {
         var unpackedTempRoot: URL?
         do {
             guard let zipURL = rel.zipURL, let sigURL = rel.sigURL else { throw UpdateError.missingPackage }
-            state = .downloading(rel)
-            onChange?()
             let (zipData, zipResp) = try await URLSession.shared.data(from: zipURL)
             let (sigData, sigResp) = try await URLSession.shared.data(from: sigURL)
             guard (zipResp as? HTTPURLResponse)?.statusCode == 200,
@@ -6988,15 +6998,16 @@ struct UpdateView: View {
                     Button {
                         NSWorkspace.shared.open(rel.directDownloadURL)
                     } label: {
-                        Text(L("Tải SuperNotch.dmg", "Download SuperNotch.dmg")).font(.system(size: 12))
+                        Text(L("Tải \(rel.dmgFileName)", "Download \(rel.dmgFileName)"))
+                            .font(.system(size: 12)).monospacedDigit()
                     }
                     .glassButton(fullWidth: true).controlSize(.large)
                 } else {
                     Button {
                         NSWorkspace.shared.open(rel.directDownloadURL)
                     } label: {
-                        Label(L("Tải SuperNotch.dmg", "Download SuperNotch.dmg"), systemImage: "arrow.down.circle.fill")
-                            .font(.system(size: 13, weight: .semibold)).padding(.vertical, 4)
+                        Label(L("Tải \(rel.dmgFileName)", "Download \(rel.dmgFileName)"), systemImage: "arrow.down.circle.fill")
+                            .font(.system(size: 13, weight: .semibold)).monospacedDigit().padding(.vertical, 4)
                     }
                     .glassButton(prominent: true, fullWidth: true).controlSize(.large)
                     Button {

@@ -48,7 +48,21 @@ xcrun clang -dynamiclib -fobjc-arc -O2 -arch arm64 -arch x86_64 -mmacosx-version
   -framework Foundation Helper/supermedia.m -o "${APP}/Contents/Resources/libsupermedia.dylib"
 cp Helper/supermedia.pl "${APP}/Contents/Resources/supermedia.pl"
 if [[ -z "${SIGN_IDENTITY:-}" ]]; then
-  if security find-identity -v -p codesigning 2>/dev/null | grep -Fq '"Super Notch Local Dev"'; then
+  # Ưu tiên chứng chỉ phát hành (scripts/setup_release_cert.sh): bản trên máy cùng chữ ký với bản phát hành.
+  # Nó nằm trong keychain riêng, chưa được tin cậy (tự ký) nên ký theo mã SHA-1.
+  RELEASE_KC="${HOME}/Library/Keychains/supernotch-release.keychain-db"
+  RELEASE_HASH=""
+  if [[ -f "${RELEASE_KC}" ]] \
+    && RELEASE_KCPW="$(security find-generic-password -s "Super Notch release keychain" -w 2>/dev/null)" \
+    && security unlock-keychain -p "${RELEASE_KCPW}" "${RELEASE_KC}" 2>/dev/null; then
+    RELEASE_HASH="$(security find-certificate -c "Super Notch Release" -Z "${RELEASE_KC}" 2>/dev/null \
+      | awk '/SHA-1/ && !f {print $3; f=1}' || true)"
+  fi
+  if [[ -n "${RELEASE_HASH}" ]]; then
+    SIGN_IDENTITY="${RELEASE_HASH}"
+    SIGN_KEYCHAIN="${RELEASE_KC}"
+    echo "→ Ký bằng chứng chỉ phát hành \"Super Notch Release\""
+  elif security find-identity -v -p codesigning 2>/dev/null | grep -Fq '"Super Notch Local Dev"'; then
     SIGN_IDENTITY="Super Notch Local Dev"
   else
     SIGN_IDENTITY="-"
@@ -58,7 +72,7 @@ fi
 codesign --force --sign "${SIGN_IDENTITY}" ${SIGN_KEYCHAIN:+--keychain "${SIGN_KEYCHAIN}"} "${APP}/Contents/Resources/libsupermedia.dylib"
 
 if [[ "${SIGN_IDENTITY}" == "-" ]]; then
-  echo "⚠ Ký ad-hoc (bản thử). Để giữ ổn định quyền macOS qua các lần build, chạy: ./scripts/setup_dev_cert.sh"
+  echo "⚠ Ký ad-hoc (bản thử). Để giữ ổn định quyền macOS qua các lần build, chạy: ./scripts/setup_release_cert.sh (hoặc ./scripts/setup_dev_cert.sh)"
   codesign --force --sign - --identifier com.hungnguyen719.supernotch "${APP}"
 else
   echo "✓ Ký bằng chứng chỉ: ${SIGN_IDENTITY}"
