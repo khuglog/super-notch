@@ -363,7 +363,7 @@ struct LibraryView: View {
                 case .clipboard: clipGrid
                 case .shelf: shelfGrid
                 case .notes: BigNotesView(m: m)
-                case .translate: TranslateView(m: m).padding(.top, 4)
+                case .translate: TranslateView(m: m, showsSubTabs: true).padding(.top, 4)
                 }
             }
             .transition(.opacity.combined(with: .scale(scale: 0.98)))
@@ -589,6 +589,10 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
         panel?.level = .normal
     }
 
+    func syncSharingType() {
+        panel?.sharingType = Prefs.hideFloatingFromScreenSharing ? .none : .readOnly
+    }
+
     func show(_ m: NotchModel) {
         if panel == nil {
             // Có ba nút đỏ / vàng / xanh như cửa sổ thường (và ⌘W để đóng), thanh tiêu đề trong suốt
@@ -612,6 +616,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
             p.minSize = NSSize(width: 820, height: 460)
             p.collectionBehavior = [.moveToActiveSpace, .fullScreenNone]
             p.appearance = NSAppearance(named: .darkAqua)
+            p.sharingType = Prefs.hideFloatingFromScreenSharing ? .none : .readOnly
             p.contentView = Self.makeHost(m)
             p.setFrameAutosaveName("SuperNotchBigBoard")
             if !p.setFrameUsingName("SuperNotchBigBoard") { place(p) }
@@ -666,70 +671,3 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
     }
 }
 
-/// Ghi chú cỡ lớn trong bảng lớn: ô gõ to + danh sách ghi chú gần đây.
-struct BigNotesView: View {
-    @ObservedObject var m: NotchModel
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            VStack(alignment: .leading, spacing: 10) {
-                ZStack(alignment: .topLeading) {
-                    TextEditor(text: $m.noteDraft)
-                        .font(.system(size: 15))
-                        .scrollContentBackground(.hidden)
-                        .padding(10)
-                        .onKeyPress(.return, phases: .down) { press in
-                            guard press.modifiers.contains(.command) else { return .ignored }
-                            NotesSaver.save(m)
-                            return .handled
-                        }
-                    if m.noteDraft.isEmpty {
-                        Text(L("Gõ ý tưởng… Enter để xuống dòng, ⌘ Enter để lưu vào Notes", "Type an idea… Enter for a new line, ⌘ Enter to save to Notes"))
-                            .font(.system(size: 15)).foregroundStyle(.white.opacity(0.35))
-                            .padding(.horizontal, 15).padding(.vertical, 10)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.black.opacity(0.25)))
-                HStack {
-                    Text(m.noteStatus ?? L("Lưu vào app Ghi chú, thư mục Super Notch", "Save to the Notes app, Super Notch folder"))
-                        .font(.system(size: 12)).foregroundStyle(.white.opacity(0.6)).lineLimit(2)
-                    Spacer()
-                    Button(L("Lưu vào Notes", "Save to Notes")) { NotesSaver.save(m) }
-                        .buttonStyle(PillButton(prominent: true))
-                        .disabled(m.noteDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                Text(L("Gần đây", "Recent")).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.55))
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(m.notes) { n in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(n.text).font(.system(size: 12)).lineLimit(4)
-                                HStack(spacing: 6) {
-                                    Image(systemName: n.savedToNotes ? "checkmark.circle.fill" : "circle.dashed")
-                                        .foregroundStyle(n.savedToNotes ? Color.green : Color.white.opacity(0.4))
-                                    Text(n.date, style: .relative)
-                                    Spacer()
-                                    Button(L("Chép", "Copy")) { ClipboardWatcher.shared?.copyText(n.text, source: L("Super Notch · Ghi chú", "Super Notch · Notes")) }
-                                        .buttonStyle(HoverPlain()).foregroundStyle(Color.accentColor)
-                                }
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.white.opacity(0.5))
-                            }
-                            .padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.07)))
-                        }
-                        if m.notes.isEmpty {
-                            Text(L("Chưa có ghi chú nào", "No notes yet")).font(.system(size: 12)).foregroundStyle(.white.opacity(0.45))
-                        }
-                    }
-                }
-            }
-            .frame(width: 280)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}

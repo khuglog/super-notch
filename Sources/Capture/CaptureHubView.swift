@@ -25,13 +25,12 @@ enum CaptureHubSubTab: String, CaseIterable, NotchSubTabItem {
     }
 }
 
-struct CaptureHubView: View {
-    @ObservedObject var m: NotchModel
+/// Hàng nổi bật của Chụp & Quay: 2 mục con (Chụp ảnh / Quay video) và phần phụ theo ngữ cảnh
+/// (cấp quyền, Sửa ảnh vừa chụp, đồng hồ quay + Dừng, hoặc gợi ý phím tắt nếu còn chỗ).
+struct CaptureHeaderAccessory: View {
     @ObservedObject private var perms = PermissionCenter.shared
     @ObservedObject private var engine = CaptureEngine.shared
-    @ObservedObject private var settings = CaptureSettings.shared
     @ObservedObject private var recorder = ScreenRecorderEngine.shared
-    @ObservedObject private var recSettings = RecordingSettings.shared
     @AppStorage("captureHubSubTab") private var subTabRaw = CaptureHubSubTab.screenshot.rawValue
 
     private var subTab: CaptureHubSubTab {
@@ -39,19 +38,13 @@ struct CaptureHubView: View {
     }
 
     var body: some View {
-        VStack(spacing: 7) {
-            subTabBar
-            Group {
-                switch subTab {
-                case .screenshot: screenshotGrid
-                case .recording: recordingGrid
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .top)
+        ViewThatFits(in: .horizontal) {
+            row(showHint: true)
+            row(showHint: false)
         }
     }
 
-    private var subTabBar: some View {
+    private func row(showHint: Bool) -> some View {
         let subTabBinding = Binding<CaptureHubSubTab>(
             get: { subTab },
             set: { subTabRaw = $0.rawValue }
@@ -74,11 +67,12 @@ struct CaptureHubView: View {
                         }
                     }
                     .buttonStyle(NotchButtonStyle(.tinted, tint: NotchPalette.accent, size: .compact))
-                } else {
+                } else if showHint {
                     Text(L("⌃⇧A vùng · ⌃⇧S cuộn · ⌃⇧W cửa sổ · ⌃⇧O OCR", "⌃⇧A region · ⌃⇧S scroll · ⌃⇧W window · ⌃⇧O OCR"))
                         .font(.system(size: 10.5))
                         .foregroundStyle(.white.opacity(0.45))
                         .lineLimit(1)
+                        .fixedSize()
                 }
             } else {
                 if !perms.screenRecordingGranted {
@@ -88,7 +82,7 @@ struct CaptureHubView: View {
                         Circle()
                             .fill(recorder.isPaused ? NotchPalette.warning : NotchPalette.destructive)
                             .frame(width: 7, height: 7)
-                        Text(Self.formatDuration(recorder.elapsedSeconds))
+                        Text(CaptureHubView.formatDuration(recorder.elapsedSeconds))
                             .font(.system(size: 11, weight: .bold))
                             .monospacedDigit()
                             .foregroundStyle(recorder.isPaused ? NotchPalette.warning : NotchPalette.destructive)
@@ -108,13 +102,40 @@ struct CaptureHubView: View {
                         }
                     }
                     .buttonStyle(NotchButtonStyle(.tinted, tint: NotchPalette.accent, size: .compact))
-                } else {
+                } else if showHint {
                     Text(L("⌃⇧R quay/dừng · H.264/HEVC 60fps · xuất MP4 & GIF", "⌃⇧R record/stop · H.264/HEVC 60fps · MP4 & GIF"))
                         .font(.system(size: 10.5))
                         .foregroundStyle(.white.opacity(0.45))
                         .lineLimit(1)
+                        .fixedSize()
                 }
             }
+        }
+    }
+}
+
+struct CaptureHubView: View {
+    @ObservedObject var m: NotchModel
+    @ObservedObject private var perms = PermissionCenter.shared
+    @ObservedObject private var engine = CaptureEngine.shared
+    @ObservedObject private var settings = CaptureSettings.shared
+    @ObservedObject private var recorder = ScreenRecorderEngine.shared
+    @ObservedObject private var recSettings = RecordingSettings.shared
+    @AppStorage("captureHubSubTab") private var subTabRaw = CaptureHubSubTab.screenshot.rawValue
+
+    private var subTab: CaptureHubSubTab {
+        CaptureHubSubTab(rawValue: subTabRaw) ?? .screenshot
+    }
+
+    var body: some View {
+        VStack(spacing: 7) {
+            Group {
+                switch subTab {
+                case .screenshot: screenshotGrid
+                case .recording: recordingGrid
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .top)
         }
     }
 
@@ -177,7 +198,7 @@ struct CaptureHubView: View {
                 }
                 .buttonStyle(PillButton(compact: true))
 
-                Button(L("Toàn MH", "Full Screen")) {
+                Button(L("Toàn màn", "Full Screen")) {
                     engine.startCapture(.fullScreen)
                 }
                 .buttonStyle(PillButton(prominent: true, compact: true))
@@ -198,9 +219,9 @@ struct CaptureHubView: View {
             activeCard(
                 symbol: "eyedropper.halffull",
                 tint: NotchPalette.neutral,
-                title: L("Lấy mã màu", "Color Picker"),
-                detail: m.lastColor.map { L("Vừa lấy \($0) · đã chép", "Picked \($0) · copied") }
-                    ?? L("Chọn điểm bất kỳ trên màn hình", "Pick any pixel color on screen")
+                title: L("Lấy màu & Đo kích thước", "Color & Measure"),
+                detail: m.lastColor.map { L("Vừa lấy \($0) · Đo pixel UI", "Picked \($0) · UI Measure") }
+                    ?? L("Lấy mã màu & đo kích thước UI", "Pick pixel color & measure UI")
             ) {
                 if let hex = m.lastColor, let c = ClipParse.color(hex) {
                     RoundedRectangle(cornerRadius: 5)
@@ -208,6 +229,9 @@ struct CaptureHubView: View {
                         .frame(width: 18, height: 18)
                         .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.white.opacity(0.3)))
                 }
+                Button(L("Đo", "Measure")) { ScreenMeasureOverlay.shared.start() }
+                    .buttonStyle(PillButton(compact: true))
+                    .help(L("Đo khoảng cách & kích thước phần tử UI trên màn hình", "Measure UI element distances and sizes on screen"))
                 Button(L("Lấy màu", "Pick")) { ColorPick.start(m) }
                     .buttonStyle(PillButton(prominent: true, compact: true))
             }
@@ -256,7 +280,7 @@ struct CaptureHubView: View {
                     }
                     .help(L("Đếm ngược trước khi quay toàn màn hình", "Countdown before full-screen recording"))
 
-                    Button(L("Quay MH", "Record")) {
+                    Button(L("Quay", "Record")) {
                         recorder.startRecording(.fullScreen)
                     }
                     .buttonStyle(PillButton(prominent: true, compact: true))
@@ -286,7 +310,7 @@ struct CaptureHubView: View {
                 symbol: "waveform.and.mic",
                 tint: NotchPalette.neutral,
                 title: L("Âm thanh hệ thống & Micro", "System Audio & Mic"),
-                detail: L("Thu trực tiếp qua ScreenCaptureKit", "Native ScreenCaptureKit audio + mic")
+                detail: L("Thu tiếng của máy và tiếng nói qua micro", "Record your Mac's sound and your voice")
             ) {
                 toggleChip(
                     symbol: "speaker.wave.2.fill",
@@ -421,7 +445,7 @@ struct CaptureHubView: View {
         .hoverCard(tint: tint)
     }
 
-    private static func formatDuration(_ sec: TimeInterval) -> String {
+    static func formatDuration(_ sec: TimeInterval) -> String {
         let total = max(0, Int(sec.rounded(.down)))
         return String(format: "%02d:%02d", total / 60, total % 60)
     }

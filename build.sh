@@ -29,6 +29,7 @@ for ARCH in arm64 x86_64; do
     -framework LocalAuthentication -framework CryptoKit -framework Security \
     -framework Charts -framework CoreBluetooth -framework IOBluetooth -framework ApplicationServices -framework AudioToolbox \
     -framework ScreenCaptureKit -framework CoreMedia -framework VideoToolbox -framework Metal -framework MetalKit -framework QuartzCore \
+    -framework EventKit -framework CoreMediaIO -framework CoreServices \
     -Xfrontend -disable-autolink-framework -Xfrontend Translation \
     -Xlinker -weak_framework -Xlinker Translation
 done

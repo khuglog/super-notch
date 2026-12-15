@@ -31,6 +31,8 @@ final class PowerMenuBarController: NSObject, NSPopoverDelegate {
         let scale: CGFloat
     }
 
+    private nonisolated static let statusAutosaveName = "SuperNotch.PowerBattery"
+
     private let power: PowerManager
     private let settings: PowerSettings
     private var statusItem: NSStatusItem?
@@ -64,7 +66,8 @@ final class PowerMenuBarController: NSObject, NSPopoverDelegate {
             NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver)
             self.spaceObserver = nil
         }
-        teardownStatusItem()
+        // Thoát app: không gỡ biểu tượng để macOS giữ vị trí người dùng đã kéo.
+        teardownStatusItem(removeItem: false)
     }
 
     private func setupPopover() {
@@ -82,6 +85,7 @@ final class PowerMenuBarController: NSObject, NSPopoverDelegate {
     private func ensureStatusItem() {
         guard statusItem == nil else { return }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.autosaveName = Self.statusAutosaveName
         statusItem = item
         if let button = item.button {
             button.target = self
@@ -97,12 +101,12 @@ final class PowerMenuBarController: NSObject, NSPopoverDelegate {
         updateStatusItemIcon()
     }
 
-    private func teardownStatusItem() {
+    private func teardownStatusItem(removeItem: Bool = true) {
         closePopover(nil)
         appearanceObservation?.invalidate()
         appearanceObservation = nil
-        if let item = statusItem {
-            NSStatusBar.system.removeStatusItem(item)
+        if removeItem, let item = statusItem {
+            StatusItemPositionKeeper.remove(item, autosaveName: Self.statusAutosaveName)
             statusItem = nil
         }
         lastRenderSignature = nil
@@ -177,7 +181,7 @@ final class PowerMenuBarController: NSObject, NSPopoverDelegate {
         power.refreshBluetooth()
         power.refreshEnergyConsumers()
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
 
         removeEventMonitor()
         eventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in

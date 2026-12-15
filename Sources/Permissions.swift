@@ -6,6 +6,7 @@ import AVFoundation
 import CoreBluetooth
 import CoreGraphics
 import Darwin
+import EventKit
 import SwiftUI
 
 enum PermissionKind: String, CaseIterable, Identifiable {
@@ -14,6 +15,8 @@ enum PermissionKind: String, CaseIterable, Identifiable {
     case bluetooth
     case screenRecording
     case camera
+    case calendar
+    case reminders
     case automation
     case fullDiskAccess
 
@@ -26,6 +29,8 @@ enum PermissionKind: String, CaseIterable, Identifiable {
         case .bluetooth: return L("Bluetooth", "Bluetooth")
         case .screenRecording: return L("Ghi màn hình", "Screen Recording")
         case .camera: return L("Camera", "Camera")
+        case .calendar: return L("Lịch (Calendar)", "Calendar")
+        case .reminders: return L("Lời nhắc (Reminders)", "Reminders")
         case .automation: return L("Tự động hoá (Notes / Music)", "Automation (Notes / Music)")
         case .fullDiskAccess: return L("Truy cập ổ đĩa đầy đủ", "Full Disk Access")
         }
@@ -48,6 +53,12 @@ enum PermissionKind: String, CaseIterable, Identifiable {
         case .camera:
             return L("Hiển thị khung webcam nổi tuỳ chọn khi quay màn hình.",
                      "Optional floating webcam overlay while recording screen.")
+        case .calendar:
+            return L("Xem sự kiện trong ngày, nhắc lịch họp và nút tham gia nhanh trên tai thỏ.",
+                     "View today's schedule, meeting alerts, and one-click Join on the notch.")
+        case .reminders:
+            return L("Đồng bộ danh sách việc cần làm và tạo lời nhắc nhanh trên tai thỏ.",
+                     "Sync to-do items and create quick natural-language reminders from the notch.")
         case .automation:
             return L("Lưu ghi chú vào app Notes và đọc nhạc từ Apple Music / Spotify.",
                      "Save notes to Apple Notes and read playback from Apple Music / Spotify.")
@@ -64,6 +75,8 @@ enum PermissionKind: String, CaseIterable, Identifiable {
         case .bluetooth: return "airpodspro"
         case .screenRecording: return "rectangle.dashed.badge.record"
         case .camera: return "video.fill"
+        case .calendar: return "calendar"
+        case .reminders: return "checklist"
         case .automation: return "gearshape.2.fill"
         case .fullDiskAccess: return "internaldrive.fill"
         }
@@ -77,6 +90,8 @@ enum PermissionKind: String, CaseIterable, Identifiable {
         case .bluetooth: anchor = "Privacy_Bluetooth"
         case .screenRecording: anchor = "Privacy_ScreenCapture"
         case .camera: anchor = "Privacy_Camera"
+        case .calendar: anchor = "Privacy_Calendars"
+        case .reminders: anchor = "Privacy_Reminders"
         case .automation: anchor = "Privacy_Automation"
         case .fullDiskAccess: anchor = "Privacy_AllFiles"
         }
@@ -117,6 +132,8 @@ final class PermissionCenter: ObservableObject {
     @Published private(set) var accessibilityTrusted: Bool
     @Published private(set) var microphoneStatus: AVAuthorizationStatus
     @Published private(set) var cameraStatus: AVAuthorizationStatus
+    @Published private(set) var calendarStatus: EKAuthorizationStatus
+    @Published private(set) var remindersStatus: EKAuthorizationStatus
     @Published private(set) var screenRecordingGranted: Bool
     @Published private(set) var bluetoothStatus: CBManagerAuthorization
     @Published private(set) var fullDiskAccessGranted: Bool
@@ -139,6 +156,8 @@ final class PermissionCenter: ObservableObject {
         accessibilityTrusted = AXIsProcessTrusted()
         microphoneStatus = AVCaptureDevice.authorizationStatus(for: .audio)
         cameraStatus = AVCaptureDevice.authorizationStatus(for: .video)
+        calendarStatus = EKEventStore.authorizationStatus(for: .event)
+        remindersStatus = EKEventStore.authorizationStatus(for: .reminder)
         screenRecordingGranted = CGPreflightScreenCaptureAccess() || Self.hasWindowTitleScreenRecordingAccess()
         bluetoothStatus = CBManager.authorization
         fullDiskAccessGranted = Self.checkFullDiskAccess()
@@ -280,6 +299,8 @@ final class PermissionCenter: ObservableObject {
         let newAX = AXIsProcessTrusted()
         let newMic = AVCaptureDevice.authorizationStatus(for: .audio)
         let newCam = AVCaptureDevice.authorizationStatus(for: .video)
+        let newCal = EKEventStore.authorizationStatus(for: .event)
+        let newRem = EKEventStore.authorizationStatus(for: .reminder)
         let newSC = CGPreflightScreenCaptureAccess() || verifiedScreenRecordingThisSession || Self.hasWindowTitleScreenRecordingAccess()
         let newBT = CBManager.authorization
         let newFDA = Self.checkFullDiskAccess()
@@ -289,6 +310,14 @@ final class PermissionCenter: ObservableObject {
         if axChanged { accessibilityTrusted = newAX }
         if newMic != microphoneStatus { microphoneStatus = newMic }
         if newCam != cameraStatus { cameraStatus = newCam }
+        if newCal != calendarStatus {
+            calendarStatus = newCal
+            CalendarReminderStore.shared.refresh()
+        }
+        if newRem != remindersStatus {
+            remindersStatus = newRem
+            CalendarReminderStore.shared.refresh()
+        }
         if newSC != screenRecordingGranted { screenRecordingGranted = newSC }
         if newBT != bluetoothStatus { bluetoothStatus = newBT }
         if newFDA != fullDiskAccessGranted { fullDiskAccessGranted = newFDA }
@@ -315,6 +344,8 @@ final class PermissionCenter: ObservableObject {
             case .screenRecording: return newSC
             case .microphone: return newMic == .authorized
             case .camera: return newCam == .authorized
+            case .calendar: return newCal == .fullAccess
+            case .reminders: return newRem == .fullAccess
             case .bluetooth: return newBT == .allowedAlways
             case .fullDiskAccess: return newFDA
             case .automation: return cachedAutomationState == .granted
@@ -337,6 +368,10 @@ final class PermissionCenter: ObservableObject {
             return avState(microphoneStatus)
         case .camera:
             return avState(cameraStatus)
+        case .calendar:
+            return ekState(calendarStatus)
+        case .reminders:
+            return ekState(remindersStatus)
         case .screenRecording:
             return screenRecordingGranted ? .granted : .denied
         case .bluetooth:
@@ -358,6 +393,15 @@ final class PermissionCenter: ObservableObject {
         case .authorized: return .granted
         case .denied, .restricted: return .denied
         case .notDetermined: return .notAsked
+        @unknown default: return .notAsked
+        }
+    }
+
+    private func ekState(_ s: EKAuthorizationStatus) -> PermissionState {
+        switch s {
+        case .fullAccess: return .granted
+        case .denied, .restricted: return .denied
+        case .notDetermined, .writeOnly: return .notAsked
         @unknown default: return .notAsked
         }
     }
@@ -554,6 +598,24 @@ final class PermissionCenter: ObservableObject {
         case .accessibility: requestAccessibility(collapseNotch: collapseNotch)
         case .microphone: requestMicrophone(collapseNotch: collapseNotch)
         case .camera: requestCamera(collapseNotch: collapseNotch)
+        case .calendar:
+            refresh()
+            if calendarStatus == .notDetermined {
+                prepareForSystemUI(collapseNotch: collapseNotch)
+                beginAwaitingGrant(kind: .calendar)
+                CalendarReminderStore.shared.requestCalendarAccess()
+            } else if calendarStatus != .fullAccess {
+                openSettings(for: .calendar, collapseNotch: collapseNotch)
+            }
+        case .reminders:
+            refresh()
+            if remindersStatus == .notDetermined {
+                prepareForSystemUI(collapseNotch: collapseNotch)
+                beginAwaitingGrant(kind: .reminders)
+                CalendarReminderStore.shared.requestRemindersAccess()
+            } else if remindersStatus != .fullAccess {
+                openSettings(for: .reminders, collapseNotch: collapseNotch)
+            }
         case .screenRecording: requestScreenRecording(collapseNotch: collapseNotch)
         case .bluetooth:
             if bluetoothStatus == .notDetermined {

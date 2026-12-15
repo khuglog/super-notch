@@ -74,10 +74,12 @@ enum NotchTokens {
 /// - `micro`: cửa sổ macOS, hàng danh sách, chuyển trạng thái nhỏ.
 /// - `interactive`: mọi nút bấm, chip, pill, mini icon, thẻ trên tai thỏ.
 /// - `layout`: chuyển tab con, thanh lọc, thanh công cụ chọn nhiều, Bảng lớn.
+/// - `drop`: chỉ cho một chuyển động: icon mục vừa chọn rơi từ cánh tai thỏ xuống viên thuốc nổi bật (có nảy nhẹ).
 enum HoverAnim {
     static let micro = Animation.easeOut(duration: 0.14)
     static let interactive = Animation.spring(response: 0.22, dampingFraction: 0.84)
     static let layout = Animation.spring(response: 0.30, dampingFraction: 0.86)
+    static let drop = Animation.spring(response: 0.36, dampingFraction: 0.62)
 
     static let bounce = interactive
     static let chrome = interactive
@@ -205,15 +207,20 @@ struct NotchIconChrome: View {
     let hovered: Bool
     var pressed: Bool = false
     var badgeColor: Color? = nil
+    /// Đường kính nút tròn (mặc định 30; hai cánh tai thỏ dùng 26 cho cùng cỡ với các mục).
+    var size: CGFloat = NotchTokens.iconButtonSize
+    /// Vùng bấm (mặc định = size). Hàng cánh tai thỏ cho vùng bấm cao hết dải để rê sát mép màn hình vẫn trúng.
+    var hitSize: CGSize? = nil
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
+        let hit = hitSize ?? CGSize(width: size, height: size)
+        return ZStack(alignment: .topTrailing) {
             Image(systemName: symbol)
                 .font(.system(size: NotchTokens.iconSymbolSize, weight: .bold))
                 .foregroundStyle(hovered ? Color.white : tint)
                 .scaleEffect(pressed ? NotchTokens.iconPressedScale : (hovered ? NotchTokens.iconHoverScale : 1))
                 .rotationEffect(.degrees(symbol.hasPrefix("gearshape") && hovered ? 45 : 0))
-                .frame(width: NotchTokens.iconButtonSize, height: NotchTokens.iconButtonSize)
+                .frame(width: size, height: size)
                 .background(
                     Circle().fill(
                         Color.white.opacity(
@@ -237,7 +244,8 @@ struct NotchIconChrome: View {
                     .offset(x: -1, y: 1)
             }
         }
-        .frame(width: NotchTokens.iconButtonSize, height: NotchTokens.iconButtonSize)
+        .frame(width: size, height: size)
+        .frame(width: hit.width, height: hit.height)
     }
 }
 
@@ -246,6 +254,8 @@ private struct NotchIconPressStyle: ButtonStyle {
     let tint: Color
     let hovered: Bool
     let badgeColor: Color?
+    var size: CGFloat = NotchTokens.iconButtonSize
+    var hitSize: CGSize? = nil
 
     func makeBody(configuration: Configuration) -> some View {
         NotchIconChrome(
@@ -253,9 +263,11 @@ private struct NotchIconPressStyle: ButtonStyle {
             tint: tint,
             hovered: hovered,
             pressed: configuration.isPressed,
-            badgeColor: badgeColor
+            badgeColor: badgeColor,
+            size: size,
+            hitSize: hitSize
         )
-        .contentShape(Circle())
+        .contentShape(hitSize == nil ? AnyShape(Circle()) : AnyShape(Rectangle()))
     }
 }
 
@@ -267,6 +279,9 @@ struct NotchIconButton: View {
     var badgeColor: Color? = nil
     /// Nút sát mép phải: nhãn canh phải cho khỏi bị mép tai thỏ cắt.
     var tagAlignment: Alignment = .bottom
+    var size: CGFloat = NotchTokens.iconButtonSize
+    var hitSize: CGSize? = nil
+    var tagOffsetY: CGFloat = NotchTokens.hoverTagOffsetY
     let action: () -> Void
     @State private var hovered = false
 
@@ -274,11 +289,11 @@ struct NotchIconButton: View {
         Button(action: action) {
             EmptyView()
         }
-        .buttonStyle(NotchIconPressStyle(symbol: symbol, tint: tint, hovered: hovered, badgeColor: badgeColor))
+        .buttonStyle(NotchIconPressStyle(symbol: symbol, tint: tint, hovered: hovered, badgeColor: badgeColor, size: size, hitSize: hitSize))
         .overlay(alignment: tagAlignment) {
             if hovered {
                 HoverTag(text: name)
-                    .offset(y: NotchTokens.hoverTagOffsetY)
+                    .offset(y: tagOffsetY)
                     .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .top)))
                     .allowsHitTesting(false)
             }
@@ -299,6 +314,9 @@ struct NotchIconMenu<MenuContent: View>: View {
     let name: String
     var badgeColor: Color? = nil
     var tagAlignment: Alignment = .bottomTrailing
+    var size: CGFloat = NotchTokens.iconButtonSize
+    var hitSize: CGSize? = nil
+    var tagOffsetY: CGFloat = NotchTokens.hoverTagOffsetY
     @ViewBuilder let content: () -> MenuContent
 
     @State private var hovered = false
@@ -310,13 +328,13 @@ struct NotchIconMenu<MenuContent: View>: View {
             EmptyView()
         }
         .menuStyle(.button)
-        .buttonStyle(NotchIconPressStyle(symbol: symbol, tint: tint, hovered: hovered, badgeColor: badgeColor))
+        .buttonStyle(NotchIconPressStyle(symbol: symbol, tint: tint, hovered: hovered, badgeColor: badgeColor, size: size, hitSize: hitSize))
         .menuIndicator(.hidden)
         .fixedSize()
         .overlay(alignment: tagAlignment) {
             if hovered {
                 HoverTag(text: name)
-                    .offset(y: NotchTokens.hoverTagOffsetY)
+                    .offset(y: tagOffsetY)
                     .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .top)))
                     .allowsHitTesting(false)
             }
@@ -790,7 +808,7 @@ private struct NotchRowButtonBody: View {
 
 /// Menu cấp quyền Ghi màn hình dùng chung cho Capture & Display PiP trên Tai thỏ.
 struct ScreenRecordingPermissionMenu: View {
-    var title: String = L("Cấp quyền Ghi MH", "Allow Screen Capture")
+    var title: String = L("Cấp quyền ghi màn hình", "Allow Screen Recording")
     var collapseNotch: Bool = true
 
     var body: some View {

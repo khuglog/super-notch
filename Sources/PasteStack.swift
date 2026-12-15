@@ -307,8 +307,9 @@ final class PasteStack {
             return
         }
         guard type == .keyDown, event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return }
-        // ⌘V do chính Super Notch giả lập (Dịch nhanh → Thay chỗ chọn) thì để yên, không đổi sang mục kế.
-        guard event.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) else { return }
+        // ⌘V do chính Super Notch giả lập (Dán ngay / Dịch nhanh → Thay chỗ chọn) thì để yên, không đổi sang mục kế.
+        guard event.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()),
+              event.getIntegerValueField(.eventSourceUserData) != Selection.syntheticPasteTag else { return }
         let f = event.flags
         guard f.contains(.maskCommand), f.intersection([.maskShift, .maskAlternate, .maskControl]).isEmpty else { return }
         let code = event.getIntegerValueField(.keyboardEventKeycode)

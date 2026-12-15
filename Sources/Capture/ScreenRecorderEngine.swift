@@ -5,6 +5,7 @@ import AppKit
 import CoreGraphics
 import CoreMedia
 import Foundation
+import os
 @preconcurrency import ScreenCaptureKit
 import UniformTypeIdentifiers
 import VideoToolbox
@@ -27,6 +28,14 @@ private final class StreamWriterCoordinator: NSObject, SCStreamOutput, SCStreamD
     private let micSession: AVCaptureSession?
     private let outputURL: URL
     private let needsDualAudioMerge: Bool
+
+    private struct TimingSnapshot: Sendable {
+        var sessionStarted = false
+        var isPaused = false
+        var firstVideoPTS: CMTime = .zero
+        var accumulatedPause: CMTime = .zero
+    }
+    private let timingLock = OSAllocatedUnfairLock(initialState: TimingSnapshot())
 
     private var sessionStarted = false
     private var firstVideoPTS: CMTime = .zero
@@ -142,6 +151,15 @@ private final class StreamWriterCoordinator: NSObject, SCStreamOutput, SCStreamD
     var hasMicSession: Bool { micSession != nil }
     var targetOutputURL: URL { outputURL }
 
+    func currentRecordingTimestamp() -> TimeInterval? {
+        let snap = timingLock.withLock { $0 }
+        guard snap.sessionStarted, !snap.isPaused else { return nil }
+        let now = CMClockGetTime(CMClockGetHostTimeClock())
+        let adjusted = CMTimeSubtract(CMTimeSubtract(now, snap.accumulatedPause), snap.firstVideoPTS)
+        guard adjusted.isValid else { return nil }
+        return max(0, adjusted.seconds)
+    }
+
     func cancelAndCleanup() {
         writerQueue.async { [weak self] in
             guard let self, !self.finished else { return }
@@ -211,6 +229,7 @@ private final class StreamWriterCoordinator: NSObject, SCStreamOutput, SCStreamD
             if paused && !self.isPaused {
                 self.isPaused = true
                 self.pauseStartClock = now
+                self.timingLock.withLock { $0.isPaused = true }
             } else if !paused && self.isPaused {
                 self.isPaused = false
                 if let started = self.pauseStartClock {
@@ -220,6 +239,11 @@ private final class StreamWriterCoordinator: NSObject, SCStreamOutput, SCStreamD
                     }
                 }
                 self.pauseStartClock = nil
+                let acc = self.accumulatedPause
+                self.timingLock.withLock {
+                    $0.isPaused = false
+                    $0.accumulatedPause = acc
+                }
             }
         }
     }
@@ -329,6 +353,10 @@ private final class StreamWriterCoordinator: NSObject, SCStreamOutput, SCStreamD
                 firstVideoPTS = pts
                 assetWriter.startSession(atSourceTime: pts)
                 sessionStarted = true
+                timingLock.withLock {
+                    $0.sessionStarted = true
+                    $0.firstVideoPTS = pts
+                }
             }
             if lastVideoPTS.isValid && CMTimeCompare(pts, lastVideoPTS) <= 0 { return }
             guard videoInput.isReadyForMoreMediaData else { return }
@@ -416,6 +444,7 @@ final class ScreenRecorderEngine: ObservableObject {
     private var accumulatedElapsed: TimeInterval = 0
     private var countdownTask: Task<Void, Never>?
     private var prepTask: Task<Void, Never>?
+    private let clickRecorder = RecordingClickRecorder()
 
     var isActive: Bool { state == .recording || state == .paused }
     var isPaused: Bool { state == .paused }
@@ -491,17 +520,20 @@ final class ScreenRecorderEngine: ObservableObject {
                     guard w.isOnScreen, w.windowLayer == 0 else { return nil }
                     if let bid = w.owningApplication?.bundleIdentifier, bid == myBundle { return nil }
                     if w.owningApplication?.processID == myPID { return nil }
-                    guard w.frame.width >= 30, w.frame.height >= 30 else { return nil }
+                    let title = (w.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard w.frame.width >= 80, w.frame.height >= 50 else { return nil }
+                    if w.frame.height < 64 && title.isEmpty { return nil }
                     return OverlayWindowCandidate(
                         id: w.windowID,
                         frame: CaptureCoords.quartzToAppKit(w.frame, primaryHeight: primaryH),
-                        title: w.title ?? "",
+                        title: title,
                         appName: w.owningApplication?.applicationName ?? ""
                     )
                 }
 
                 CaptureSelectionOverlay.present(
                     initialWindowMode: mode == .window,
+                    purpose: .recording,
                     frozenSnapshots: nil,
                     windows: windowCandidates
                 ) { [weak self] result in
@@ -509,11 +541,11 @@ final class ScreenRecorderEngine: ObservableObject {
                     switch result {
                     case .cancelled:
                         self.state = .idle
-                    case .region(let displayID, let appKitRect, _):
+                    case .region(let displayID, let appKitRect, _, _):
                         self.beginRegionRecording(displayID: displayID, appKitRect: appKitRect)
-                    case .window(let windowID, let appKitFrame, _):
+                    case .window(let windowID, let appKitFrame, _, _):
                         if let screen = NSScreen.screens.first(where: { $0.frame.intersects(appKitFrame) }) ?? NSScreen.main ?? NSScreen.screens.first {
-                            self.beginWindowRecording(windowID: windowID, fallbackScreen: screen)
+                            self.beginWindowRecording(windowID: windowID, appKitFrame: appKitFrame, fallbackScreen: screen)
                         } else {
                             self.state = .idle
                         }
@@ -531,6 +563,7 @@ final class ScreenRecorderEngine: ObservableObject {
         countdownTask = nil
         prepTask?.cancel()
         prepTask = nil
+        RegionBorderOverlay.shared.hide()
         state = .idle
     }
 
@@ -573,6 +606,7 @@ final class ScreenRecorderEngine: ObservableObject {
 
         RegionBorderOverlay.shared.hide()
         InputOverlayController.shared.stop()
+        let recordedClicks = clickRecorder.stopAndCollect()
         if !RecordingSettings.shared.showWebcam {
             WebcamOverlayController.shared.hide()
         }
@@ -610,7 +644,11 @@ final class ScreenRecorderEngine: ObservableObject {
                 }
             }
 
-            let video = await Self.buildRecordedVideo(url: deliveredURL, fallbackDuration: self.accumulatedElapsed)
+            let video = await Self.buildRecordedVideo(
+                url: deliveredURL,
+                fallbackDuration: self.accumulatedElapsed,
+                clickEvents: recordedClicks
+            )
             self.resetRecordingState()
             self.handleFinishedVideo(video)
         }
@@ -623,6 +661,7 @@ final class ScreenRecorderEngine: ObservableObject {
         prepTask = nil
         RegionBorderOverlay.shared.hide()
         InputOverlayController.shared.stop()
+        _ = clickRecorder.stopAndCollect()
         WebcamOverlayController.shared.hide()
         elapsedTimer?.invalidate()
         elapsedTimer = nil
@@ -708,9 +747,22 @@ final class ScreenRecorderEngine: ObservableObject {
         startCapturePipeline(targetDisplayID: displayID, screen: screen, regionRect: appKitRect, targetWindowID: nil)
     }
 
-    private func beginWindowRecording(windowID: CGWindowID, fallbackScreen: NSScreen) {
+    private func beginWindowRecording(windowID: CGWindowID, appKitFrame: CGRect, fallbackScreen: NSScreen) {
         let did = CaptureCoords.displayID(for: fallbackScreen) ?? CGMainDisplayID()
-        startCapturePipeline(targetDisplayID: did, screen: fallbackScreen, regionRect: nil, targetWindowID: windowID)
+        let startNow: @MainActor () -> Void = { [weak self] in
+            guard let self else { return }
+            RegionBorderOverlay.shared.show(appKitRect: appKitFrame)
+            self.startCapturePipeline(targetDisplayID: did, screen: fallbackScreen, regionRect: nil, targetWindowID: windowID)
+        }
+        let delay = RecordingSettings.shared.countdownSeconds
+        if delay > 0 {
+            RegionBorderOverlay.shared.show(appKitRect: appKitFrame)
+            runCountdown(seconds: delay) { [weak self] in
+                self?.startCapturePipeline(targetDisplayID: did, screen: fallbackScreen, regionRect: nil, targetWindowID: windowID)
+            }
+        } else {
+            startNow()
+        }
     }
 
     private func startCapturePipeline(
@@ -844,6 +896,19 @@ final class ScreenRecorderEngine: ObservableObject {
                     coord.startMicIfNeeded()
                     PermissionCenter.shared.markScreenRecordingGranted()
 
+                    let fixedTargetRect: CGRect? = regionRect ?? (targetWindowID == nil ? screen.frame : nil)
+                    let widForClicks = targetWindowID
+                    self.clickRecorder.start(
+                        targetRectProvider: {
+                            if let fixed = fixedTargetRect { return fixed }
+                            guard let wid = widForClicks else { return nil }
+                            return Self.liveAppKitWindowFrame(windowID: wid)
+                        },
+                        timestampProvider: { [weak coord] in
+                            coord?.currentRecordingTimestamp()
+                        }
+                    )
+
                     self.finalOutputURL = finalMP4
                     self.coordinator = coord
                     self.scStream = stream
@@ -867,10 +932,21 @@ final class ScreenRecorderEngine: ObservableObject {
     private func abortPipeline() {
         RegionBorderOverlay.shared.hide()
         InputOverlayController.shared.stop()
+        _ = clickRecorder.stopAndCollect()
         if !RecordingSettings.shared.showWebcam {
             WebcamOverlayController.shared.hide()
         }
         resetRecordingState()
+    }
+
+    private static func liveAppKitWindowFrame(windowID: CGWindowID) -> CGRect? {
+        guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]],
+              let info = list.first,
+              let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+              let qzRect = CGRect(dictionaryRepresentation: boundsDict) else {
+            return nil
+        }
+        return CaptureCoords.quartzToAppKit(qzRect, primaryHeight: CaptureCoords.primaryDisplayHeight)
     }
 
     private func resetRecordingState() {
@@ -979,7 +1055,11 @@ final class ScreenRecorderEngine: ObservableObject {
         return session.status == .completed
     }
 
-    private nonisolated static func buildRecordedVideo(url: URL, fallbackDuration: TimeInterval) async -> RecordedVideo {
+    private nonisolated static func buildRecordedVideo(
+        url: URL,
+        fallbackDuration: TimeInterval,
+        clickEvents: [RecordingClickEvent] = []
+    ) async -> RecordedVideo {
         let asset = AVURLAsset(url: url)
         let durCM = (try? await asset.load(.duration)) ?? .zero
         let duration = durCM.isNumeric && durCM.seconds > 0 ? durCM.seconds : fallbackDuration
@@ -1011,7 +1091,8 @@ final class ScreenRecorderEngine: ObservableObject {
             duration: duration,
             pixelSize: pxSize,
             fileSizeBytes: sizeBytes,
-            thumbnail: thumb
+            thumbnail: thumb,
+            clickEvents: clickEvents
         )
     }
 }

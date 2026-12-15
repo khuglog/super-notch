@@ -64,6 +64,13 @@ final class RecordingEditorState: ObservableObject {
     @Published var statusMessage: String?
     @Published var gifFPS: Int = 15
     @Published var gifMaxWidth: Int = 960
+    @Published var editStyle = VideoEditStyle() {
+        didSet {
+            if oldValue != editStyle {
+                schedulePreviewCompositionUpdate()
+            }
+        }
+    }
 
     let player: AVPlayer
     private let asset: AVURLAsset
@@ -72,6 +79,7 @@ final class RecordingEditorState: ObservableObject {
     private var statusClearWork: DispatchWorkItem?
     private var exportTask: Task<Void, Never>?
     private var thumbnailTask: Task<Void, Never>?
+    private var compositionTask: Task<Void, Never>?
     private weak var activeExportSession: AVAssetExportSession?
     private var finished = false
     var onClose: (() -> Void)?
@@ -96,6 +104,8 @@ final class RecordingEditorState: ObservableObject {
         player.pause()
         thumbnailTask?.cancel()
         thumbnailTask = nil
+        compositionTask?.cancel()
+        compositionTask = nil
         exportTask?.cancel()
         exportTask = nil
         activeExportSession?.cancelExport()
@@ -117,6 +127,32 @@ final class RecordingEditorState: ObservableObject {
 
     var hasTrimChanges: Bool {
         trimStart > 0.05 || (duration - trimEnd) > 0.05
+    }
+
+    private func schedulePreviewCompositionUpdate() {
+        compositionTask?.cancel()
+        let style = editStyle
+        let clicks = video.clickEvents
+        let sourceAsset = asset
+        if !style.isActive {
+            player.currentItem?.videoComposition = nil
+            if !isPlaying {
+                let cur = player.currentTime()
+                player.seek(to: cur, toleranceBefore: .zero, toleranceAfter: .zero)
+            }
+            return
+        }
+        compositionTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 80_000_000)
+            guard !Task.isCancelled else { return }
+            let comp = try? await VideoCompositionBuilder.build(asset: sourceAsset, clicks: clicks, style: style)
+            guard !Task.isCancelled, let self, !self.finished else { return }
+            self.player.currentItem?.videoComposition = comp
+            if !self.isPlaying {
+                let cur = self.player.currentTime()
+                _ = await self.player.seek(to: cur, toleranceBefore: .zero, toleranceAfter: .zero)
+            }
+        }
     }
 
     func togglePlay() {
@@ -196,29 +232,48 @@ final class RecordingEditorState: ObservableObject {
             try? FileManager.default.removeItem(at: workingURL)
         }
 
-        guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality) else {
-            flash(L("Không khởi tạo được bộ xuất MP4", "Cannot start MP4 export"))
-            return
-        }
-        session.outputURL = workingURL
-        session.outputFileType = .mp4
-        session.shouldOptimizeForNetworkUse = true
-        session.timeRange = CMTimeRange(
-            start: CMTime(seconds: trimStart, preferredTimescale: 600),
-            end: CMTime(seconds: max(trimStart + 0.1, trimEnd), preferredTimescale: 600)
-        )
+        let style = editStyle
+        let clicks = video.clickEvents
+        let sourceAsset = asset
+        let start = trimStart
+        let end = max(start + 0.1, trimEnd)
 
         isExporting = true
         exportProgress = 0
-        activeExportSession = session
-        final class ExportBox: @unchecked Sendable {
-            let session: AVAssetExportSession
-            init(_ session: AVAssetExportSession) { self.session = session }
-        }
-        let box = ExportBox(session)
-
         exportTask?.cancel()
         exportTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let comp = style.isActive
+                ? (try? await VideoCompositionBuilder.build(asset: sourceAsset, clicks: clicks, style: style))
+                : nil
+            guard !Task.isCancelled else {
+                self.isExporting = false
+                return
+            }
+
+            guard let session = AVAssetExportSession(asset: sourceAsset, presetName: AVAssetExportPresetHighestQuality) else {
+                self.isExporting = false
+                self.flash(L("Không khởi tạo được bộ xuất MP4", "Cannot start MP4 export"))
+                return
+            }
+            session.outputURL = workingURL
+            session.outputFileType = .mp4
+            session.shouldOptimizeForNetworkUse = true
+            session.timeRange = CMTimeRange(
+                start: CMTime(seconds: start, preferredTimescale: 600),
+                end: CMTime(seconds: end, preferredTimescale: 600)
+            )
+            if let comp {
+                session.videoComposition = comp
+            }
+
+            self.activeExportSession = session
+            final class ExportBox: @unchecked Sendable {
+                let session: AVAssetExportSession
+                init(_ session: AVAssetExportSession) { self.session = session }
+            }
+            let box = ExportBox(session)
+
             let poll = Task { @MainActor [weak self] in
                 while !Task.isCancelled {
                     self?.exportProgress = Double(box.session.progress)
@@ -231,7 +286,7 @@ final class RecordingEditorState: ObservableObject {
                 }
             }
             poll.cancel()
-            guard let self else {
+            guard !self.finished else {
                 try? FileManager.default.removeItem(at: workingURL)
                 return
             }
@@ -283,6 +338,8 @@ final class RecordingEditorState: ObservableObject {
         let targetFPS = gifFPS
         let maxDim = CGFloat(gifMaxWidth)
         let sourceAsset = asset
+        let style = editStyle
+        let clicks = video.clickEvents
 
         isExporting = true
         exportProgress = 0
@@ -295,8 +352,12 @@ final class RecordingEditorState: ObservableObject {
         exportTask?.cancel()
         exportTask = Task { @MainActor [weak self] in
             let ok = await Task.detached(priority: .userInitiated) {
-                await Self.renderGIF(
+                let comp = style.isActive
+                    ? (try? await VideoCompositionBuilder.build(asset: sourceAsset, clicks: clicks, style: style))
+                    : nil
+                return await Self.renderGIF(
                     asset: sourceAsset,
+                    videoComposition: comp,
                     destination: destURL,
                     startTime: start,
                     endTime: end,
@@ -326,6 +387,7 @@ final class RecordingEditorState: ObservableObject {
 
     private nonisolated static func renderGIF(
         asset: AVURLAsset,
+        videoComposition: AVVideoComposition?,
         destination: URL,
         startTime: TimeInterval,
         endTime: TimeInterval,
@@ -342,6 +404,7 @@ final class RecordingEditorState: ObservableObject {
 
         let gen = AVAssetImageGenerator(asset: asset)
         gen.appliesPreferredTrackTransform = true
+        gen.videoComposition = videoComposition
         gen.requestedTimeToleranceBefore = CMTime(seconds: step * 0.4, preferredTimescale: 600)
         gen.requestedTimeToleranceAfter = CMTime(seconds: step * 0.4, preferredTimescale: 600)
         gen.maximumSize = CGSize(width: maxDimension, height: maxDimension)
@@ -493,6 +556,8 @@ private struct RecordingEditorRootView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             Divider()
+            studioEffectsBar
+            Divider()
             trimTimelineBar
             Divider()
             bottomExportBar
@@ -542,6 +607,80 @@ private struct RecordingEditorRootView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private var studioEffectsBar: some View {
+        let clickCount = state.video.clickEvents.count
+        let zoomOptions: [CGFloat] = [1.5, 1.75, 2.0]
+        return HStack(spacing: 12) {
+            Toggle(isOn: $state.editStyle.autoZoomEnabled) {
+                Label(
+                    clickCount > 0
+                        ? L("Auto-Zoom (\(clickCount) click)", "Auto-Zoom (\(clickCount) clicks)")
+                        : L("Auto-Zoom theo click", "Click Auto-Zoom"),
+                    systemImage: "plus.magnifyingglass"
+                )
+                .font(.system(size: 11.5, weight: .semibold))
+                .monospacedDigit()
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .disabled(clickCount == 0)
+            .help(clickCount > 0
+                  ? L("Tự phóng to mượt theo các vị trí đã click chuột trong lúc quay", "Smoothly zoom into mouse click positions recorded during capture")
+                  : L("Video này không ghi nhận lần click chuột nào", "No mouse clicks recorded in this video"))
+
+            if state.editStyle.autoZoomEnabled && clickCount > 0 {
+                HStack(spacing: 4) {
+                    ForEach(zoomOptions, id: \.self) { z in
+                        let sel = abs(state.editStyle.zoomScale - z) < 0.05
+                        Button(String(format: "%.2g×", z)) {
+                            state.editStyle.zoomScale = z
+                        }
+                        .buttonStyle(WindowChipStyle(selected: sel))
+                    }
+                }
+            }
+
+            Divider().frame(height: 18)
+
+            Toggle(isOn: $state.editStyle.beautifyEnabled) {
+                Label(L("Khung nền Làm đẹp", "Framed Backdrop"), systemImage: "wand.and.stars")
+                    .font(.system(size: 11.5, weight: .semibold))
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
+
+            if state.editStyle.beautifyEnabled {
+                HStack(spacing: 5) {
+                    ForEach(Array(BeautifyStyle.presets.enumerated()), id: \.offset) { idx, preset in
+                        let sel = state.editStyle.presetIndex == idx
+                        Button {
+                            state.editStyle.presetIndex = idx
+                        } label: {
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(LinearGradient(
+                                    colors: [preset.topLeft.swiftUIColor, preset.bottomRight.swiftUIColor],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ))
+                                .frame(width: 22, height: 16)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .strokeBorder(sel ? Color.accentColor : Color.primary.opacity(0.25), lineWidth: sel ? 2 : 1)
+                                )
+                        }
+                        .buttonStyle(HoverPlain(scale: 1.06))
+                        .help(preset.name)
+                    }
+                }
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
         .background(Color(nsColor: .windowBackgroundColor))
     }
 

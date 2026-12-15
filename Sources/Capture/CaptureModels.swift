@@ -212,9 +212,66 @@ struct CapturedScreenshot: Identifiable, Equatable {
     }
 }
 
+enum OverlayActionMode: String, CaseIterable, Identifiable {
+    case capture
+    case ocr
+    case translate
+    case annotate
+
+    var id: String { rawValue }
+
+    var digit: Int {
+        switch self {
+        case .capture: return 1
+        case .ocr: return 2
+        case .translate: return 3
+        case .annotate: return 4
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .capture: return L("Chụp", "Capture")
+        case .ocr: return "OCR"
+        case .translate: return L("Dịch", "Translate")
+        case .annotate: return L("Chú thích", "Annotate")
+        }
+    }
+
+    var next: OverlayActionMode {
+        let all = Self.allCases
+        let idx = all.firstIndex(of: self) ?? 0
+        return all[(idx + 1) % all.count]
+    }
+}
+
+enum BlurStyle: String, CaseIterable, Identifiable {
+    case pixelate
+    case gaussian
+    case blackout
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .pixelate: return L("Ô vuông", "Pixelate")
+        case .gaussian: return L("Mờ mịn", "Gaussian")
+        case .blackout: return L("Che đen", "Blackout")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .pixelate: return "square.grid.3x3.fill"
+        case .gaussian: return "drop.halffull"
+        case .blackout: return "rectangle.fill"
+        }
+    }
+}
+
 enum CaptureSelectionResult {
-    case region(displayID: CGDirectDisplayID, appKitRect: CGRect, scale: CGFloat)
-    case window(windowID: CGWindowID, frame: CGRect, scale: CGFloat)
+    case region(displayID: CGDirectDisplayID, appKitRect: CGRect, scale: CGFloat, actionOverride: OverlayActionMode? = nil)
+    case window(windowID: CGWindowID, frame: CGRect, scale: CGFloat, actionOverride: OverlayActionMode? = nil)
     case cancelled
 }
 
@@ -351,6 +408,7 @@ struct AnnotationItem: Identifiable, Equatable {
     var fontSize: CGFloat = 28
     var counterValue: Int = 1
     var pixelate: Bool = true
+    var blurStyle: BlurStyle = .pixelate
 
     var normalizedRect: CGRect {
         CGRect(

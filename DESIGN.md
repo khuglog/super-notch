@@ -9,7 +9,7 @@
 
 Super Notch renders on two distinct macOS surfaces. Never mix visual tokens or interaction styles across surfaces without explicit intent:
 
-1. **Notch Dark Glass Surface** (Expanded Notch, Compact Notch, Transient Banner, Floating Pinned Panels, Big Board Library)
+1. **Notch Dark Glass Surface** (Expanded Notch, Compact Notch, Transient Banner, Floating Pinned Panels, Floating Clipboard Panel, Floating Music Player, Selection Assist Pill, Window Snap Drop Tray, Big Board Library)
    - High-contrast dark backdrop (`Color.black` / ultra-thin dark material).
    - Minimalist monochrome white-alpha layers (`Color.white.opacity(...)`) + strict 5-role `NotchPalette` semantics.
    - Responsive spring hover & press physics (`HoverAnim.interactive`) with subtle rim highlights and soft glow.
@@ -35,7 +35,7 @@ Color across Super Notch follows **Apple HIG (macOS Color, Dark Mode & App Accen
 | **Semantic Warning** | `NotchPalette.warning` (`#FF9F0A`) | `NotchPalette.warning` | Low battery (`11–20%`), Paused charge limit, Thermal Warm/Hot, CPU/RAM `70–89%`, App CPU `20–49%`, Disk `> 88%`, Battery Temp chart, Old/Orphaned/System items, Active holds (Timer, Keep Awake, LPM, Keyboard Lock, Paste Stack, Recording Paused, Private Vault, Missing Permission, Hotkey conflict). |
 | **Semantic Destructive / Live** | `NotchPalette.destructive` (`#FF453A`) | `NotchPalette.destructive` | Live screen recording & Mic waveform, Critical battery (`<= 10%`), Thermal Critical, CPU/RAM `>= 90%`, App CPU `>= 50%`, Offline network, Destructive actions (Delete, Clear, Uninstall, Stop, Quit). |
 
-- **WCAG AAA Dark-Glass Legibility Rule**: On Notch dark-glass accent surfaces (`TabBar` selected pill, `NotchChipStyle` selected, `NotchButtonStyle(.tinted)`), labels stay crisp `.white` while the capsule fill (`accent.opacity(0.20–0.26)`) and rim (`accent.opacity(0.45–0.68)`) carry the Accent color so text never sinks into `#000000`.
+- **WCAG AAA Dark-Glass Legibility Rule**: On Notch dark-glass accent surfaces (`NotchChipStyle` selected, `NotchButtonStyle(.tinted)`), labels stay crisp `.white` while the capsule fill (`accent.opacity(0.20–0.26)`) and rim (`accent.opacity(0.45–0.68)`) carry the Accent color so text never sinks into `#000000`.
 - **Unified Battery Color (`NotchPalette.batteryColor`)**: Paused Limit → `warning`, Charging/Plugged → `positive`, `<= 10%` → `destructive`, `<= 20%` → `warning`, `> 20%` discharging → neutral (`onNotch ? .white : .primary`).
 - **Explicit Data-Color Exceptions**: Color Picker & clipboard swatches, code syntax highlighting tokens, `DisplayTintPreset.swatchColor` preview dots, user-configurable `AlertColorPreset` & `powerAlertRow` accent, screenshot editor drawing ink swatches, app icons, and album artwork.
 
@@ -60,9 +60,9 @@ Never hand-roll ad-hoc `Capsule().fill(...)` + `.buttonStyle(HoverPlain())` butt
 
 ---
 
-## 3. Unified 3-Curve Motion System (`HoverAnim`)
+## 3. Unified 4-Curve Motion System (`HoverAnim`)
 
-Never write ad-hoc `.spring(...)` or `.easeInOut(duration: ...)` inline on controls. Always use one of the three curves in `Sources/DesignSystem.swift`:
+Never write ad-hoc `.spring(...)` or `.easeInOut(duration: ...)` inline on controls. Always use one of the four curves in `Sources/DesignSystem.swift` (three for controls, one for the header drop):
 
 1. **`HoverAnim.micro`** (`Animation.easeOut(duration: 0.14)`)
    - Native macOS window hover/press states, Notch list rows (`NotchRowButtonStyle`), floating overlay toolbar reveal (`PinnedScreenshotWindow`, `DisplayPiPWindow`, `RecordingOverlays`).
@@ -70,15 +70,17 @@ Never write ad-hoc `.spring(...)` or `.easeInOut(duration: ...)` inline on contr
    - Every Notch button (`NotchButtonStyle`, `NotchChipStyle`, `NotchMiniIconButton`, `NotchIconButton`, `NotchIconMenu`, `HoverCard`, `HoverPop`, `HoverPlain`).
    - Alias compatibility: `HoverAnim.bounce` and `HoverAnim.chrome` point to `HoverAnim.interactive`.
 3. **`HoverAnim.layout`** (`Animation.spring(response: 0.30, dampingFraction: 0.86)`)
-   - Structural transitions: `NotchSubTabBar`, `ClipChips`, `ShelfChips`, `LibraryView` tab switches.
+   - Structural transitions: `NotchSubTabBar`, `ClipChips`, `ShelfChips`, `LibraryView` tab switches, the header's accessory swap, and the horizontal travel of the flying tab icon.
+4. **`HoverAnim.drop`** (`Animation.spring(response: 0.36, dampingFraction: 0.62)`)
+   - **One move only**: the vertical drop of the chosen tab's title from its wing icon into the heading on row 2 (the previous title shrinks back into its icon), and the pop of the accent ring behind the chosen wing icon. The small overshoot is the point of the curve; never use it for hover, press, layout or fades. Horizontal travel uses `layout` so a long flight from the far right wing cannot overshoot past the content edge.
 
 ---
 
 ## 4. Core Tokens (`NotchTokens`)
 
 Defined in `Sources/DesignSystem.swift`:
-- **Top-right Icon Buttons & Menus** (`⚙`, `?`, `⋯`):
-  - Hit target & visual diameter: `iconButtonSize = 30`, SF Symbol `13pt` (`.bold`)
+- **Round Icon Buttons & Menus** (`NotchIconButton`, `NotchIconMenu`; `⚙`, `⋯` in the header wing):
+  - Default hit target & visual diameter: `iconButtonSize = 30`, SF Symbol `13pt` (`.bold`). `size:` sets the visible diameter (the wing strip uses `26`, same as the tab circles) and `hitSize:` the hit area (the wing strip uses 30 wide × full strip height).
   - Fill opacity: `iconIdleFill = 0.06`, `iconHoverFill = 0.14`, `iconPressedFill = 0.22`
   - Hover border: `Color.white.opacity(iconHoverStroke = 0.22)`, `lineWidth: 1`
   - Scale: `iconHoverScale = 1.06`, `iconPressedScale = 0.94`, `HoverTag` offset `30pt`
@@ -94,12 +96,37 @@ Defined in `Sources/DesignSystem.swift`:
 
 ---
 
+## 4.5. The Notch Header: Wings, Spotlight Row, Accessory Contract
+
+The expanded notch header is two rows (`Sources/NotchHeader.swift`). Row 1 uses the black band beside the physical notch; row 2 gives the chosen tab the spotlight.
+
+**Row 1, the wings.** Height = `notchHeight` (30 without a physical notch, starting at the old top inset 8/10), flush with the top of the screen. Laid out like the macOS menu bar and balanced 6 | 6: the left wing starts at the left edge (leading aligned) with permanent tabs 1–6, and the dynamic Music tab appears right after tab 6, on the notch side, so nothing else moves. The right wing is flush with the right edge (trailing aligned): tabs 7–0, a thin divider (white `0.14`, in a 9 pt gap), then `⚙` and `⋯` (keep the update / permission badge on `⋯`). Any free space ends up next to the notch, never less than 8 pt. Tips for the current tab are the first item of the `⋯` menu, not a button. The gear and the menu's Settings… item open the Settings page of the current tab (`Tab.settingsCard`).
+- Slot width is one computed value for every tab: `min(36, wing / 7, (wing − 71) / 4)` with `wing = (expandedWidth − notchWidth) / 2 − 16 − 8`. It lives in the pure `NotchWingLayout` struct (tested for notch widths 126…230 pt at body 700, and 700 / 480 without a notch; every slot ≥ 28 pt). Never hard-code a wing icon position.
+- Visible circle `26 pt`, symbol `13 pt`; the hit area is the whole slot × the full strip height, so a pointer pushed against the screen edge still hits.
+- No physical notch (floating pill, attached): same two rows and alignment with no notch gap, strip height 30, also valid at `expandedWidth` 480.
+- Each wing icon keeps a `HoverTag` (name + shortcut) below it, aligned leading / trailing at the outer ends so it is never cut, above the content (`zIndex`), plus accessibility labels and the `.isSelected` trait.
+
+**Chosen tab in the wing.** Its icon never leaves the slot: the icon turns white and an accent glass ring (`accent 0.30` fill, `0.70` rim, soft accent glow) pops in behind it with `HoverAnim.drop`. Clicking the chosen slot does nothing.
+
+**Row 2, the heading row.** `[tab title] │ [that tab's header accessory]`. Only the title drops here, out of the chosen wing icon. The heading is a title, not a control: white 14 pt bold rounded text, no icon, no fill and no rim, then a 1 pt divider (white `0.18`, 16 pt tall) before the accessory. It must never look like a chip, because the accessory's selected sub-tab chip (accent glass) sits right next to it. VoiceOver reads it as a header. While `m.recording != nil` the heading is hidden to make room (the lit wing icon still shows the tab, and its hover tag shows the name), the `RecordingBadge` sits at the trailing end and, if the microphone is denied, a `NotchMiniIconButton("mic.slash.fill")` requests it.
+
+**Accessory contract.** *A hub never draws its own sub-tab row; it supplies a header accessory.* Each hub exposes a small `…HeaderAccessory` view (sub-tab bar via `NotchSubTabBar`, then its chips, status, buttons) that row 2 renders for the current tab; the hub body starts directly with its content. Rules:
+- Sub-tab state shared between the accessory and the hub lives in the model or `@AppStorage`, never in the hub's local `@State`.
+- Everything in row 2 must fit in 668 pt in Vietnamese. Shorten accessories (display name max 12 characters, drop the shortcut hint or the free-space badge with `ViewThatFits`), **never sub-tab labels**. Row 2 is a fixed 28 pt tall so switching tabs never changes its height.
+- Embedded surfaces without the header (the Big Board) render the accessory themselves above the hub (`TranslateView(showsSubTabs: true)`).
+
+**Motion.** Changing `m.tab` (click, number keys, `⌃⇧` shortcuts, file drag) animates in the header, not in the button: the chosen wing icon lights up in place, its title grows out of the icon and drops into the heading (vertical `HoverAnim.drop`, horizontal `HoverAnim.layout`, from 35 % scale and transparent), the previous title shrinks back into its own icon and fades with `HoverAnim.micro`, and the tab's accessory fades / slides in with `HoverAnim.layout`. Titles are one flying layer positioned from `NotchWingLayout.titleOrigin`, so a title can never be clipped mid-flight and nothing flashes when the notch opens or the panel changes height. With *Reduce Motion* titles do not travel and the ring does not bounce: a plain cross-fade with `HoverAnim.micro`.
+
+---
+
 ## 5. Mandatory Component & Interaction Matrix
 
 | UI Pattern | Surface | Required Component / Style | Key Rules |
 | :--- | :--- | :--- | :--- |
-| Top-right circular action (`⚙`, `?`) | Notch | `NotchIconButton` | `30×30` circle, `NotchIconChrome`, `HoverTag` underneath (`tagAlignment: .bottom` or `.bottomTrailing` on rightmost). |
-| Top-right circular `Menu` (`⋯`) | Notch | `NotchIconMenu` | Uses `.menuStyle(.button)` + `NotchIconPressStyle` + `.menuIndicator(.hidden)` with identical chrome & `HoverTag`. |
+| Header wing circular action (`⚙`) | Notch | `NotchIconButton(size:hitSize:)` | `26` circle inside a `30 × strip height` hit area, `NotchIconChrome`, `HoverTag` underneath (`tagAlignment: .bottom`). |
+| Header wing circular `Menu` (`⋯`, first item "Tips for this tab") | Notch | `NotchIconMenu(size:hitSize:)` | Uses `.menuStyle(.button)` + `NotchIconPressStyle` + `.menuIndicator(.hidden)` with identical chrome & `HoverTag` (`.bottomTrailing`, rightmost). |
+| Tab slot in a wing | Notch | `NotchHeader` (`WingSlotStyle`) | See section 4.5. Never a `NotchChipStyle` or hand-rolled capsule. |
+| Hub header accessory | Notch | `…HeaderAccessory` view | See section 4.5. A hub never draws its own sub-tab row. |
 | Pill action button (5 tiers) | Notch / Library | `.buttonStyle(NotchButtonStyle(tier:tint:size:))` or `PillButton(...)` | Capsule fill, hairline rim, hover glow + `1.025×` lift, press `0.96×`. |
 | Pill dropdown `Menu` (`Xử lý`, `0s`) | Notch / Library | `NotchPillMenu` | Backed by `.menuStyle(.button)` + `PillButton(...)` + `.menuIndicator(.hidden)`. |
 | Filter / Preset / Mode chip | Notch / Library | `.buttonStyle(NotchChipStyle(selected:tint:size:fixedWidth:))` | Unified selected/unselected fill, rim, and hover scale `1.02×`. |
@@ -120,7 +147,7 @@ Defined in `Sources/DesignSystem.swift`:
 ## 6. Strict Anti-Patterns
 
 1. **No raw `Menu` on the Notch or Big Board, and NEVER use `.menuStyle(.borderlessButton)` with `.overlay` labels.** Always use `NotchIconMenu` / `NotchPillMenu`.
-2. **No bare `.buttonStyle(.plain)` or `.buttonStyle(.borderless)` without explicit hover & press handling.** Only custom-hover card views (`TabBar`, `DownloadCard`, `ClipCard`, `WindowGrid`) may use `.buttonStyle(.plain)` while implementing their own `.onHover` + `.contentShape(...)`.
+2. **No bare `.buttonStyle(.plain)` or `.buttonStyle(.borderless)` without explicit hover & press handling.** Only custom-hover card views (`DownloadCard`, `ClipCard`, `WindowGrid`) and the `NotchHeader` wing slots may use `.buttonStyle(.plain)` while implementing their own `.onHover` + `.contentShape(...)`.
 3. **Never hand-roll `Capsule().fill(...)` or `Circle().fill(...)` + `.buttonStyle(HoverPlain())` for buttons/chips/rows.** Always use `NotchButtonStyle`, `NotchChipStyle`, `NotchMiniIconButton`, `NotchRowButtonStyle`, or `WindowChipStyle`.
 4. **Never place `@State` directly inside a `ButtonStyle` struct.** Always delegate `makeBody(configuration:)` to a private child `View`.
 5. **Never rely on macOS automatic `.help()` alone on sibling Notch header buttons.** Every sibling in that bar must use `HoverTag`.

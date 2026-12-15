@@ -17,11 +17,12 @@ enum Selection {
     /// Đọc chữ đang chọn qua Trợ năng. Trả về phần tử đang focus nếu cho phép thay chữ trực tiếp.
     static func read() -> (text: String?, element: AXUIElement?) {
         let sys = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(sys, 0.6)
+        AXUIElementSetMessagingTimeout(sys, 0.25)
         var focused: CFTypeRef?
         guard AXUIElementCopyAttributeValue(sys, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
               let f = focused, CFGetTypeID(f) == AXUIElementGetTypeID() else { return (nil, nil) }
         let el = f as! AXUIElement
+        AXUIElementSetMessagingTimeout(el, 0.25)
         var sel: CFTypeRef?
         guard AXUIElementCopyAttributeValue(el, kAXSelectedTextAttribute as CFString, &sel) == .success,
               let s = sel as? String, !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return (nil, nil) }
@@ -30,22 +31,145 @@ enum Selection {
         return (s, settable.boolValue ? el : nil)
     }
 
-    private static var fallbackSeq = 0
+    // MARK: Chép dự phòng bằng ⌘C giả lập
+    //
+    // Quy tắc an toàn (mất bộ nhớ tạm của người dùng là lỗi nặng):
+    // - ⌘C giả lập mang `syntheticCopyTag`. Người dùng tự bấm ⌘C / ⌘X trong lúc chờ thì HUỶ: thứ họ vừa chép là mới nhất, không trả lại gì cả.
+    // - Phím ⌘ khác hoặc bấm chuột: bỏ kết quả (chữ bôi đen đã cũ) nhưng vẫn trả bộ nhớ tạm cũ.
+    // - Chỉ dừng trình theo dõi bộ nhớ tạm trong lúc hỏi (≤ ~0,35 s), xong là mở lại ngay.
+    // - App chép trễ: canh thêm `lateWatchSeconds`, chỉ trả lại khi đúng một lần đổi và người dùng chưa bấm gì.
+
+    /// Mã nhận diện ⌘C giả lập của Super Notch (anh em với `syntheticPasteTag`).
+    nonisolated static let syntheticCopyTag: Int64 = 0x534E4343
+
+    /// Thời gian chờ tối đa của bản nhanh (Trợ lý nổi) và bản phím tắt Dịch nhanh.
+    nonisolated static let quickPollSeconds: TimeInterval = 0.35
+    nonisolated static let hotkeyPollSeconds: TimeInterval = 1.2
+    nonisolated static let lateWatchSeconds: TimeInterval = 1.5
+    private nonisolated static let pollStep: TimeInterval = 0.05
+
+    enum FallbackInput: Equatable {
+        /// ⌘C hoặc ⌘X.
+        case copyOrCut
+        case otherCommandKey
+        case mouseDown
+    }
+
+    enum FallbackReaction: Equatable {
+        case ignore
+        /// Chữ bôi đen đã cũ: không hiện kết quả, nhưng vẫn trả bộ nhớ tạm.
+        case dropResult
+        /// Người dùng có thể vừa tự chép: không đụng vào bộ nhớ tạm nữa.
+        case cancel
+    }
+
+    nonisolated static func fallbackReaction(to input: FallbackInput, userData: Int64, late: Bool) -> FallbackReaction {
+        if input != .mouseDown && userData == syntheticCopyTag { return .ignore }
+        // Lúc canh trễ, bấm chuột có thể là chọn mục Copy trong menu: không chắc thì không đụng vào.
+        return input == .copyOrCut || late ? .cancel : .dropResult
+    }
+
+    /// Có được trả lại bộ nhớ tạm cũ không? Chỉ khi chưa bị huỷ và không ai đụng vào bộ nhớ tạm sau ⌘C của mình.
+    nonisolated static func mayRestoreClipboard(cancelled: Bool, ourChangeCount: Int?, currentChangeCount: Int) -> Bool {
+        guard !cancelled, let ours = ourChangeCount else { return false }
+        return currentChangeCount == ours
+    }
+
+    /// VS Code, Cursor: không bôi đen gì mà ⌘C thì chép cả dòng. Trình soạn ghi rõ điều đó trong dữ liệu kèm theo.
+    nonisolated static func isEmptySelectionCopy(_ customData: Data?) -> Bool {
+        guard let customData, let mark = "\"isFromEmptySelection\":true".data(using: .utf16LittleEndian) else { return false }
+        return customData.range(of: mark) != nil
+    }
+
+    private final class FallbackRun {
+        let before: Int
+        let saved: [[NSPasteboard.PasteboardType: Data]]
+        var cancelled = false
+        var dropResult = false
+        var late = false
+        var finished = false
+        var monitors: [Any] = []
+        init(before: Int, saved: [[NSPasteboard.PasteboardType: Data]]) {
+            self.before = before
+            self.saved = saved
+        }
+    }
+
+    private static var currentRun: FallbackRun?
 
     /// App không cho đọc qua Trợ năng (Chrome, app Electron…): bấm ⌘C giúp rồi trả bộ nhớ tạm như cũ.
     static func copyFallback(_ done: @escaping @MainActor (String?) -> Void) {
-        let pb = NSPasteboard.general
-        let saved = snapshot(pb)
-        let before = pb.changeCount
-        fallbackSeq += 1
-        let seq = fallbackSeq
-        ClipboardWatcher.shared?.pause(seconds: 3)
         // Đợi buông ⌃⇧ của phím Dịch nhanh, không thì app nhận thành ⌃⇧C.
         waitForModifiersUp(tries: 30) {
-            guard seq == fallbackSeq else { done(nil); return }
-            postKey(kVK_ANSI_C, flags: .maskCommand)
-            poll(pb, before: before, saved: saved, seq: seq, tries: 24, done: done)
+            startRun(pollSeconds: hotkeyPollSeconds, busyRetries: 10, done: done)
         }
+    }
+
+    /// Bản rút gọn (~0,35 s) dùng cho Trợ lý nổi cạnh chữ bôi đen trên trình duyệt / Electron không trả `AXSelectedText`.
+    static func copyFallbackQuick(_ done: @escaping @MainActor (String?) -> Void) {
+        startRun(pollSeconds: quickPollSeconds, busyRetries: 0, done: done)
+    }
+
+    private static func startRun(pollSeconds: TimeInterval, busyRetries: Int, done: @escaping @MainActor (String?) -> Void) {
+        // Đang có một lượt khác: không chồng lên (ảnh chụp bộ nhớ tạm của lượt sau sẽ là chữ của lượt trước).
+        if let cur = currentRun, cur.late, NSPasteboard.general.changeCount == cur.before { finish(cur) }
+        if currentRun != nil {
+            guard busyRetries > 0 else { done(nil); return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + pollStep) {
+                MainActor.assumeIsolated { startRun(pollSeconds: pollSeconds, busyRetries: busyRetries - 1, done: done) }
+            }
+            return
+        }
+        let pb = NSPasteboard.general
+        let run = FallbackRun(before: pb.changeCount, saved: snapshot(pb))
+        currentRun = run
+        ClipboardWatcher.shared?.pause(seconds: pollSeconds + 0.2)
+        installCancelMonitors(run)
+        postKey(kVK_ANSI_C, flags: .maskCommand, userData: syntheticCopyTag)
+        poll(run, tries: Int((pollSeconds / pollStep).rounded(.up)), done: done)
+    }
+
+    private static func installCancelMonitors(_ run: FallbackRun) {
+        let mask: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        let global = NSEvent.addGlobalMonitorForEvents(matching: mask) { event in
+            let (input, userData) = fallbackInput(event)
+            MainActor.assumeIsolated { handleInput(run, input, userData) }
+        }
+        let local = NSEvent.addLocalMonitorForEvents(matching: mask) { event in
+            let (input, userData) = fallbackInput(event)
+            MainActor.assumeIsolated { handleInput(run, input, userData) }
+            return event
+        }
+        run.monitors = [global, local].compactMap { $0 }
+    }
+
+    private nonisolated static func fallbackInput(_ event: NSEvent) -> (FallbackInput?, Int64) {
+        guard event.type == .keyDown else { return (.mouseDown, 0) }
+        let userData = event.cgEvent?.getIntegerValueField(.eventSourceUserData) ?? 0
+        guard event.modifierFlags.contains(.command) else { return (nil, userData) }
+        let key = Int(event.keyCode)
+        return (key == kVK_ANSI_C || key == kVK_ANSI_X ? .copyOrCut : .otherCommandKey, userData)
+    }
+
+    private static func handleInput(_ run: FallbackRun, _ input: FallbackInput?, _ userData: Int64) {
+        guard let input, !run.finished else { return }
+        switch fallbackReaction(to: input, userData: userData, late: run.late) {
+        case .ignore: break
+        case .dropResult: run.dropResult = true
+        case .cancel:
+            run.cancelled = true
+            finish(run)
+        }
+    }
+
+    /// Gỡ theo dõi, mở lại trình theo dõi bộ nhớ tạm ngay.
+    private static func finish(_ run: FallbackRun) {
+        guard !run.finished else { return }
+        run.finished = true
+        for m in run.monitors { NSEvent.removeMonitor(m) }
+        run.monitors = []
+        if currentRun === run { currentRun = nil }
+        ClipboardWatcher.shared?.resume()
     }
 
     private static func waitForModifiersUp(tries: Int, then: @escaping @MainActor () -> Void) {
@@ -57,37 +181,56 @@ enum Selection {
         }
     }
 
-    /// Hỏi bộ nhớ tạm mỗi 50 ms, tối đa khoảng 1,2 giây (app chậm như Chrome, Electron chép trễ).
-    private static func poll(_ pb: NSPasteboard, before: Int, saved: [[NSPasteboard.PasteboardType: Data]],
-                             seq: Int, tries: Int, done: @escaping @MainActor (String?) -> Void) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+    /// Hỏi bộ nhớ tạm mỗi 50 ms đến hết thời gian chờ. Có đổi thì đọc chữ rồi trả lại bộ nhớ cũ ngay (nếu được phép).
+    private static func poll(_ run: FallbackRun, tries: Int, done: @escaping @MainActor (String?) -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + pollStep) {
             MainActor.assumeIsolated {
-                guard seq == fallbackSeq else { done(nil); return }
+                if run.cancelled { done(nil); return }
+                let pb = NSPasteboard.general
                 let cur = pb.changeCount
-                if cur != before {
+                if cur != run.before {
                     let text = pb.string(forType: .string)
-                    if pb.changeCount == cur {
-                        restore(pb, saved)
-                        ClipboardWatcher.shared?.ignore(pb.changeCount)
-                    }
-                    done(text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? text : nil)
-                } else if tries > 0 {
-                    poll(pb, before: before, saved: saved, seq: seq, tries: tries - 1, done: done)
+                    let wholeLine = isEmptySelectionCopy(pb.data(forType: NSPasteboard.PasteboardType("org.chromium.web-custom-data")))
+                    giveBack(run, ourChangeCount: cur)
+                    finish(run)
+                    let usable = !run.dropResult && !wholeLine && text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                    done(usable ? text : nil)
+                } else if tries > 1 {
+                    poll(run, tries: tries - 1, done: done)
                 } else {
+                    run.late = true
+                    ClipboardWatcher.shared?.resume()
+                    watchLate(run, tries: Int(lateWatchSeconds / pollStep))
                     done(nil)
-                    // Phòng app chép quá trễ: vẫn trả bộ nhớ tạm cũ nếu nó đổi ngay sau đó (và chưa có copy mới nào khác).
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                        MainActor.assumeIsolated {
-                            guard seq == fallbackSeq else { return }
-                            let lateCount = pb.changeCount
-                            guard lateCount != before, lateCount == before + 1 else { return }
-                            restore(pb, saved)
-                            ClipboardWatcher.shared?.ignore(pb.changeCount)
-                        }
-                    }
                 }
             }
         }
+    }
+
+    /// App chép trễ hơn thời gian chờ: bộ nhớ tạm cũ vẫn được trả lại, miễn là người dùng chưa bấm gì.
+    private static func watchLate(_ run: FallbackRun, tries: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + pollStep) {
+            MainActor.assumeIsolated {
+                guard !run.finished else { return }
+                let cur = NSPasteboard.general.changeCount
+                if cur != run.before {
+                    if cur == run.before + 1 { giveBack(run, ourChangeCount: cur) }
+                    finish(run)
+                } else if tries > 1 {
+                    watchLate(run, tries: tries - 1)
+                } else {
+                    finish(run)
+                }
+            }
+        }
+    }
+
+    private static func giveBack(_ run: FallbackRun, ourChangeCount: Int) {
+        let pb = NSPasteboard.general
+        guard mayRestoreClipboard(cancelled: run.cancelled, ourChangeCount: ourChangeCount, currentChangeCount: pb.changeCount) else { return }
+        restore(pb, run.saved)
+        ClipboardWatcher.shared?.ignore(pb.changeCount)
+        FileCutMove.shared.clipboardRestored(from: run.before, to: pb.changeCount)
     }
 
     static func snapshot(_ pb: NSPasteboard) -> [[NSPasteboard.PasteboardType: Data]] {
@@ -123,14 +266,25 @@ enum Selection {
         if !items.isEmpty { pb.writeObjects(items) }
     }
 
-    static func postKey(_ key: Int, flags: CGEventFlags) {
+    /// Mã nhận diện phím ⌘V tổng hợp từ Super Notch (Dán ngay / Thay chỗ chọn) để PasteStack bỏ qua.
+    static let syntheticPasteTag: Int64 = 0x534E5054
+
+    static func postKey(_ key: Int, flags: CGEventFlags, userData: Int64? = nil) {
         let src = CGEventSource(stateID: .combinedSessionState)
         let down = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(key), keyDown: true)
         let up = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(key), keyDown: false)
         down?.flags = flags
         up?.flags = flags
+        if let userData {
+            down?.setIntegerValueField(.eventSourceUserData, value: userData)
+            up?.setIntegerValueField(.eventSourceUserData, value: userData)
+        }
         down?.post(tap: .cghidEventTap)
         up?.post(tap: .cghidEventTap)
+    }
+
+    static func postDirectPaste() {
+        postKey(kVK_ANSI_V, flags: .maskCommand, userData: syntheticPasteTag)
     }
 }
 
@@ -353,7 +507,7 @@ final class TranslateModel: ObservableObject {
                 }
                 return
             }
-            Selection.postKey(kVK_ANSI_V, flags: .maskCommand)
+            MainActor.assumeIsolated { Selection.postDirectPaste() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
                 MainActor.assumeIsolated {
                     guard pb.changeCount == injectedChange else { return }
@@ -457,18 +611,59 @@ struct TranslationRunner: View {
 
 // MARK: - Giao diện
 
-struct TranslateView: View {
+/// Hàng nổi bật của Dịch nhanh: 3 mục con (Dịch / Từ điển / Tiền tệ) và nút chép kết quả quy đổi tiền khi câu đang gõ là một số tiền.
+struct TranslateHeaderAccessory: View {
     @ObservedObject var m: NotchModel
     @ObservedObject var t = TranslateModel.shared
-    @ObservedObject private var perms = PermissionCenter.shared
 
     var body: some View {
-        Group {
-            if t.needsPermission && !perms.accessibilityTrusted {
-                permissionCard
-            } else {
-                content
+        HStack(spacing: 6) {
+            NotchSubTabBar(items: TranslateHubSubTab.allCases, selection: $m.translateSubTab, tint: Tab.translate.tint)
+            Spacer(minLength: 0)
+            if m.translateSubTab == .translate,
+               let parsed = CurrencyParser.parse(t.input),
+               let conv = ExchangeRateStore.shared.convert(parsed) {
+                Button {
+                    ClipboardWatcher.shared?.copyText(conv.formattedTarget, source: L("Super Notch · Quy đổi tiền", "Super Notch · Currency"))
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "dollarsign.circle.fill")
+                        Text(conv.compactSummary).monospacedDigit()
+                    }
+                }
+                .buttonStyle(NotchButtonStyle(.tinted, tint: NotchPalette.positive, size: .micro))
             }
+        }
+    }
+}
+
+struct TranslateView: View {
+    @ObservedObject var m: NotchModel
+    /// Chỉ Bảng lớn đặt true (nó không có header của tai thỏ).
+    var showsSubTabs = false
+    @ObservedObject var t = TranslateModel.shared
+    @ObservedObject private var perms = PermissionCenter.shared
+    @ObservedObject private var speech = SpeechService.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            // Bảng lớn vẽ hàng mục con ngay trên nội dung; trên tai thỏ hàng này nằm ở header.
+            if showsSubTabs { TranslateHeaderAccessory(m: m) }
+            Group {
+                switch m.translateSubTab {
+                case .translate:
+                    if t.needsPermission && !perms.accessibilityTrusted {
+                        permissionCard
+                    } else {
+                        content
+                    }
+                case .dictionary:
+                    DictionaryNotchView()
+                case .currency:
+                    CurrencyNotchView(input: CurrencyParser.parse(t.input) != nil ? t.input : "")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .background(runner)
         .onChange(of: perms.accessibilityTrusted) { _, granted in
@@ -524,8 +719,31 @@ struct TranslateView: View {
         VStack(spacing: 8) {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(t.sourceCode.map { TargetLanguage.name($0) } ?? L("Chữ gốc", "Original"))
-                        .font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.5))
+                    HStack(spacing: 5) {
+                        Text(t.sourceCode.map { TargetLanguage.name($0) } ?? L("Chữ gốc", "Original"))
+                            .font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.5))
+                        Spacer(minLength: 0)
+                        if !t.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            let words = t.input.split(whereSeparator: { $0.isWhitespace }).count
+                            if words <= 3 && t.input.count <= 42 {
+                                NotchMiniIconButton(symbol: "character.book.closed", size: 20, iconSize: 9.5, help: L("Tra từ điển", "Define")) {
+                                    DictionaryModel.shared.lookup(t.input)
+                                    withAnimation(HoverAnim.layout) { m.translateSubTab = .dictionary }
+                                }
+                            }
+                            let speakingSrc = speech.isSpeaking && speech.activeTag == "tr-src"
+                            NotchMiniIconButton(
+                                symbol: speakingSrc ? "speaker.wave.2.fill" : "speaker.wave.2",
+                                size: 20,
+                                iconSize: 9.5,
+                                foreground: speakingSrc ? NotchPalette.accent : .white.opacity(0.75),
+                                tint: speakingSrc ? NotchPalette.accent : nil,
+                                help: L("Đọc văn bản gốc", "Speak original")
+                            ) {
+                                speech.toggleSpeak(t.input, languageCode: t.sourceCode, tag: "tr-src")
+                            }
+                        }
+                    }
                     ZStack(alignment: .topLeading) {
                         TextEditor(text: $t.input)
                             .font(.system(size: 12.5))
@@ -550,14 +768,30 @@ struct TranslateView: View {
                 Image(systemName: "arrow.right").font(.system(size: 12, weight: .bold)).foregroundStyle(.white.opacity(0.4))
                     .padding(.top, 60)
                 VStack(alignment: .leading, spacing: 5) {
-                    Picker("", selection: $t.target) {
-                        ForEach(TargetLanguage.all) { l in Text(l.name).tag(l.code) }
+                    HStack(spacing: 5) {
+                        Picker("", selection: $t.target) {
+                            ForEach(TargetLanguage.all) { l in Text(l.name).tag(l.code) }
+                        }
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .frame(maxWidth: 190, alignment: .leading)
+                        .hoverPop(scale: 1.03)
+                        .onChange(of: t.target) { t.translate() }
+                        Spacer(minLength: 0)
+                        if !t.output.isEmpty {
+                            let speakingOut = speech.isSpeaking && speech.activeTag == "tr-out"
+                            NotchMiniIconButton(
+                                symbol: speakingOut ? "speaker.wave.2.fill" : "speaker.wave.2",
+                                size: 20,
+                                iconSize: 9.5,
+                                foreground: speakingOut ? NotchPalette.accent : .white.opacity(0.75),
+                                tint: speakingOut ? NotchPalette.accent : nil,
+                                help: L("Đọc bản dịch", "Speak translation")
+                            ) {
+                                speech.toggleSpeak(t.output, languageCode: t.targetCode, tag: "tr-out")
+                            }
+                        }
                     }
-                    .labelsHidden()
-                    .controlSize(.small)
-                    .frame(maxWidth: 190, alignment: .leading)
-                    .hoverPop(scale: 1.03)
-                    .onChange(of: t.target) { t.translate() }
                     ZStack(alignment: .topLeading) {
                         ScrollView(.vertical, showsIndicators: false) {
                             Text(t.output.isEmpty ? " " : t.output)

@@ -166,6 +166,10 @@ struct ClipItem: Identifiable, Equatable {
     var linkTitle: String?
     /// Tên người dùng tự đặt (chuột phải → Đặt tên), tìm được bằng tên này.
     var name: String?
+    /// Văn bản nhận dạng OCR nền cho ảnh chụp màn hình (hỗ trợ tìm chữ nằm trong ảnh).
+    var ocrText: String? = nil
+    /// ID bảng ghim (`ClipBoard.id`). `nil` thuộc bảng Ghim mặc định.
+    var boardID: String? = nil
     var isHandoff: Bool = false
     var handoffDeviceName: String? = nil
     var handoffDeviceKind: HandoffDeviceKind? = nil
@@ -235,7 +239,7 @@ struct ClipItem: Identifiable, Equatable {
         let words = query.split(whereSeparator: { $0 == " " }).map { ClipParse.fold(String($0)) }
         guard !words.isEmpty else { return true }
         let handoffExtra = isHandoff ? "handoff icloud \(handoffDeviceKind?.displayLabel ?? "") \(handoffDeviceName ?? "")" : ""
-        let hay = ClipParse.fold([name ?? "", preview, text ?? "", linkTitle ?? "", sourceName ?? "", handoffExtra].joined(separator: " "))
+        let hay = ClipParse.fold([name ?? "", preview, text ?? "", ocrText ?? "", linkTitle ?? "", sourceName ?? "", handoffExtra].joined(separator: " "))
         let app = ClipParse.fold([sourceName ?? "", handoffExtra].joined(separator: " "))
         for w in words {
             if w.hasPrefix("@") {
@@ -474,6 +478,8 @@ struct StoredClip: Codable {
     var sourceName: String?
     var linkTitle: String?
     var name: String?
+    var ocrText: String?
+    var boardID: String?
     var isHandoff: Bool?
     var handoffDeviceName: String?
     var handoffDeviceKind: String?
@@ -508,6 +514,8 @@ enum ClipStore {
             sourceName: c.sourceName,
             linkTitle: c.linkTitle,
             name: c.name,
+            ocrText: c.ocrText,
+            boardID: c.boardID,
             isHandoff: c.isHandoff ? true : nil,
             handoffDeviceName: c.handoffDeviceName,
             handoffDeviceKind: c.handoffDeviceKind?.rawValue,
@@ -562,6 +570,8 @@ enum ClipStore {
         )
         item.linkTitle = s.linkTitle
         item.name = s.name
+        item.ocrText = s.ocrText
+        item.boardID = s.boardID
         return item
     }
 
@@ -683,6 +693,11 @@ final class ClipboardWatcher {
     /// Tạm không ghi (lúc Dịch nhanh mượn bộ nhớ tạm để lấy chữ đang bôi đen).
     func pause(seconds: Double) {
         pausedUntil = Date().addingTimeInterval(seconds)
+    }
+
+    /// Ghi lại ngay (lượt mượn bộ nhớ tạm xong hoặc bị huỷ vì người dùng bấm phím / chuột).
+    func resume() {
+        pausedUntil = nil
     }
 
     private nonisolated static func extractPayload(from pb: NSPasteboard) -> ExtractedPayload? {
@@ -931,6 +946,20 @@ final class ClipboardWatcher {
         let limit = Prefs.clipLimit
         if m.clips.count > limit { m.clips.removeLast(m.clips.count - limit) }
         if item.category == .link { fetchTitle(item) }
+        if case .image(let ci) = item.kind {
+            ClipboardOCRIndexer.shared.enqueue(itemID: item.id, clipImage: ci) { [weak self] id, text in
+                guard let self else { return }
+                for i in self.m.clips.indices where self.m.clips[i].id == id {
+                    self.m.clips[i].ocrText = text
+                }
+                var pinChanged = false
+                for i in self.m.pins.indices where self.m.pins[i].id == id {
+                    self.m.pins[i].ocrText = text
+                    pinChanged = true
+                }
+                if pinChanged { ClipStore.savePins(self.m.pins) }
+            }
+        }
     }
 
     /// Super Notch tự chép chữ (mã màu, chữ đã sửa, bản dịch): đưa vào bộ nhớ tạm và lịch sử luôn.
@@ -985,7 +1014,21 @@ final class ClipboardWatcher {
         if let i = m.pins.firstIndex(where: { $0.id == item.id || $0.sameContent(item) }) {
             m.pins.remove(at: i)
         } else {
-            m.pins.insert(item, at: 0)
+            var pinnedItem = item
+            pinnedItem.boardID = (m.clipFilter == .pinned ? m.clipBoardID : nil)
+            m.pins.insert(pinnedItem, at: 0)
+        }
+        ClipStore.savePins(m.pins)
+    }
+
+    func pin(_ item: ClipItem, toBoard boardID: String) {
+        let normalized: String? = (boardID == ClipBoard.defaultID) ? nil : boardID
+        if let i = m.pins.firstIndex(where: { $0.id == item.id || $0.sameContent(item) }) {
+            m.pins[i].boardID = normalized
+        } else {
+            var pinnedItem = item
+            pinnedItem.boardID = normalized
+            m.pins.insert(pinnedItem, at: 0)
         }
         ClipStore.savePins(m.pins)
     }
@@ -1054,7 +1097,16 @@ final class ClipboardWatcher {
 extension NotchModel {
     var visibleClips: [ClipItem] {
         if clipFilter == .vault { return privateUnlocked ? privateClips.filter { $0.matches(clipSearch) } : [] }
-        let base = clipFilter == .pinned ? pins : clips
+        let base: [ClipItem]
+        if clipFilter == .pinned {
+            if let bid = clipBoardID {
+                base = pins.filter { ($0.boardID ?? ClipBoard.defaultID) == bid }
+            } else {
+                base = pins
+            }
+        } else {
+            base = clips
+        }
         return base.filter {
             (clipCategory == nil || $0.category == clipCategory) && (clipApp == nil || $0.sourceID == clipApp) && $0.matches(clipSearch)
         }
@@ -1089,23 +1141,21 @@ extension ClipCategory {
 }
 
 /// Bộ nhớ tạm dạng thẻ ngang: liếc là thấy ảnh, màu, code, link vừa chép.
-struct ClipboardView: View {
+/// Hàng nổi bật của Bộ nhớ tạm: ô tìm, nút lọc (cuộn ngang), Riêng tư / Copy liên tục / Xoá, bảng nổi và Bảng lớn.
+/// Đang chọn nhiều thẻ thì cả hàng nhường chỗ cho các nút làm cả nhóm.
+struct ClipboardHeaderAccessory: View {
     @ObservedObject var m: NotchModel
-    // Giữ khung chọn mà không theo dõi nó: kéo khung chỉ vẽ lại phần khung, không vẽ lại cả hàng thẻ.
-    @State private var marquee = ClipMarqueeState()
 
     var body: some View {
-        let items = m.visibleClips
-        VStack(spacing: 8) {
-            HStack(spacing: 6) {
-                if !m.clipMulti.isEmpty {
-                    // Đang chọn nhiều thẻ: cả hàng nhường chỗ cho các nút làm cả nhóm.
-                    ClipSelectionBar(m: m)
-                        .transition(.opacity.combined(with: .move(edge: .trailing)))
-                } else {
+        HStack(spacing: 6) {
+            if !m.clipMulti.isEmpty {
+                ClipSelectionBar(m: m)
+                    .transition(.opacity.combined(with: .move(edge: .trailing)))
+            } else {
                 HStack(spacing: 5) {
                     Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(.white.opacity(0.5))
-                    TextField("", text: $m.clipSearch, prompt: Text(L("Tìm, @link @code @app", "Search, @link @code @app")).foregroundColor(.white.opacity(0.35)))
+                    // Ô tìm ngắn lại để nhường chỗ cho nút lọc: gợi ý @link @code @app nằm ở chú thích khi rê chuột.
+                    TextField("", text: $m.clipSearch, prompt: Text(L("Tìm…", "Search…")).foregroundColor(.white.opacity(0.35)))
                         .textFieldStyle(.plain)
                         .font(.system(size: 12))
                     if !m.clipSearch.isEmpty {
@@ -1117,29 +1167,42 @@ struct ClipboardView: View {
                     }
                 }
                 .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .frame(width: 190)
+                .frame(width: 112, height: 26)
+                .help(L("Tìm trong lịch sử. Gõ @link, @code hoặc @app để lọc theo loại", "Search history. Type @link, @code or @app to filter by kind"))
                 .background(Capsule().fill(Color.white.opacity(0.09)))
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 5) {
                         ClipChips(m: m)
                     }
                     // Chừa chỗ cho nút phóng to khi rê chuột, không bị cuộn cắt trên dưới.
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 2)
                     .padding(.horizontal, 3)
                 }
+                // Mép phải mờ dần: hàng nút lọc cuộn ngang nên không bị cắt đứt đột ngột sát nút bên cạnh.
+                .mask(
+                    HStack(spacing: 0) {
+                        Color.black
+                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 14)
+                    }
+                )
                 if m.clipFilter == .vault && m.privateUnlocked { VaultLockButton() }
                 StackToggleButton(m: m)
                 if m.clipFilter == .recent && !m.clips.isEmpty {
-                    NotchMiniIconButton(
-                        symbol: "trash",
-                        size: 26,
-                        iconSize: 11,
-                        help: L("Xoá lịch sử (mục đã ghim vẫn giữ)", "Clear history (pinned items are kept)")
-                    ) {
-                        ClipboardWatcher.shared?.clearHistory()
+                    NotchPillMenu(title: L("Xoá", "Clear"), symbol: "trash", showChevron: false, compact: true) {
+                        ForEach(ClipClearRange.allCases) { range in
+                            Button(range.title, role: range == .all ? .destructive : nil) {
+                                range.clearHistory(in: m)
+                            }
+                        }
                     }
                 }
+                NotchMiniIconButton(
+                    symbol: "macwindow.on.rectangle",
+                    size: 26,
+                    iconSize: 11,
+                    help: L("Bảng nổi cạnh con trỏ (\(HotkeyCenter.combo(.floatingClipboard)?.display ?? "⌃⇧V"))", "Floating panel near cursor (\(HotkeyCenter.combo(.floatingClipboard)?.display ?? "⌃⇧V"))")
+                ) {
+                    FloatingClipboardPanelController.shared.show(model: m)
                 }
                 NotchMiniIconButton(
                     symbol: "arrow.up.left.and.arrow.down.right",
@@ -1150,6 +1213,19 @@ struct ClipboardView: View {
                     AppDelegate.shared?.showLibrary(.clipboard)
                 }
             }
+        }
+        .animation(HoverAnim.layout, value: m.clipMulti.isEmpty)
+    }
+}
+
+struct ClipboardView: View {
+    @ObservedObject var m: NotchModel
+    // Giữ khung chọn mà không theo dõi nó: kéo khung chỉ vẽ lại phần khung, không vẽ lại cả hàng thẻ.
+    @State private var marquee = ClipMarqueeState()
+
+    var body: some View {
+        let items = m.visibleClips
+        VStack(spacing: 8) {
             if m.clipFilter == .vault && !m.privateUnlocked {
                 VaultLockedView(m: m)
                     .frame(height: ClipCard.height + 16)
@@ -1213,14 +1289,38 @@ struct ClipboardView: View {
 /// Hàng nút lọc: Tất cả, Ghim, từng loại, rồi từng app đã copy (icon + số mục).
 struct ClipChips: View {
     @ObservedObject var m: NotchModel
+    @ObservedObject private var boardMgr = ClipBoardManager.shared
     var large = false
 
     var body: some View {
         chip(L("Tất cả", "All"), count: m.clips.count, on: m.clipFilter == .recent && m.clipCategory == nil && m.clipApp == nil, symbol: "square.grid.2x2") {
-            m.clipFilter = .recent; m.clipCategory = nil; m.clipApp = nil
+            m.clipFilter = .recent; m.clipBoardID = nil; m.clipCategory = nil; m.clipApp = nil
         }
-        chip(L("Ghim", "Pinned"), count: m.pins.count, on: m.clipFilter == .pinned, symbol: "pin.fill") {
-            m.clipFilter = .pinned; m.clipCategory = nil; m.clipApp = nil
+        ForEach(boardMgr.boards) { board in
+            let count = m.pins.filter { ($0.boardID ?? ClipBoard.defaultID) == board.id }.count
+            let active = m.clipFilter == .pinned && (m.clipBoardID ?? ClipBoard.defaultID) == board.id
+            chip(board.name, count: count, on: active, symbol: board.symbol) {
+                m.clipFilter = .pinned
+                m.clipBoardID = board.id
+                m.clipCategory = nil
+                m.clipApp = nil
+            }
+        }
+        NotchMiniIconButton(
+            symbol: "plus",
+            size: 22,
+            iconSize: 9.5,
+            help: L("Tạo bảng ghim mới…", "New pin board…")
+        ) {
+            if let name = Prompt.text(
+                title: L("Tạo bảng ghim mới", "Create Pin Board"),
+                message: L("Đặt tên bảng để phân loại các mục đã ghim (vd: Công việc, Mẫu mail…).", "Name a board to group pinned items (e.g. Work, Snippets…)."),
+                value: "",
+                ok: L("Tạo bảng", "Create")
+            ), let board = ClipBoardManager.shared.addBoard(name: name) {
+                m.clipFilter = .pinned
+                m.clipBoardID = board.id
+            }
         }
         VaultChip(m: m)
         let catCounts = categoryCounts
@@ -1347,6 +1447,7 @@ struct ClipCard: View, Equatable {
 
     nonisolated static func == (a: ClipCard, b: ClipCard) -> Bool {
         a.item.id == b.item.id && a.item.name == b.item.name && a.item.linkTitle == b.item.linkTitle
+            && a.item.ocrText == b.item.ocrText && a.item.boardID == b.item.boardID
             && a.item.date == b.item.date && a.item.isHandoff == b.item.isHandoff
             && a.item.handoffDeviceName == b.item.handoffDeviceName
             && a.selected == b.selected && a.w == b.w && a.h == b.h && a.space == b.space
@@ -1371,7 +1472,15 @@ struct ClipCard: View, Equatable {
             ClipSelect.click(item, m: m, range: mods.contains(.shift))
             return
         }
-        if isPrivate { PrivateVault.shared.copy(item) } else { ClipboardWatcher.shared?.restore(item) }
+        if isPrivate {
+            PrivateVault.shared.copy(item)
+        } else if Prefs.clipboardDirectPaste {
+            let fromBigBoard = LibraryWindow.shared.isFrontmost
+            if fromBigBoard { LibraryWindow.shared.close() }
+            DirectPasteController.shared.activateAndPaste(item, fromActivatingWindow: fromBigBoard, collapseNotch: !fromBigBoard)
+        } else {
+            ClipboardWatcher.shared?.restore(item)
+        }
     }
 
     @ViewBuilder private var card: some View {
@@ -1556,9 +1665,56 @@ struct ClipCard: View, Equatable {
     }
 
     @ViewBuilder private func menu(pinned: Bool) -> some View {
-        Button(L("Sao chép", "Copy")) { ClipboardWatcher.shared?.restore(item) }
+        if Prefs.clipboardDirectPaste {
+            Button(L("Dán ngay", "Paste Now")) {
+                let fromBigBoard = LibraryWindow.shared.isFrontmost
+                if fromBigBoard { LibraryWindow.shared.close() }
+                DirectPasteController.shared.activateAndPaste(item, fromActivatingWindow: fromBigBoard, collapseNotch: !fromBigBoard)
+            }
+            Button(L("Chỉ sao chép", "Copy Only")) { ClipboardWatcher.shared?.restore(item) }
+        } else {
+            Button(L("Sao chép", "Copy")) { ClipboardWatcher.shared?.restore(item) }
+            Button(L("Dán ngay", "Paste Now")) {
+                let fromBigBoard = LibraryWindow.shared.isFrontmost
+                if fromBigBoard { LibraryWindow.shared.close() }
+                DirectPasteController.shared.activateAndPaste(item, fromActivatingWindow: fromBigBoard, collapseNotch: !fromBigBoard)
+            }
+        }
         Button(pinned ? L("Bỏ ghim", "Unpin") : L("Ghim", "Pin")) { ClipboardWatcher.shared?.togglePin(item) }
+        Menu(L("Chuyển vào bảng", "Move to Board")) {
+            ForEach(ClipBoardManager.shared.boards) { board in
+                Button(board.name) {
+                    ClipboardWatcher.shared?.pin(item, toBoard: board.id)
+                }
+            }
+            Divider()
+            Button(L("Tạo bảng mới…", "New Board…")) {
+                if let name = Prompt.text(
+                    title: L("Tạo bảng ghim mới", "Create Pin Board"),
+                    message: L("Đặt tên cho bảng ghim mới.", "Enter a name for the new board."),
+                    value: "",
+                    ok: L("Tạo", "Create")
+                ), let board = ClipBoardManager.shared.addBoard(name: name) {
+                    ClipboardWatcher.shared?.pin(item, toBoard: board.id)
+                }
+            }
+        }
         Button(L("Chuyển vào Riêng tư 🔒", "Move to Private 🔒")) { PrivateVault.shared.add(item) }
+        if case .image(let ci) = item.kind {
+            Button(L("Lấy chữ từ ảnh (OCR)", "Extract Text from Image (OCR)")) {
+                ClipboardOCRIndexer.shared.extractTextInteractive(clipImage: ci)
+            }
+        }
+        if let t = item.text, let otp = ClipSmartExtract.extractOTP(from: t) {
+            Button(L("Sao chép mã OTP: \(otp)", "Copy OTP Code: \(otp)")) {
+                ClipboardWatcher.shared?.copyText(otp, source: L("Super Notch · Mã OTP", "Super Notch · OTP"))
+            }
+        }
+        if item.category != .link, let t = item.text, let embeddedURL = ClipSmartExtract.extractFirstURL(from: t) {
+            Button(L("Mở liên kết: \(embeddedURL.host ?? embeddedURL.absoluteString)", "Open link: \(embeddedURL.host ?? embeddedURL.absoluteString)")) {
+                NSWorkspace.shared.open(embeddedURL)
+            }
+        }
         Button(item.name == nil ? L("Đặt tên…", "Name…") : L("Đổi tên…", "Rename…")) {
             if let n = Prompt.text(title: item.name == nil ? L("Đặt tên cho mục này", "Name this item") : L("Đổi tên", "Rename"),
                                    message: L("Tên hiện dưới thẻ và tìm được bằng ô tìm.", "The name shows under the card and can be searched."),

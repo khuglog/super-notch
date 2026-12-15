@@ -148,9 +148,9 @@ enum Tab: String, CaseIterable, Identifiable {
         case .shelf: return L("Kệ file", "Shelf")
         case .clipboard: return L("Bộ nhớ tạm", "Clipboard")
         case .capture: return L("Chụp & Quay", "Capture")
-        case .notes: return L("Ghi chú", "Notes")
+        case .notes: return L("Ghi chú & Lịch", "Notes & Calendar")
         case .translate: return L("Dịch nhanh", "Translate")
-        case .timer: return L("Hẹn giờ", "Timer")
+        case .timer: return L("Tập trung", "Focus")
         case .windows: return L("Cửa sổ", "Windows")
         case .display: return L("Màn hình", "Display")
         case .system: return L("Hệ thống", "System")
@@ -184,19 +184,64 @@ enum Tab: String, CaseIterable, Identifiable {
     }
 }
 
+enum NotesHubSubTab: String, CaseIterable, NotchSubTabItem {
+    case notes
+    case schedule
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .notes: return L("Ghi chú", "Notes")
+        case .schedule: return L("Lịch & Việc", "Calendar & Tasks")
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .notes: return "square.and.pencil"
+        case .schedule: return "calendar"
+        }
+    }
+}
+
+enum TranslateHubSubTab: String, CaseIterable, NotchSubTabItem {
+    case translate
+    case dictionary
+    case currency
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .translate: return L("Dịch", "Translate")
+        case .dictionary: return L("Từ điển", "Dictionary")
+        case .currency: return L("Tiền tệ", "Currency")
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .translate: return "translate"
+        case .dictionary: return "character.book.closed"
+        case .currency: return "dollarsign.arrow.circlepath"
+        }
+    }
+}
+
 enum TimerHubSubTab: String, CaseIterable, NotchSubTabItem {
     case timer
+    case pomodoro
+    case eyeBreak
     case keepAwake
     var id: String { rawValue }
     var title: String {
         switch self {
         case .timer: return L("Hẹn giờ", "Timer")
-        case .keepAwake: return L("Giữ máy thức", "Keep Awake")
+        case .pomodoro: return "Pomodoro"
+        case .eyeBreak: return L("Nghỉ mắt", "Eye Break")
+        case .keepAwake: return L("Giữ thức", "Keep Awake")
         }
     }
     var symbol: String {
         switch self {
         case .timer: return "timer"
+        case .pomodoro: return "flame.fill"
+        case .eyeBreak: return "eye.fill"
         case .keepAwake: return "cup.and.saucer.fill"
         }
     }
@@ -217,6 +262,8 @@ enum Transient: Equatable {
     case permissionRequired(PermissionKind)
     case appLeftovers(AppLeftoverNotification)
     case timerDone(minutes: Int)
+    case meetingAlert(CalendarEventItem)
+    case eyeBreak
     case offline
     case online
     case colorPicked(hex: String)
@@ -227,7 +274,7 @@ enum Transient: Equatable {
     /// Các thông báo có nút thao tác rõ ràng giữ nguyên cho đến khi người dùng bấm nút hoặc đóng (✕).
     var requiresUserAction: Bool {
         switch self {
-        case .screenshot, .recording, .permissionRequired, .appLeftovers, .handoffActivity, .updateAvailable:
+        case .screenshot, .recording, .permissionRequired, .appLeftovers, .handoffActivity, .updateAvailable, .meetingAlert, .eyeBreak:
             return true
         default:
             return false
@@ -296,13 +343,6 @@ struct RecordingInfo: Equatable {
     }
 }
 
-struct NoteItem: Identifiable, Codable {
-    var id = UUID()
-    var text: String
-    var date: Date
-    var savedToNotes: Bool
-}
-
 @MainActor
 final class NotchModel: ObservableObject {
     @Published var expanded = false
@@ -324,6 +364,8 @@ final class NotchModel: ObservableObject {
     @Published var hasNotch = true
     /// Màn hình đang hiện có tai thỏ thật không (kiểu "Liền mép trên" vẽ như tai thỏ nhưng vẫn là false).
     @Published var physicalNotch = true
+    /// App phía trước đang toàn màn hình (luôn cập nhật dù tắt ẩn tai thỏ, dùng cho Nghỉ mắt thông minh).
+    @Published var isFrontAppFullscreen = false
     /// App phía trước đang toàn màn hình trên màn hình không tai thỏ: ẩn lúc rảnh và dạng gọn để khỏi che nội dung.
     @Published var fullscreenHidden = false
     @Published var notchWidth: CGFloat = 190
@@ -344,6 +386,7 @@ final class NotchModel: ObservableObject {
         // Đổi Gần đây / Ghim / Riêng tư là đổi cả kho thẻ: bỏ vùng chọn cũ.
         didSet { if clipFilter != oldValue { clipMulti = []; clipAnchor = nil } }
     }
+    @Published var clipBoardID: String? = nil
     @Published var clipCategory: ClipCategory?
     @Published var clipApp: String?
     @Published var shelfKind: ShelfKind?
@@ -366,6 +409,13 @@ final class NotchModel: ObservableObject {
     @Published var noteDraft = ""
     @Published var noteStatus: String?
     @Published var noteNeedsAutomation = false
+    @Published var editingNoteID: UUID? = nil
+    @Published var notesSyncing = false
+    @Published var notesSyncFolder: String = Prefs.notesSyncFolder
+    @Published var availableNoteFolders: [String] = [NotesSyncManager.defaultFolderName]
+    @Published var noteSearch = ""
+    @Published var notesSubTab: NotesHubSubTab = .notes
+    @Published var translateSubTab: TranslateHubSubTab = .translate
     @Published var dropTargeted = false
     @Published var micDenied = false
     @Published var nowPlaying: NowPlaying?
@@ -400,7 +450,9 @@ final class NotchModel: ObservableObject {
     @Published var compactWingWidth: CGFloat = 32
     private var tabHeights: [Tab: CGFloat] = [:]
 
-    var expandedTopInset: CGFloat { physicalNotch ? notchHeight + 1 : (hasNotch ? 8 : 10) }
+    /// Phần trên cùng dành cho dải hai cánh (NotchHeader): có tai thỏ thật = cao bằng tai thỏ + 1, còn không = chỗ cũ (8/10) + dải 30 pt.
+    /// Chặn chiều cao 96…296 tính từ mốc này, nên hàng viên thuốc + nội dung vẫn nằm trong khoảng cũ.
+    var expandedTopInset: CGFloat { wingStripTop + wingStripHeight + 1 }
     var bannerTopInset: CGFloat { physicalNotch ? notchHeight + 2 : 10 }
     var compactCenterGap: CGFloat { hasNotch ? notchWidth + 12 : 24 }
     var maxCompactWingWidth: CGFloat { min(200, max(28, floor((expandedWidth - compactCenterGap - 28) / 2))) }
@@ -522,10 +574,11 @@ final class NotchModel: ObservableObject {
     }
 
     func showTransient(_ t: Transient, seconds: Double = 3, persistent: Bool = false, bypassFilter: Bool = false) {
+        if !bypassFilter && PresentationModeController.shared.isActive { return }
         if !bypassFilter && !Prefs.isNotificationAllowed(for: t) { return }
         let interactive: Bool = {
             switch t {
-            case .copied, .handoffActivity, .screenshot, .recording, .permissionRequired, .appLeftovers, .powerAlert, .updateAvailable:
+            case .copied, .handoffActivity, .screenshot, .recording, .permissionRequired, .appLeftovers, .powerAlert, .updateAvailable, .meetingAlert, .eyeBreak:
                 return true
             default:
                 return false
@@ -588,7 +641,7 @@ final class NotchModel: ObservableObject {
         guard Prefs.notchNotificationsEnabled, allowToast, !hidden, !fullscreenHidden, !expanded, keyboardLockUntil == nil else { return }
         if transientPersistent { return }
         switch transient {
-        case .screenshot, .recording, .permissionRequired, .appLeftovers, .updateAvailable: return
+        case .screenshot, .recording, .permissionRequired, .appLeftovers, .updateAvailable, .meetingAlert, .eyeBreak: return
         default: break
         }
         bannerHover = false
@@ -599,7 +652,7 @@ final class NotchModel: ObservableObject {
         guard Prefs.notchNotificationsEnabled, Prefs.showCopyToast, !hidden, !fullscreenHidden, !expanded, keyboardLockUntil == nil else { return }
         if transientPersistent { return }
         switch transient {
-        case .screenshot, .recording, .permissionRequired, .appLeftovers, .updateAvailable: return
+        case .screenshot, .recording, .permissionRequired, .appLeftovers, .updateAvailable, .meetingAlert, .eyeBreak: return
         default: break
         }
         bannerHover = false
@@ -610,7 +663,7 @@ final class NotchModel: ObservableObject {
         guard Prefs.notchNotificationsEnabled, Prefs.showCopyToast, Prefs.handoffNotifications, !hidden, !fullscreenHidden, !expanded, keyboardLockUntil == nil else { return }
         if transientPersistent { return }
         switch transient {
-        case .screenshot, .recording, .permissionRequired, .copied, .appLeftovers, .updateAvailable: return
+        case .screenshot, .recording, .permissionRequired, .copied, .appLeftovers, .updateAvailable, .meetingAlert, .eyeBreak: return
         default: break
         }
         bannerHover = false
@@ -629,7 +682,7 @@ final class NotchModel: ObservableObject {
         guard Prefs.notchNotificationsEnabled, Prefs.handoffNotifications, !hidden, !fullscreenHidden, !expanded, keyboardLockUntil == nil else { return }
         if transientPersistent { return }
         switch transient {
-        case .screenshot, .recording, .permissionRequired, .appLeftovers, .updateAvailable: return
+        case .screenshot, .recording, .permissionRequired, .appLeftovers, .updateAvailable, .meetingAlert, .eyeBreak: return
         default: break
         }
         bannerHover = false
@@ -640,7 +693,7 @@ final class NotchModel: ObservableObject {
         guard Prefs.notchNotificationsEnabled, Prefs.handoffNotifications, !hidden, !fullscreenHidden, !expanded, keyboardLockUntil == nil else { return }
         if transientPersistent { return }
         switch transient {
-        case .screenshot, .recording, .permissionRequired, .copied, .appLeftovers, .updateAvailable: return
+        case .screenshot, .recording, .permissionRequired, .copied, .appLeftovers, .updateAvailable, .meetingAlert, .eyeBreak: return
         default: break
         }
         bannerHover = false
@@ -656,6 +709,10 @@ final class NotchModel: ObservableObject {
             if case .powerAlert = transient { return true }
             return false
         }()
+        let wasEyeBreak: Bool = {
+            if case .eyeBreak = transient { return true }
+            return false
+        }()
         transientTimer?.invalidate()
         transientTimer = nil
         transientPersistent = false
@@ -664,6 +721,9 @@ final class NotchModel: ObservableObject {
         if wasAlert {
             SystemSoundPlayer.shared.stop()
             BorderGlowController.shared.hide()
+        }
+        if wasEyeBreak && !EyeBreakEngine.shared.isBreakActive && EyeBreakEngine.shared.pendingPrompt {
+            EyeBreakEngine.shared.skipBreak()
         }
         AppDelegate.shared?.controller.transientChanged()
     }
@@ -789,8 +849,8 @@ final class NotchModel: ObservableObject {
 
     // Ghi chú
     func saveNotes() {
-        if notes.count > 30 { notes.removeLast(notes.count - 30) }
-        let keep = Array(notes.prefix(30))
+        // Không cắt danh sách trong bộ nhớ; khi lưu giữ hết ghi chú chưa đồng bộ + tối đa 200 ghi chú đã đồng bộ.
+        let keep = NotesSyncManager.shared.notesForPersistence(notes)
         if let data = try? JSONEncoder().encode(keep) {
             UserDefaults.standard.set(data, forKey: "notes")
         }
@@ -898,6 +958,9 @@ struct IslandView: View {
     @ObservedObject private var capture = CaptureEngine.shared
     @ObservedObject private var scroller = ScrollingCaptureController.shared
     @ObservedObject private var recorder = ScreenRecorderEngine.shared
+    @ObservedObject private var pomodoro = PomodoroEngine.shared
+    @ObservedObject private var eyeBreak = EyeBreakEngine.shared
+    @ObservedObject private var calendarStore = CalendarReminderStore.shared
 
     enum Phase: Equatable { case idle, compact, banner, expanded }
 
@@ -916,7 +979,7 @@ struct IslandView: View {
         if let t = m.transient {
             return m.showsTransientAsCompact(t) ? .compact : .banner
         }
-        if scroller.isActive || capture.countdownRemaining > 0 || recorder.isActive || recorder.countdownRemaining > 0 || m.stack != nil || m.recording != nil || m.timerCompact || m.downloads != nil || m.musicCompact || m.keepAwakeCompact { return .compact }
+        if scroller.isActive || capture.countdownRemaining > 0 || recorder.isActive || recorder.countdownRemaining > 0 || m.stack != nil || m.recording != nil || m.timerCompact || (Prefs.showTimer && pomodoro.isCompactVisible) || eyeBreak.isBreakActive || (Prefs.showCalendarCompact && calendarStore.compactMeetingEvent != nil) || m.downloads != nil || m.musicCompact || m.keepAwakeCompact { return .compact }
         return .idle
     }
 
@@ -925,7 +988,9 @@ struct IslandView: View {
             switch transient {
             case .recording: return 610
             case .permissionRequired, .appLeftovers, .updateAvailable: return 560
+            case .meetingAlert: return 540
             case .screenshot, .copied, .handoffActivity: return 530
+            case .eyeBreak: return 500
             case .powerAlert: return 460
             case .handoffSyncing, .handoffDevice: return 440
             case .displayOSD: return 360
@@ -1160,6 +1225,9 @@ struct CompactView: View {
     @ObservedObject private var capture = CaptureEngine.shared
     @ObservedObject private var scroller = ScrollingCaptureController.shared
     @ObservedObject private var recorder = ScreenRecorderEngine.shared
+    @ObservedObject private var pomodoro = PomodoroEngine.shared
+    @ObservedObject private var eyeBreak = EyeBreakEngine.shared
+    @ObservedObject private var calendarStore = CalendarReminderStore.shared
     @State private var leadingW: CGFloat = 24
     @State private var trailingW: CGFloat = 24
 
@@ -1218,7 +1286,7 @@ struct CompactView: View {
         } else if recorder.countdownRemaining > 0 {
             HStack(spacing: 5) {
                 Image(systemName: "record.circle")
-                Text(L("Quay MH", "Record"))
+                Text(L("Quay hình", "Record"))
             }
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(NotchPalette.destructive)
@@ -1252,6 +1320,34 @@ struct CompactView: View {
                 }
             }
             .font(.system(size: 12, weight: .semibold))
+        } else if eyeBreak.isBreakActive {
+            HStack(spacing: 5) {
+                Image(systemName: "eye.fill")
+                    .foregroundStyle(NotchPalette.positive)
+                Text(L("Nghỉ mắt", "Eye Break"))
+                    .foregroundStyle(NotchPalette.positive)
+            }
+            .font(.system(size: 12, weight: .semibold))
+        } else if Prefs.showTimer && pomodoro.isCompactVisible {
+            HStack(spacing: 5) {
+                Image(systemName: pomodoro.phase.symbol)
+                    .foregroundStyle(pomodoro.phase.tint)
+                TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
+                    Text(formatClock(pomodoro.remaining(at: ctx.date)))
+                        .monospacedDigit()
+                        .foregroundStyle(pomodoro.phase.tint)
+                }
+            }
+            .font(.system(size: 12, weight: .semibold))
+        } else if Prefs.showCalendarCompact, let ev = calendarStore.compactMeetingEvent {
+            HStack(spacing: 5) {
+                Image(systemName: ev.meetingURL != nil ? "video.fill" : "calendar")
+                    .foregroundStyle(NotchPalette.accent)
+                Text(ev.title)
+                    .foregroundStyle(NotchPalette.textPrimary)
+                    .lineLimit(1)
+            }
+            .font(.system(size: 11.5, weight: .semibold))
         } else if let d = m.downloads {
             HStack(spacing: 5) {
                 Image(systemName: d.copying ? "doc.on.doc.fill" : "arrow.down.circle.fill")
@@ -1350,6 +1446,30 @@ struct CompactView: View {
                 }
             } else {
                 Text(L("Bấm giờ", "Stopwatch")).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.6))
+            }
+        } else if eyeBreak.isBreakActive {
+            Text("\(eyeBreak.breakRemainingSeconds)s")
+                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(NotchPalette.positive)
+        } else if Prefs.showTimer && pomodoro.isCompactVisible {
+            TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
+                ZStack {
+                    Circle().stroke(Color.white.opacity(0.18), lineWidth: 2.5)
+                    Circle()
+                        .trim(from: 0, to: CGFloat(1.0 - pomodoro.progress(at: ctx.date)))
+                        .stroke(pomodoro.phase.tint, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                .frame(width: 16, height: 16)
+            }
+        } else if Prefs.showCalendarCompact, let ev = calendarStore.compactMeetingEvent {
+            TimelineView(.periodic(from: .now, by: 15)) { ctx in
+                let mins = ev.minutesUntilStart(from: ctx.date)
+                Text(mins <= 0 ? L("Ngay bây giờ", "Now") : L("\(mins)p", "\(mins)m"))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(NotchPalette.accent)
             }
         } else if let d = m.downloads {
             HStack(spacing: 6) {
@@ -1888,6 +2008,10 @@ struct BannerView: View {
                 .padding(.horizontal, 22)
                 .padding(.vertical, 4)
                 .frame(minHeight: 44)
+            case .meetingAlert(let event):
+                meetingAlertRow(event)
+            case .eyeBreak:
+                eyeBreakBannerRow()
             case .bluetooth(let dev):
                 HStack(spacing: 14) {
                     Image(systemName: dev.resolvedSymbol)
@@ -1920,6 +2044,67 @@ struct BannerView: View {
             case .none:
                 EmptyView()
             }
+    }
+
+    func meetingAlertRow(_ event: CalendarEventItem) -> some View {
+        HStack(spacing: 12) {
+            ZStack {
+                Circle().fill(NotchPalette.accent.opacity(0.22)).frame(width: 40, height: 40)
+                Image(systemName: event.meetingProvider?.symbol ?? "calendar")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(NotchPalette.accent)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(event.title)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                TimelineView(.periodic(from: .now, by: 15)) { ctx in
+                    let mins = event.minutesUntilStart(from: ctx.date)
+                    let timeHint = mins <= 0
+                        ? L("Cuộc họp đang bắt đầu", "Meeting starting now")
+                        : L("Bắt đầu sau \(mins) phút", "Starts in \(mins) min")
+                    HStack(spacing: 5) {
+                        Text(timeHint).monospacedDigit()
+                        if let p = event.meetingProvider {
+                            Text("· \(p.title)")
+                        }
+                    }
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.65))
+                    .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 4)
+            HStack(spacing: 6) {
+                if event.meetingURL != nil {
+                    Button(L("Tham gia", "Join")) {
+                        m.dismissTransient()
+                        CalendarReminderStore.shared.joinMeeting(event)
+                    }
+                    .buttonStyle(NotchButtonStyle(.primary, size: .compact))
+                }
+                Button(L("+5p", "+5m")) {
+                    m.dismissTransient()
+                    CalendarReminderStore.shared.snoozeMeeting(event, minutes: 5)
+                }
+                .buttonStyle(NotchButtonStyle(.secondary, size: .compact))
+                NotchMiniIconButton(symbol: "xmark", size: 24, iconSize: 10, help: L("Bỏ qua", "Dismiss")) {
+                    CalendarReminderStore.shared.dismissMeeting(event)
+                    m.dismissTransient()
+                }
+            }
+            .layoutPriority(1)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 6)
+        .frame(minHeight: 54)
+    }
+
+    func eyeBreakBannerRow() -> some View {
+        EyeBreakBannerContent {
+            m.dismissTransient()
+        }
     }
 
     func powerAlertRow(_ alert: ActiveAlertPresentation) -> some View {
@@ -2735,111 +2920,12 @@ struct Waveform: View {
 
 struct ExpandedView: View {
     @ObservedObject var m: NotchModel
-    @ObservedObject private var perms = PermissionCenter.shared
 
     var body: some View {
         VStack(spacing: 8) {
-            HStack(spacing: 6) {
-                TabBar(m: m)
-                Spacer(minLength: 0)
-                if let r = m.recording {
-                    HStack(spacing: 8) {
-                        // Đủ 10 mục + 3 nút thì không còn chỗ cho tên app và sóng âm lúc bung (dạng gọn vẫn có sóng âm).
-                        RecordingBadge(info: r, showName: false)
-                        if m.micDenied {
-                            Button(L("Cấp quyền micro", "Allow microphone")) {
-                                PermissionCenter.shared.requestMicrophone(collapseNotch: true)
-                            }
-                            .buttonStyle(PillButton())
-                        }
-                    }
-                }
-                // Bánh răng: mở Cài đặt ngay.
-                NotchIconButton(symbol: "gearshape.fill", tint: .white.opacity(0.85), name: L("Cài đặt", "Settings")) {
-                    AppDelegate.shared?.controller.collapse(restoreFocus: false)
-                    AppDelegate.shared?.showSettings()
-                }
-                // Dấu ? nhỏ: mở Mẹo dùng đúng mục đang xem.
-                NotchIconButton(symbol: "questionmark", tint: .white.opacity(0.85), name: L("Mẹo dùng", "Tips"), tagAlignment: .bottom) {
-                    let topic = TipTopic(tab: m.tab)
-                    AppDelegate.shared?.controller.collapse(restoreFocus: false)
-                    AppDelegate.shared?.showTips(topic)
-                }
-                // Menu tác vụ app (thay thế icon thanh menu, Notch-first).
-                NotchIconMenu(
-                    symbol: "ellipsis",
-                    tint: .white.opacity(0.85),
-                    name: L("Tác vụ & Hệ thống", "Actions & App Menu"),
-                    badgeColor: (m.updateAvailableVersion != nil || !perms.accessibilityTrusted) ? .orange : nil,
-                    tagAlignment: .bottomTrailing
-                ) {
-                    if !perms.accessibilityTrusted {
-                        Button(L("⚠️ Cấp quyền Trợ năng…", "⚠️ Grant Accessibility…")) {
-                            AppDelegate.shared?.controller.collapse(restoreFocus: false)
-                            Access.grant(collapseNotch: false)
-                        }
-                        Button(L("Đặt lại quyền cũ & cấp lại…", "Reset & Re-grant…")) {
-                            AppDelegate.shared?.controller.collapse(restoreFocus: false)
-                            Access.resetAndGrant(collapseNotch: false)
-                        }
-                        Button(L("Hiện app trong Finder", "Show App in Finder")) {
-                            Access.revealAppInFinder()
-                        }
-                        Divider()
-                    }
-                    if let ver = m.updateAvailableVersion {
-                        Button(L("⬆︎ Có bản mới Super Notch \(ver)…", "⬆︎ Super Notch \(ver) available…")) {
-                            AppDelegate.shared?.controller.collapse(restoreFocus: false)
-                            AppDelegate.shared?.showUpdate()
-                        }
-                        Divider()
-                    }
-                    Button(L("Mở Bảng lớn…", "Open Big Board…")) {
-                        AppDelegate.shared?.showLibrary(m.libraryTab)
-                    }
-                    Button(L("Dọn dẹp & Gỡ ứng dụng…", "Cleaner & Uninstaller…")) {
-                        AppDelegate.shared?.controller.collapse(restoreFocus: false)
-                        CleanerDetailWindow.shared.show()
-                    }
-                    Button(L("Biểu đồ Pin 14 ngày…", "14-Day Battery Charts…")) {
-                        AppDelegate.shared?.controller.collapse(restoreFocus: false)
-                        BatteryHistoryWindow.shared.show()
-                    }
-                    Button(L("Khoá Bộ nhớ tạm riêng tư", "Lock Private Clipboard")) {
-                        PrivateVault.shared.lock()
-                    }
-                    Button(L("Ẩn tai thỏ", "Hide Super Notch")) {
-                        AppDelegate.shared?.controller.collapse()
-                        AppDelegate.shared?.toggleHidden()
-                    }
-                    Divider()
-                    Button(L("Cài đặt…", "Settings…")) {
-                        AppDelegate.shared?.controller.collapse(restoreFocus: false)
-                        AppDelegate.shared?.showSettings()
-                    }
-                    Button(L("Kiểm tra cập nhật…", "Check for Updates…")) {
-                        AppDelegate.shared?.controller.collapse(restoreFocus: false)
-                        AppDelegate.shared?.showUpdate()
-                    }
-                    Button(L("Giới thiệu Super Notch", "About Super Notch")) {
-                        AppDelegate.shared?.controller.collapse(restoreFocus: false)
-                        AppDelegate.shared?.showAbout()
-                    }
-                    Button(L("Báo lỗi…", "Report a Bug…")) {
-                        AppDelegate.shared?.controller.collapse(restoreFocus: false)
-                        AppDelegate.shared?.showBug()
-                    }
-                    Button(L("Chép nhật ký chẩn đoán", "Copy Diagnostic Log")) {
-                        AppDelegate.shared?.copyDiag()
-                    }
-                    Divider()
-                    Button(L("Thoát Super Notch", "Quit Super Notch"), role: .destructive) {
-                        NSApplication.shared.terminate(nil)
-                    }
-                }
-            }
-            // Nhãn nổi dưới mục đang rê chuột phải vẽ đè lên phần nội dung bên dưới.
-            .zIndex(1)
+            // Hai cánh đen hai bên tai thỏ + hàng nổi bật. Nhãn nổi dưới mục đang rê chuột vẽ đè lên nội dung bên dưới.
+            NotchHeader(m: m)
+                .zIndex(1)
             Group {
                 switch m.tab {
                 case .media: MediaView(m: m)
@@ -2856,8 +2942,9 @@ struct ExpandedView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .top)
+            .animation(HoverAnim.layout, value: m.tab)
         }
-        .padding(.top, m.expandedTopInset)
+        .padding(.top, m.wingStripTop)
         .padding(.horizontal, 16)
         .padding(.bottom, 14)
         .foregroundStyle(.white)
@@ -2875,143 +2962,139 @@ struct ExpandedView: View {
 
 }
 
-/// Hàng mục trên tai thỏ. Rê chuột vào một mục: icon nhấc lên, nền sáng hơn, có viền mảnh, và một nhãn
-/// nhỏ nổi ngay bên dưới (tên mục + phím tắt). Nhãn nằm đè, không đẩy các mục khác nên không bị giật.
-/// Đổi mục thì nền sáng trượt sang mục mới.
-struct TabBar: View {
-    @ObservedObject var m: NotchModel
-    @Namespace private var ns
-    @State private var hover: Tab?
-
-    var body: some View {
-        let tabs = m.visibleTabs
-        let compact = tabs.count > 10
-        HStack(spacing: compact ? 3 : 4) {
-            ForEach(Array(tabs.enumerated()), id: \.element.id) { index, t in
-                tabButton(t, tagAlignment: index <= 1 ? .bottomLeading : .bottom, compact: compact)
-            }
-        }
-        .animation(.spring(response: 0.32, dampingFraction: 0.84), value: m.showsMediaTab)
-    }
-
-    private func tabButton(_ t: Tab, tagAlignment: Alignment, compact: Bool) -> some View {
-        let selected = m.tab == t
-        let hovered = hover == t
-        return Button {
-            withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) { m.tab = t }
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: t.symbol)
-                    .font(.system(size: 14.5, weight: .semibold))
-                    .foregroundStyle(selected || hovered ? NotchPalette.accent : Color.white.opacity(0.70))
-                    .scaleEffect(hovered ? 1.06 : 1)
-                    .offset(y: hovered && !selected ? -1 : 0)
-                if selected && m.recording == nil {
-                    Text(t.title).font(.system(size: 12.5, weight: .semibold)).lineLimit(1).fixedSize()
-                        .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .leading)))
-                }
-            }
-            .frame(minWidth: 22, minHeight: 22)
-            .padding(.horizontal, compact ? 6 : 7)
-            .padding(.vertical, 6)
-            .background {
-                ZStack {
-                    Capsule().fill(Color.white.opacity(hovered ? 0.13 : 0.06))
-                    if selected {
-                        // Nền mục đang chọn dùng 1 Accent thống nhất toàn hệ thống, trượt mượt khi đổi mục.
-                        Capsule().fill(NotchPalette.accent.opacity(0.22)).matchedGeometryEffect(id: "selected", in: ns)
-                    }
-                }
-            }
-            .overlay(Capsule().strokeBorder(selected ? NotchPalette.accent.opacity(0.45) : Color.white.opacity(hovered ? 0.22 : 0), lineWidth: 1))
-            .shadow(color: (selected ? NotchPalette.accent : Color.white).opacity(hovered ? 0.18 : 0), radius: hovered ? 6 : 0)
-            .foregroundStyle(.white.opacity(selected || hovered ? 1 : 0.72))
-            .contentShape(Capsule())
-        }
-        .buttonStyle(HoverPlain(scale: 1))
-        .transition(.opacity.combined(with: .scale(scale: 0.85)))
-        // Hai mục đầu sát mép trái: nhãn canh trái cho khỏi bị mép tai thỏ cắt.
-        .overlay(alignment: tagAlignment) {
-            if hovered && (!selected || m.recording != nil) {
-                HoverTag(text: tagText(t))
-                    .offset(y: 30)
-                    .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: tagAlignment == .bottomLeading ? .topLeading : .top)).combined(with: .offset(y: -4)))
-                    .allowsHitTesting(false)
-            }
-        }
-        .zIndex(hovered ? 2 : 0)
-        .onHover { inside in
-            withAnimation(HoverAnim.chrome) {
-                if inside { hover = t } else if hover == t { hover = nil }
-            }
-        }
-        .onDisappear {
-            if hover == t { hover = nil }
-        }
-        .accessibilityLabel(t.title)
-    }
-
-    private func tagText(_ t: Tab) -> String {
-        guard let a = HotAction(rawValue: t.rawValue), HotkeyCenter.isEnabled(a), let c = HotkeyCenter.combo(a) else {
-            return t.title
-        }
-        return "\(t.title)  \(c.display)"
-    }
-}
-
 // MARK: Nhạc / video
 
-struct MediaView: View {
+/// Hàng nổi bật của mục Nhạc: icon + tên app đang phát, và các nút nhỏ (yêu thích, lời bài hát, trình phát nổi).
+struct MediaHeaderAccessory: View {
     @ObservedObject var m: NotchModel
+    @ObservedObject private var lyrics = LyricsService.shared
+    @ObservedObject private var extras = MediaExtrasService.shared
+    @ObservedObject private var floatingPlayer = FloatingPlayerController.shared
+    @AppStorage("mediaInlineLyrics") private var showInlineLyrics = false
 
     var body: some View {
         if let np = m.nowPlaying, !np.title.isEmpty {
-            HStack(spacing: 18) {
-                ArtworkView(image: m.artwork, size: 112, radius: 18)
-                    .shadow(color: .black.opacity(0.5), radius: 10, y: 4)
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        if let icon = NSRunningApplication(processIdentifier: np.pid)?.icon {
-                            Image(nsImage: icon).resizable().frame(width: 14, height: 14)
-                        }
-                        Text(np.appName).font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.5))
+            HStack(spacing: 6) {
+                if let icon = NSRunningApplication(processIdentifier: np.pid)?.icon {
+                    Image(nsImage: icon).resizable().frame(width: 16, height: 16)
+                }
+                Text(np.appName).font(.system(size: 11.5, weight: .medium)).foregroundStyle(.white.opacity(0.6))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if extras.isAppleMusicTrack {
+                    let fav = extras.isFavorited == true
+                    NotchMiniIconButton(
+                        symbol: fav ? "heart.fill" : "heart",
+                        size: 24,
+                        iconSize: 11,
+                        tint: fav ? Color(red: 1.0, green: 0.28, blue: 0.48) : nil,
+                        help: fav ? L("Bỏ yêu thích", "Unfavorite") : L("Yêu thích bài này", "Favorite track")
+                    ) {
+                        extras.toggleFavorite()
                     }
-                    Text(np.title).font(.system(size: 16, weight: .semibold)).lineLimit(1)
-                    Text(np.artist.isEmpty ? np.album : np.artist)
-                        .font(.system(size: 12)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
-                    if np.duration > 0 {
-                        TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
-                            let pos = np.position(at: ctx.date)
-                            VStack(spacing: 4) {
-                                GeometryReader { g in
-                                    ZStack(alignment: .leading) {
-                                        Capsule().fill(Color.white.opacity(0.18))
-                                        Capsule().fill(Color.white).frame(width: g.size.width * CGFloat(pos / np.duration))
+                }
+                NotchMiniIconButton(
+                    symbol: showInlineLyrics ? "quote.bubble.fill" : "quote.bubble",
+                    size: 24,
+                    iconSize: 11,
+                    tint: showInlineLyrics ? Tab.media.tint : nil,
+                    help: L("Hiện / ẩn lời bài hát đồng bộ", "Toggle synced lyrics")
+                ) {
+                    withAnimation(HoverAnim.layout) {
+                        showInlineLyrics.toggle()
+                    }
+                    if showInlineLyrics {
+                        lyrics.loadIfNeeded(for: np)
+                    }
+                }
+                NotchMiniIconButton(
+                    symbol: floatingPlayer.isOpen ? "pip.exit" : "pip.enter",
+                    size: 24,
+                    iconSize: 11,
+                    tint: floatingPlayer.isOpen ? Tab.media.tint : nil,
+                    help: L("Mở trình phát nhạc nổi (Lời & Up Next)", "Open Floating Music Player (Lyrics & Up Next)")
+                ) {
+                    FloatingPlayerController.shared.toggle(model: m)
+                }
+            }
+        } else {
+            Color.clear.frame(height: 1)
+        }
+    }
+}
+
+struct MediaView: View {
+    @ObservedObject var m: NotchModel
+    @ObservedObject private var lyrics = LyricsService.shared
+    @ObservedObject private var extras = MediaExtrasService.shared
+    @ObservedObject private var floatingPlayer = FloatingPlayerController.shared
+    @AppStorage("mediaInlineLyrics") private var showInlineLyrics = false
+
+    var body: some View {
+        if let np = m.nowPlaying, !np.title.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 16) {
+                    ArtworkView(image: m.artwork, size: showInlineLyrics ? 96 : 112, radius: 16)
+                        .shadow(color: .black.opacity(0.5), radius: 10, y: 4)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(np.title).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)
+                        Text(np.artist.isEmpty ? np.album : np.artist)
+                            .font(.system(size: 12)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                        if np.duration > 0 {
+                            TimelineView(.periodic(from: .now, by: showInlineLyrics ? 0.25 : 0.5)) { ctx in
+                                let pos = np.position(at: ctx.date)
+                                let remaining = max(0, np.duration - pos)
+                                VStack(spacing: 4) {
+                                    GeometryReader { g in
+                                        ZStack(alignment: .leading) {
+                                            Capsule().fill(Color.white.opacity(0.18))
+                                            Capsule().fill(Color.white).frame(width: g.size.width * CGFloat(pos / np.duration))
+                                        }
+                                        .contentShape(Rectangle())
+                                        .onTapGesture { loc in
+                                            guard g.size.width > 0 else { return }
+                                            let frac = min(max(Double(loc.x / g.size.width), 0), 1)
+                                            MediaHub.shared?.command("seek \(frac * np.duration)")
+                                        }
                                     }
-                                    .contentShape(Rectangle())
-                                    .onTapGesture { loc in
-                                        guard g.size.width > 0 else { return }
-                                        let frac = min(max(Double(loc.x / g.size.width), 0), 1)
-                                        MediaHub.shared?.command("seek \(frac * np.duration)")
+                                    .frame(height: 5)
+                                    HStack {
+                                        Text(formatClock(pos)).monospacedDigit()
+                                        Spacer()
+                                        if extras.showUpNextPreview, let next = extras.upNext.first, remaining > 0.5 && remaining <= 10.0 {
+                                            Button {
+                                                extras.playUpNext(next)
+                                            } label: {
+                                                HStack(spacing: 4) {
+                                                    Image(systemName: "forward.end.fill").font(.system(size: 8.5))
+                                                    Text(L("Tiếp: ", "Up next: ") + next.title).lineLimit(1)
+                                                }
+                                                .font(.system(size: 9.5, weight: .semibold))
+                                                .foregroundStyle(Tab.media.tint)
+                                            }
+                                            .buttonStyle(HoverPlain())
+                                            .help(L("Chuyển nhanh sang bài kế tiếp", "Skip to next track"))
+                                        }
+                                        Text("-" + formatClock(remaining)).monospacedDigit()
+                                    }
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.5))
+
+                                    if showInlineLyrics {
+                                        inlineLyricsStrip(at: pos, np: np)
                                     }
                                 }
-                                .frame(height: 5)
-                                HStack {
-                                    Text(formatClock(pos)).monospacedDigit()
-                                    Spacer()
-                                    Text("-" + formatClock(np.duration - pos)).monospacedDigit()
-                                }
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.5))
                             }
+                        } else if showInlineLyrics {
+                            inlineLyricsStrip(at: 0, np: np)
                         }
+                        HStack(spacing: 22) {
+                            mediaButton("backward.fill", size: 17, help: L("Bài trước", "Previous track")) { MediaHub.shared?.command("prev") }
+                            mediaButton(np.playing ? "pause.fill" : "play.fill", size: 24, help: np.playing ? L("Tạm dừng", "Pause") : L("Phát", "Play")) { MediaHub.shared?.command("toggle") }
+                            mediaButton("forward.fill", size: 17, help: L("Bài tiếp theo", "Next track")) { MediaHub.shared?.command("next") }
+                        }
+                        .frame(maxWidth: .infinity)
                     }
-                    HStack(spacing: 22) {
-                        mediaButton("backward.fill", size: 17, help: L("Bài trước", "Previous track")) { MediaHub.shared?.command("prev") }
-                        mediaButton(np.playing ? "pause.fill" : "play.fill", size: 24, help: np.playing ? L("Tạm dừng", "Pause") : L("Phát", "Play")) { MediaHub.shared?.command("toggle") }
-                        mediaButton("forward.fill", size: 17, help: L("Bài tiếp theo", "Next track")) { MediaHub.shared?.command("next") }
-                    }
-                    .frame(maxWidth: .infinity)
                 }
             }
         } else {
@@ -3026,6 +3109,53 @@ struct MediaView: View {
             .padding(.vertical, 16)
             .frame(maxWidth: .infinity)
         }
+    }
+
+    @ViewBuilder
+    private func inlineLyricsStrip(at pos: TimeInterval, np: NowPlaying) -> some View {
+        Button {
+            FloatingPlayerController.shared.show(model: m, initialMode: .lyrics)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "music.quarternote.3")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Tab.media.tint)
+                if lyrics.isLoading {
+                    Text(L("Đang tải lời bài hát…", "Loading lyrics…"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.55))
+                } else if let payload = lyrics.payload, payload.hasSynced {
+                    let idx = LRCParser.activeLineIndex(in: payload.synced, at: pos)
+                    let currentLine = idx.map { payload.synced[$0].text } ?? (payload.synced.first?.text ?? "♪")
+                    Text(currentLine)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.95))
+                        .lineLimit(1)
+                } else if lyrics.payload?.instrumental == true {
+                    Text(L("Nhạc không lời", "Instrumental"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.6))
+                } else if let plain = lyrics.payload?.plainText, let first = plain.components(separatedBy: .newlines).first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
+                    Text(first)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .lineLimit(1)
+                } else {
+                    Text(L("Chưa tìm thấy lời — bấm để mở trình phát nổi", "No lyrics found — click to open Floating Player"))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.white.opacity(0.5))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.white.opacity(0.4))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+        }
+        .buttonStyle(NotchRowButtonStyle())
+        .help(L("Mở trình phát nổi để xem toàn bộ lời đồng bộ", "Open Floating Player for full synced lyrics"))
     }
 
     func mediaButton(_ symbol: String, size: CGFloat, help: String, action: @escaping () -> Void) -> some View {
@@ -3043,56 +3173,76 @@ struct MediaView: View {
 
 // MARK: Hẹn giờ & Giữ máy thức
 
+/// Hàng nổi bật của mục Hẹn giờ: 4 mục con + đồng hồ của những bộ đếm đang chạy ở mục con khác.
+/// Không đủ chỗ thì các đồng hồ bỏ icon, chỉ còn số.
+struct TimerHeaderAccessory: View {
+    @ObservedObject var m: NotchModel
+    @ObservedObject private var power = PowerManager.shared
+    @ObservedObject private var pomodoro = PomodoroEngine.shared
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            row(icons: true)
+            row(icons: false)
+        }
+    }
+
+    private func row(icons: Bool) -> some View {
+        HStack(spacing: 6) {
+            NotchSubTabBar(items: TimerHubSubTab.allCases, selection: $m.timerSubTab, tint: Tab.timer.tint)
+            Spacer(minLength: 0)
+            if pomodoro.isRunning && m.timerSubTab != .pomodoro {
+                TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
+                    badge(pomodoro.phase.symbol, formatClock(pomodoro.remaining(at: ctx.date)), pomodoro.phase.tint, icons)
+                }
+            }
+            if m.timer.running && m.timerSubTab != .timer {
+                TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
+                    badge(m.timer.mode == .countdown ? "timer" : "stopwatch", formatClock(m.timer.display(at: ctx.date)), Color.orange, icons)
+                }
+            }
+            if power.isKeepAwakeActive {
+                TimelineView(.periodic(from: .now, by: power.keepAwakeEndsAt != nil ? 1.0 : 3600.0)) { ctx in
+                    badge("cup.and.saucer.fill", power.keepAwakeFormattedRemaining(at: ctx.date), Color.orange, icons)
+                }
+            }
+        }
+    }
+
+    private func badge(_ symbol: String, _ text: String, _ tint: Color, _ icons: Bool) -> some View {
+        HStack(spacing: 4) {
+            if icons { Image(systemName: symbol) }
+            Text(text).monospacedDigit()
+        }
+        .font(.system(size: 10.5, weight: .semibold))
+        .foregroundStyle(tint)
+        .lineLimit(1)
+        .fixedSize()
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(Capsule().fill(tint.opacity(0.18)))
+    }
+}
+
 struct TimerView: View {
     @ObservedObject var m: NotchModel
     @ObservedObject private var power = PowerManager.shared
     @ObservedObject private var settings = PowerSettings.shared
+    @ObservedObject private var pomodoro = PomodoroEngine.shared
     private let presets = [1, 3, 5, 10, 15, 25, 30, 45, 60]
     private let awakePresets: [Int] = [15, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 0]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            subTabBar
             Group {
                 switch m.timerSubTab {
                 case .timer: timerContent
+                case .pomodoro: PomodoroNotchView()
+                case .eyeBreak: EyeBreakNotchView()
                 case .keepAwake: keepAwakeContent
                 }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
-        }
-    }
-
-    private var subTabBar: some View {
-        HStack(spacing: 6) {
-            NotchSubTabBar(items: TimerHubSubTab.allCases, selection: $m.timerSubTab, tint: Tab.timer.tint)
-            Spacer(minLength: 0)
-            if m.timer.running {
-                TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
-                    HStack(spacing: 4) {
-                        Image(systemName: m.timer.mode == .countdown ? "timer" : "stopwatch")
-                        Text(formatClock(m.timer.display(at: ctx.date))).monospacedDigit()
-                    }
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(Color.orange)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.orange.opacity(0.18)))
-                }
-            }
-            if power.isKeepAwakeActive {
-                TimelineView(.periodic(from: .now, by: power.keepAwakeEndsAt != nil ? 1.0 : 3600.0)) { ctx in
-                    HStack(spacing: 4) {
-                        Image(systemName: "cup.and.saucer.fill")
-                        Text(power.keepAwakeFormattedRemaining(at: ctx.date)).monospacedDigit()
-                    }
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(.orange)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.orange.opacity(0.18)))
-                }
-            }
         }
     }
 
@@ -3556,50 +3706,6 @@ struct ShelfView: View {
             let list = m.visibleShelf
             VStack(alignment: .leading, spacing: 6) {
                 VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    // Đủ chỗ thì để hàng nút lọc bình thường: chỗ trống bên phải nhận kéo khung chọn.
-                    // Nhiều loại file quá thì mới cho cuộn ngang.
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 5) {
-                            ShelfChips(m: m)
-                            Spacer(minLength: 0)
-                        }
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 5) { ShelfChips(m: m) }
-                                // Chừa chỗ cho chip phóng to & viền khi rê chuột, không bị ScrollView cắt mép.
-                                .padding(.vertical, 4)
-                                .padding(.horizontal, 3)
-                        }
-                        .padding(.vertical, -4)
-                    }
-                    if !perms.accessibilityTrusted {
-                        accessibilityGrantControl(
-                            title: L("Cấp quyền ⌘X/⌘V", "Grant ⌘X/⌘V"),
-                            prominent: false
-                        )
-                        .help(L("Mở Cài đặt Trợ năng để bật ⌘X / ⌘V di chuyển file trong Finder", "Open Accessibility Settings to enable ⌘X / ⌘V file moves in Finder"))
-                    } else {
-                        Button {
-                            finderCutMove.toggle()
-                            FileCutMove.shared.refresh()
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "scissors").font(.system(size: 10, weight: .semibold))
-                                Text("⌘X/⌘V")
-                            }
-                        }
-                        .buttonStyle(PillButton(prominent: finderCutMove))
-                        .help(L("Bật / tắt cắt và di chuyển file bằng ⌘X → ⌘V trong Finder", "Toggle ⌘X → ⌘V file move in Finder"))
-                    }
-                    NotchMiniIconButton(
-                        symbol: "arrow.up.left.and.arrow.down.right",
-                        size: 26,
-                        iconSize: 11,
-                        help: L("Mở bảng lớn (\(HotkeyCenter.combo(.library)?.display ?? "⌃⇧L"))", "Open Big Board (\(HotkeyCenter.combo(.library)?.display ?? "⌃⇧L"))")
-                    ) {
-                        AppDelegate.shared?.showLibrary(.shelf)
-                    }
-                }
                 GeometryReader { geo in
                     ScrollViewReader { proxy in
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -3677,8 +3783,17 @@ struct ShelfView: View {
         }
     }
 
-    @ViewBuilder
     private func accessibilityGrantControl(title: String, prominent: Bool) -> some View {
+        ShelfAccessGrantMenu(title: title, prominent: prominent)
+    }
+}
+
+/// Nút cấp quyền Trợ năng cho ⌘X / ⌘V (dùng ở thẻ trống của Kệ file và ở hàng nổi bật khi kệ có file).
+struct ShelfAccessGrantMenu: View {
+    let title: String
+    let prominent: Bool
+
+    var body: some View {
         NotchPillMenu(title: title, symbol: "lock.open", prominent: prominent) {
             Button(L("Đặt lại quyền cũ & cấp lại…", "Reset & Re-grant…")) {
                 Access.resetAndGrant()
@@ -3689,6 +3804,60 @@ struct ShelfView: View {
             Button(L("Hiện app trong Finder", "Show App in Finder")) {
                 Access.revealAppInFinder()
             }
+        }
+    }
+}
+
+/// Hàng nổi bật của Kệ file (chỉ khi kệ có file): nút lọc loại file, bật/tắt ⌘X/⌘V Finder, mở Bảng lớn.
+struct ShelfHeaderAccessory: View {
+    @ObservedObject var m: NotchModel
+    @ObservedObject private var perms = PermissionCenter.shared
+    @AppStorage("finderCutMove") private var finderCutMove = true
+
+    var body: some View {
+        if !(m.shelf.isEmpty && m.downloadItems.isEmpty) {
+            HStack(spacing: 6) {
+                // Đủ chỗ thì để hàng nút lọc bình thường; nhiều loại file quá thì mới cho cuộn ngang.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 5) {
+                        ShelfChips(m: m)
+                        Spacer(minLength: 0)
+                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 5) { ShelfChips(m: m) }
+                            // Chừa chỗ cho chip phóng to & viền khi rê chuột, không bị ScrollView cắt mép.
+                            .padding(.vertical, 2)
+                            .padding(.horizontal, 3)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if !perms.accessibilityTrusted {
+                    ShelfAccessGrantMenu(title: L("Cấp quyền ⌘X/⌘V", "Grant ⌘X/⌘V"), prominent: false)
+                        .help(L("Mở Cài đặt Trợ năng để bật ⌘X / ⌘V di chuyển file trong Finder", "Open Accessibility Settings to enable ⌘X / ⌘V file moves in Finder"))
+                } else {
+                    Button {
+                        finderCutMove.toggle()
+                        FileCutMove.shared.refresh()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "scissors").font(.system(size: 10, weight: .semibold))
+                            Text("⌘X/⌘V")
+                        }
+                    }
+                    .buttonStyle(PillButton(prominent: finderCutMove))
+                    .help(L("Bật / tắt cắt và di chuyển file bằng ⌘X → ⌘V trong Finder", "Toggle ⌘X → ⌘V file move in Finder"))
+                }
+                NotchMiniIconButton(
+                    symbol: "arrow.up.left.and.arrow.down.right",
+                    size: 26,
+                    iconSize: 11,
+                    help: L("Mở bảng lớn (\(HotkeyCenter.combo(.library)?.display ?? "⌃⇧L"))", "Open Big Board (\(HotkeyCenter.combo(.library)?.display ?? "⌃⇧L"))")
+                ) {
+                    AppDelegate.shared?.showLibrary(.shelf)
+                }
+            }
+        } else {
+            Color.clear.frame(height: 1)
         }
     }
 }
@@ -3975,159 +4144,6 @@ struct FileThumb: View {
             if let rep = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: req) {
                 thumb = rep.nsImage
             }
-        }
-    }
-}
-
-// MARK: Ghi chú nhanh
-
-struct NotesView: View {
-    @ObservedObject var m: NotchModel
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 8) {
-                ZStack(alignment: .topLeading) {
-                    TextEditor(text: $m.noteDraft)
-                        .font(.system(size: 13))
-                        .scrollContentBackground(.hidden)
-                        .focused($focused)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 7)
-                        .onKeyPress(.return, phases: .down) { press in
-                            if press.modifiers.contains(.command) {
-                                NotesSaver.save(m)
-                                return .handled
-                            }
-                            return .ignored
-                        }
-                    if m.noteDraft.isEmpty {
-                        Text(L("Gõ ý tưởng… Enter để xuống dòng", "Type an idea… Enter for a new line"))
-                            .font(.system(size: 13))
-                            .foregroundStyle(.white.opacity(0.35))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .frame(height: 108)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.09)))
-                .hoverOutline()
-                HStack(spacing: 8) {
-                    Text(m.noteStatus ?? L("Lưu bằng nút Lưu hoặc ⌘ Enter", "Save with the Save button or ⌘ Enter"))
-                        .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.6))
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                    if m.noteNeedsAutomation {
-                        Button(L("Mở Tự động hoá", "Open Automation")) {
-                            PermissionCenter.shared.openSettings(for: .automation, collapseNotch: true)
-                        }
-                        .buttonStyle(PillButton(prominent: true, tint: .orange))
-                    }
-                    Button(L("Lưu vào Notes", "Save to Notes")) { NotesSaver.save(m) }
-                        .buttonStyle(PillButton(prominent: true))
-                        .disabled(m.noteDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    NotchMiniIconButton(
-                        symbol: "arrow.up.left.and.arrow.down.right",
-                        size: 26,
-                        iconSize: 11,
-                        help: L("Mở bảng lớn", "Open Big Board")
-                    ) {
-                        AppDelegate.shared?.showLibrary(.notes)
-                    }
-                }
-            }
-            if !m.notes.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(L("Gần đây", "Recent")).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.5))
-                    ScrollView(.vertical, showsIndicators: false) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(m.notes.prefix(10)) { n in
-                                HStack(alignment: .top, spacing: 6) {
-                                    Image(systemName: n.savedToNotes ? "checkmark.circle.fill" : "circle.dashed")
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(n.savedToNotes ? Color.green : Color.white.opacity(0.4))
-                                        .padding(.top, 2)
-                                    Text(n.text).font(.system(size: 11)).lineLimit(2)
-                                    Spacer(minLength: 0)
-                                }
-                            }
-                        }
-                    }
-                    .frame(height: 122)
-                }
-                .frame(width: 170)
-            }
-        }
-        .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { focused = true } }
-    }
-}
-
-enum NotesSaver {
-    @MainActor
-    static func save(_ m: NotchModel) {
-        let text = m.noteDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        let item = NoteItem(text: text, date: Date(), savedToNotes: false)
-        m.notes.insert(item, at: 0)
-        m.noteDraft = ""
-        m.noteNeedsAutomation = false
-        m.noteStatus = L("Đang lưu vào Notes…", "Saving to Notes…")
-        m.saveNotes()
-
-        let html = text
-            .replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\n", with: "<br>")
-        // Nội dung đi qua file tạm: ghi chú bắt đầu bằng "-" (gạch đầu dòng) mà đưa thẳng làm tham số
-        // thì osascript hiểu nhầm là tuỳ chọn và không lưu được.
-        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("supernotch-note-\(UUID().uuidString).html")
-        do { try html.write(to: tmp, atomically: true, encoding: .utf8) } catch {
-            m.noteStatus = L("Chưa lưu được vào Notes, ghi chú vẫn được giữ trong app.", "Couldn\'t save to Notes; the note is still kept in the app.")
-            return
-        }
-        let script = [
-            "on run argv",
-            "set t to read (POSIX file (item 1 of argv)) as «class utf8»",
-            "tell application \"Notes\"",
-            "if not (exists folder \"Super Notch\") then make new folder with properties {name:\"Super Notch\"}",
-            "make new note at folder \"Super Notch\" with properties {body:t}",
-            "end tell",
-            "end run",
-        ]
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        p.arguments = script.flatMap { ["-e", $0] } + [tmp.path]
-        let err = Pipe()
-        p.standardError = err
-        p.standardOutput = FileHandle.nullDevice
-        let id = item.id
-        p.terminationHandler = { proc in
-            try? FileManager.default.removeItem(at: tmp)
-            let ok = proc.terminationStatus == 0
-            let msg = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-            Task { @MainActor in
-                if let i = m.notes.firstIndex(where: { $0.id == id }) { m.notes[i].savedToNotes = ok }
-                m.saveNotes()
-                if ok {
-                    m.noteNeedsAutomation = false
-                    m.noteStatus = L("Đã lưu vào Notes, thư mục Super Notch ✓", "Saved to Notes, Super Notch folder ✓")
-                } else if msg.contains("-1743") || msg.lowercased().contains("not authorized") {
-                    m.noteNeedsAutomation = true
-                    m.noteStatus = L("Chưa có quyền: Cài đặt → Quyền riêng tư & Bảo mật → Tự động hoá → Super Notch → bật Notes. Ghi chú vẫn được giữ trong app.", "No permission yet: System Settings → Privacy & Security → Automation → Super Notch → turn on Notes. The note is still kept in the app.")
-                } else {
-                    m.noteNeedsAutomation = false
-                    m.noteStatus = L("Chưa lưu được vào Notes, ghi chú vẫn được giữ trong app.", "Couldn\'t save to Notes; the note is still kept in the app.")
-                }
-            }
-        }
-        do { try p.run() } catch {
-            try? FileManager.default.removeItem(at: tmp)
-            m.noteStatus = L("Chưa lưu được vào Notes, ghi chú vẫn được giữ trong app.", "Couldn\'t save to Notes; the note is still kept in the app.")
         }
     }
 }
@@ -4676,6 +4692,7 @@ final class MediaHub {
         let art = useApp ? appArt : systemArt
         if m.nowPlaying != np && !Self.sameMoment(m.nowPlaying, np) { m.nowPlaying = np }
         if m.artwork !== art { m.artwork = art }
+        MediaExtrasService.shared.onTrackChanged(np)
         if !m.showsMediaTab && m.tab == .media { m.tab = m.lastPermanentTab }
     }
 
@@ -4734,6 +4751,7 @@ final class AppMusicBridge {
     }
 
     func clearDenied() {
+        MediaExtrasService.shared.clearDenied()
         guard !denied.isEmpty else { return }
         denied.removeAll()
         pollSoon()
@@ -4993,6 +5011,7 @@ final class NotchController {
         panel.animationBehavior = .none
         panel.ignoresMouseEvents = true
         panel.acceptsMouseMovedEvents = true
+        panel.sharingType = Prefs.notchCaptureVisibility.shouldHideFromCapture(expanded: false, hasActiveContent: false) ? .none : .readOnly
         let host = NSHostingView(rootView: IslandView(m: model))
         host.sizingOptions = []
         host.safeAreaRegions = []
@@ -5177,6 +5196,18 @@ final class NotchController {
             .receive(on: DispatchQueue.main)
             .sink { _ in scheduleSync() }
             .store(in: &visibilityCancellables)
+        PomodoroEngine.shared.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { _ in scheduleSync() }
+            .store(in: &visibilityCancellables)
+        EyeBreakEngine.shared.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { _ in scheduleSync() }
+            .store(in: &visibilityCancellables)
+        CalendarReminderStore.shared.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { _ in scheduleSync() }
+            .store(in: &visibilityCancellables)
     }
 
     func ensurePanelVisible() {
@@ -5231,11 +5262,39 @@ final class NotchController {
         idleHideWork = nil
         menuObservers.forEach { NotificationCenter.default.removeObserver($0) }
         menuObservers.removeAll()
+        WindowDragSnapController.shared.tearDown()
         panel.orderOut(nil)
         skyLightSpace?.tearDown()
     }
 
+    private var hasActiveNotchContent: Bool {
+        model.transient != nil || model.keyboardLockUntil != nil || compactShowing
+    }
+
+    func syncSharingType() {
+        let hideNotch = Prefs.notchCaptureVisibility.shouldHideFromCapture(
+            expanded: model.expanded,
+            hasActiveContent: hasActiveNotchContent
+        )
+        let target: NSWindow.SharingType = hideNotch ? .none : .readOnly
+        if panel.sharingType != target {
+            panel.sharingType = target
+        }
+        LibraryWindow.shared.syncSharingType()
+        PinnedScreenshotManager.shared.syncSharingType()
+        FloatingClipboardPanelController.shared.syncSharingType()
+        FloatingPlayerController.shared.syncSharingType()
+    }
+
     func syncPanelVisibility(immediateHide: Bool = false) {
+        let hideNotch = Prefs.notchCaptureVisibility.shouldHideFromCapture(
+            expanded: model.expanded,
+            hasActiveContent: hasActiveNotchContent
+        )
+        let targetSharing: NSWindow.SharingType = hideNotch ? .none : .readOnly
+        if panel.sharingType != targetSharing {
+            panel.sharingType = targetSharing
+        }
         if model.hidden {
             idleHideWork?.cancel()
             idleHideWork = nil
@@ -5324,6 +5383,9 @@ final class NotchController {
         if model.recording != nil { return true }
         if model.downloads != nil { return true }
         if model.timerCompact { return true }
+        if EyeBreakEngine.shared.isBreakActive { return true }
+        if Prefs.showTimer && PomodoroEngine.shared.isCompactVisible { return true }
+        if Prefs.showCalendarCompact && CalendarReminderStore.shared.compactMeetingEvent != nil { return true }
         if model.keepAwakeCompact { return true }
         return model.musicCompact
     }
@@ -5337,7 +5399,7 @@ final class NotchController {
 
     private var transientSupportsMouse: Bool {
         switch model.transient {
-        case .copied, .handoffActivity, .powerAlert, .screenshot, .recording, .permissionRequired, .appLeftovers, .updateAvailable: return true
+        case .copied, .handoffActivity, .powerAlert, .screenshot, .recording, .permissionRequired, .appLeftovers, .updateAvailable, .meetingAlert, .eyeBreak: return true
         default: return false
         }
     }
@@ -5452,13 +5514,25 @@ final class NotchController {
     }
 
     private func mouseMoved() {
-        guard !model.hidden, model.keyboardLockUntil == nil else { return }
+        guard !model.hidden, model.keyboardLockUntil == nil else {
+            WindowDragSnapController.shared.cancel()
+            return
+        }
         let p = NSEvent.mouseLocation
+        let leftDown = (NSEvent.pressedMouseButtons & 1) != 0
+        let draggingFile = leftDown && (NSPasteboard(name: .drag).changeCount != dragCountAtDown)
+        if leftDown && !draggingFile && !model.expanded {
+            if let screen = NSScreen.screens.first(where: { $0.frame.contains(p) })
+                ?? NSScreen.screens.first(where: { $0.frame.insetBy(dx: 0, dy: -2).contains(p) })
+                ?? NSScreen.main {
+                WindowDragSnapController.shared.handleMouseDragged(at: p, notchRect: notchRect, screen: screen, model: model)
+            }
+        } else if WindowDragSnapController.shared.isShowingTray {
+            WindowDragSnapController.shared.cancel()
+        }
         followMouse(p)
         if !model.expanded {
             if let t = model.transient {
-                let draggingFile = (NSEvent.pressedMouseButtons & 1 != 0)
-                    && (NSPasteboard(name: .drag).changeCount != dragCountAtDown)
                 if model.showsTransientAsCompact(t) {
                     let inCompact = compactRect.contains(p) || notchRect.contains(p)
                     if case .copied = t {
@@ -5573,6 +5647,9 @@ final class NotchController {
 
     private func mouseDown() {
         dragCountAtDown = NSPasteboard(name: .drag).changeCount
+        if !model.hidden && model.keyboardLockUntil == nil {
+            WindowDragSnapController.shared.handleMouseDown(at: NSEvent.mouseLocation)
+        }
         // Bấm vào icon thanh menu nằm cạnh viên thuốc trong lúc đang chờ mở: người ta muốn bấm icon, không mở tai thỏ.
         dwellWork?.cancel()
         dwellWork = nil
@@ -5584,6 +5661,7 @@ final class NotchController {
     }
 
     private func mouseUp() {
+        WindowDragSnapController.shared.handleMouseUp(at: NSEvent.mouseLocation, model: model)
         // Phòng khi thao tác kéo khung bị huỷ mà SwiftUI không báo kết thúc.
         model.marqueeActive = false
         if model.draggingOut {
@@ -5604,6 +5682,9 @@ final class NotchController {
             // Đang tải file: mở thẳng Kệ file để thấy thẻ đang tải (huỷ, mở trình duyệt…).
             if model.downloads != nil { model.tab = .shelf }
             else if model.timerCompact { model.timerSubTab = .timer; model.tab = .timer }
+            else if EyeBreakEngine.shared.isBreakActive { model.timerSubTab = .eyeBreak; model.tab = .timer }
+            else if Prefs.showTimer && PomodoroEngine.shared.isCompactVisible { model.timerSubTab = .pomodoro; model.tab = .timer }
+            else if Prefs.showCalendarCompact && CalendarReminderStore.shared.compactMeetingEvent != nil { model.notesSubTab = .schedule; model.tab = .notes }
             else if model.musicCompact { model.tab = .media }
             else if model.keepAwakeCompact { model.timerSubTab = .keepAwake; model.tab = .timer }
             else if let t = Tab.migrated(rawValue: Prefs.defaultTab) {
@@ -5654,7 +5735,7 @@ final class NotchController {
             // Đang gõ chữ thì không tự thu lại, bấm ra ngoài hoặc Esc mới thu.
             let typing = panel.isKeyWindow && panel.firstResponder is NSTextView
             if typing && expandedRect.contains(NSEvent.mouseLocation) { return }
-            if panel.isKeyWindow && model.tab == .notes && !model.noteDraft.isEmpty { return }
+            if panel.isKeyWindow && model.tab == .notes && (!model.noteDraft.isEmpty || model.editingNoteID != nil) { return }
         }
         // Rê chuột bên ngoài thì sự kiện tới liên tục: đã hẹn thu lại rồi thì thôi, khỏi tạo hẹn mới mỗi lần.
         if !force, let pending = collapseWork, !pending.isCancelled { return }
@@ -5826,7 +5907,7 @@ enum Prefs {
         case .handoffSyncing, .handoffDevice: return compactNotifHandoff
         case .timerDone: return compactNotifTimer
         case .message: return compactNotifUtility
-        case .powerAlert, .handoffActivity, .screenshot, .recording, .permissionRequired, .appLeftovers, .updateAvailable:
+        case .powerAlert, .handoffActivity, .screenshot, .recording, .permissionRequired, .appLeftovers, .updateAvailable, .meetingAlert, .eyeBreak:
             return false
         }
     }
@@ -5845,6 +5926,8 @@ enum Prefs {
         case .screenshot, .recording: return showCaptureNotifications
         case .appLeftovers: return CleanerSettings.shared.watchAppTrashLeftovers
         case .timerDone: return showTimerNotifications
+        case .meetingAlert: return showCalendarNotifications
+        case .eyeBreak: return showEyeBreakNotifications
         case .displayOSD: return showDisplayOSDNotifications
         case .permissionRequired: return showPermissionNotifications
         case .updateAvailable: return showUpdateNotifications
@@ -5879,6 +5962,9 @@ enum Prefs {
 
     static var showMusic: Bool { bool("showMusic") }
     static var showTimer: Bool { bool("showTimer") }
+    static var showCalendarCompact: Bool { bool("showCalendarCompact") }
+    static var showCalendarNotifications: Bool { bool("showCalendarNotifications") }
+    static var showEyeBreakNotifications: Bool { bool("showEyeBreakNotifications") }
     static var showRecording: Bool { bool("showRecording") }
     static var showHeadphones: Bool { bool("showHeadphones") }
     /// "last" = mục dùng gần nhất, hoặc tên một mục (Tab.rawValue).
@@ -5899,6 +5985,29 @@ enum Prefs {
     static var justUpdatedFrom: String? {
         get { d.string(forKey: "justUpdatedFrom") }
         set { d.set(newValue, forKey: "justUpdatedFrom") }
+    }
+    static var notesSyncFolder: String {
+        get { d.string(forKey: "notesSyncFolder") ?? NotesAppleBridge.defaultFolderName }
+        set { d.set(newValue, forKey: "notesSyncFolder") }
+    }
+    static var notesSyncAuthorizedOnce: Bool {
+        get { d.bool(forKey: "notesSyncAuthorizedOnce") }
+        set { d.set(newValue, forKey: "notesSyncAuthorizedOnce") }
+    }
+    static var notchCaptureVisibility: NotchCaptureVisibility {
+        NotchCaptureVisibility(rawValue: d.string(forKey: "notchCaptureVisibility") ?? "") ?? .visible
+    }
+    static var hideFloatingFromScreenSharing: Bool {
+        d.object(forKey: "hideFloatingFromScreenSharing") as? Bool ?? false
+    }
+    static var dragToNotchSnap: Bool {
+        d.object(forKey: "dragToNotchSnap") as? Bool ?? true
+    }
+    static var clipboardDirectPaste: Bool {
+        d.object(forKey: "clipboardDirectPaste") as? Bool ?? true
+    }
+    static var clipboardImageOCR: Bool {
+        d.object(forKey: "clipboardImageOCR") as? Bool ?? true
     }
 }
 
@@ -6031,6 +6140,10 @@ final class Panel {
         window?.level = .normal
     }
 
+    func close() {
+        window?.close()
+    }
+
     /// attention = app tự mở (có bản mới, vừa cập nhật, mẹo lần đầu): từ macOS 14, app trên thanh menu
     /// không được tự giành quyền lên trước nên cửa sổ dễ bị kẹt sau app đang dùng. Lúc đó cho cửa sổ nổi
     /// trên cùng trong khoảnh khắc đầu rồi hạ ngay về mức thường, tránh che khuất Cài đặt hệ thống.
@@ -6091,9 +6204,9 @@ enum TipTopic: String, CaseIterable, Identifiable {
         case .shelf: return L("Kệ file", "File shelf")
         case .clipboard: return L("Bộ nhớ tạm", "Clipboard")
         case .capture: return L("Chụp & Quay", "Capture")
-        case .notes: return L("Ghi chú", "Notes")
+        case .notes: return Tab.notes.title
         case .translate: return L("Dịch", "Translate")
-        case .timer: return L("Hẹn giờ", "Timer")
+        case .timer: return Tab.timer.title
         case .windows: return L("Cửa sổ", "Windows")
         case .display: return L("Màn hình", "Display")
         case .system: return L("Hệ thống", "System")
@@ -6136,192 +6249,218 @@ enum TipTopic: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Mỗi mẹo: biểu tượng + một câu ngắn.
+    /// Mỗi mẹo: biểu tượng + một hai câu ngắn, dùng chữ thường ngày (không thuật ngữ).
     var tips: [(String, String)] {
         switch self {
         case .start: return [
-            ("cursorarrow.rays", L("Rê chuột lên tai thỏ để mở, rê ra ngoài là tự thu lại. Máy không có tai thỏ thì rê lên giữa cạnh trên màn hình. App đang toàn màn hình thì tai thỏ ẩn đi: rê lên giữa mép trên rồi dừng một chút là mở, kéo file lên đó là mở Kệ file.",
-                                  "Hover over the notch to open it, move away to close. On Macs without a notch, hover the middle of the top edge. While an app is full screen the notch hides: rest the pointer at the middle of the top edge to open it, or drag a file there to open the Shelf.")),
-            ("display.2", L("Màn hình không tai thỏ (MacBook đời cũ, màn hình rời, iPad làm màn hình phụ): Super Notch hiện viên thuốc giữa thanh menu, hoặc kiểu Liền mép trên giống tai thỏ MacBook Air M2 (Cài đặt → Kiểu). Có nhiều màn hình thì nó đi theo màn hình có chuột.",
-                           "Displays without a notch (older MacBooks, external monitors, iPad as a display): Super Notch shows a pill in the middle of the menu bar, or an Attached style like the MacBook Air M2 notch (Settings → Style). With several displays it follows the pointer.")),
-            ("tray.and.arrow.down", L("Kéo file thả lên tai thỏ là mở ngay Kệ file.",
-                                     "Drop a file on the notch to open the file shelf.")),
-            ("keyboard", L("⌃⇧1 → ⌃⇧0 mở thẳng 10 mục cố định (1 Kệ file, 3 Chụp & Quay, 5 Dịch nhanh, 7 Cửa sổ, 8 Màn hình, 0 Dọn dẹp), bấm lại đúng phím đó để đóng. Tab Nhạc tự hiện bên trái khi máy đang phát âm thanh/video. ⌃⇧L mở bảng lớn.",
-                          "⌃⇧1 → ⌃⇧0 open each of the 10 permanent tabs (1 Shelf, 3 Capture, 5 Translate, 7 Windows, 8 Display, 0 Cleaner); press again to close. The Music tab appears automatically on the left only while audio or video is playing. ⌃⇧L opens the big board.")),
-            ("hand.point.up.left", L("Cài đặt → Cách mở tai thỏ: Rê chuột, Phím tắt hoặc Cả hai. Đổi từng phím tắt cũng ở đó.",
-                                    "Settings → How to open: Hover, Shortcut or Both. You can change each shortcut there too.")),
-            ("eye.slash", L("⌥⌘N để ẩn / hiện Super Notch. Esc để thu tai thỏ lại.",
-                           "⌥⌘N hides / shows Super Notch. Esc closes the notch.")),
-            ("ellipsis.circle", L("Nút ⋯ trên tai thỏ: mở Bảng lớn, Biểu đồ Pin 14 ngày, Kiểm tra cập nhật, Báo lỗi và Thoát app.",
-                                  "The ⋯ button in the notch has Big Board, 14-Day Battery Charts, Check for Updates, Report a Bug and Quit.")),
-            ("questionmark.circle", L("Bánh răng trên tai thỏ mở Cài đặt. Nút ? mở mẹo của mục đang xem.",
-                                     "The gear in the notch opens Settings. The ? button opens tips for the current section.")),
+            ("cursorarrow.rays", L("Rê chuột lên tai thỏ để mở. Rê ra ngoài là tự đóng. Mac không có tai thỏ thì rê lên giữa mép trên màn hình.",
+                                  "Hover over the notch to open it. Move away and it closes. On a Mac without a notch, hover the middle of the top edge.")),
+            ("rectangle.topthird.inset.filled", L("Các mục nằm hai bên tai thỏ. Bấm một mục, icon của nó sáng lên và tên mục rơi xuống hàng dưới.",
+                                                  "The sections sit on both sides of the notch. Click one: its icon lights up and its name drops into the row below.")),
+            ("tray.and.arrow.down", L("Kéo file thả lên tai thỏ để mở Kệ file.",
+                                     "Drop a file on the notch to open the Shelf.")),
+            ("keyboard", L("⌃⇧1 đến ⌃⇧0 mở thẳng từng mục. Bấm lại phím đó để đóng. Thứ tự: \(Self.shortcutList).",
+                          "⌃⇧1 to ⌃⇧0 open each section. Press the same key again to close. In order: \(Self.shortcutList).")),
+            ("music.note", L("Mục Nhạc chỉ hiện khi máy đang phát nhạc hoặc video. ⌃⇧L mở bảng lớn.",
+                           "The Music section only shows while music or video is playing. ⌃⇧L opens the big board.")),
+            ("hand.point.up.left", L("Cài đặt → Cách mở tai thỏ: chọn Rê chuột, Phím tắt hoặc Cả hai. Phím tắt nào cũng đổi được ở đó.",
+                                    "Settings → How to open: choose Hover, Shortcut or Both. You can change each shortcut there too.")),
+            ("display.2", L("Màn hình không có tai thỏ: Super Notch hiện một viên thuốc giữa thanh menu. Đổi kiểu trong Cài đặt. Có nhiều màn hình thì nó đi theo con trỏ chuột.",
+                           "Screens without a notch get a small pill in the middle of the menu bar. Change the look in Settings. With several screens, it follows your pointer.")),
+            ("arrow.up.left.and.arrow.down.right", L("App đang toàn màn hình thì tai thỏ ẩn đi. Đặt con trỏ lên mép trên và chờ một chút là nó mở lại.",
+                                                    "When an app is full screen, the notch hides. Rest the pointer on the top edge for a moment to bring it back.")),
+            ("eye.slash", L("⌥⌘N ẩn hoặc hiện Super Notch. Esc thu tai thỏ lại.",
+                           "⌥⌘N hides or shows Super Notch. Esc closes the notch.")),
+            ("menubar.rectangle", L("Cài đặt → Thanh Menu: gom bớt icon trên thanh menu và bật Chế độ Thuyết trình chỉ một cú bấm.",
+                                   "Settings → Menu Bar: tidy your menu bar icons and switch on Presentation Mode in one click.")),
+            ("ellipsis.circle", L("Nút ⋯ trên tai thỏ có Bảng lớn, Biểu đồ pin 14 ngày, Kiểm tra cập nhật, Báo lỗi và Thoát.",
+                                  "The ⋯ button in the notch has the big board, 14-day battery charts, Check for Updates, Report a Bug and Quit.")),
+            ("questionmark.circle", L("Bánh răng trên tai thỏ mở Cài đặt. Mục đầu tiên trong nút ⋯ mở mẹo của mục đang xem.",
+                                     "The gear in the notch opens Settings. The first item in the ⋯ button opens tips for the section you are in.")),
         ]
         case .media: return [
-            ("play.circle", L("Tab Nhạc chỉ tự động hiện trên Tai thỏ khi có âm thanh hoặc video đang phát (Apple Music, Spotify, trình duyệt…), giúp thanh tab gọn gàng khi không nghe nhạc.",
-                             "The Music tab appears automatically only while audio or video is playing (Apple Music, Spotify, browsers…), keeping the tab bar clean otherwise.")),
-            ("forward.end", L("Bấm phát / dừng, bài trước / sau. Bấm vào thanh thời lượng để tua tới chỗ đó.",
-                             "Play / pause, previous / next. Click the progress bar to jump to that point.")),
-            ("rectangle.split.3x1", L("Đang phát thì tai thỏ hiện gọn hai bên, không cần mở ra. Tắt trong Cài đặt nếu không thích.",
-                                     "While playing, the notch shows a compact view on both sides. Turn it off in Settings.")),
-            ("arrow.triangle.2.circlepath", L("macOS chỉ chọn một app \"Đang phát\". App đó dừng mà Music hoặc Spotify đang phát thì Super Notch tự chuyển qua.",
-                                             "macOS picks one \"Now Playing\" app. If it pauses while Music or Spotify plays, Super Notch switches over.")),
-            ("lock.shield", L("Lần đầu macOS có thể hỏi quyền điều khiển Music / Spotify, bấm Cho phép.",
-                             "macOS may ask to let Super Notch control Music / Spotify the first time. Click Allow.")),
+            ("play.circle", L("Mục Nhạc chỉ hiện khi máy đang phát nhạc hoặc video (Apple Music, Spotify, trình duyệt…). Lúc không nghe gì, thanh mục gọn hơn.",
+                             "The Music section only shows while music or video is playing (Apple Music, Spotify, your browser…). The rest of the time the bar stays tidy.")),
+            ("forward.end", L("Bấm để phát hoặc dừng, qua bài trước hay bài sau. Bấm vào thanh thời gian để tua tới chỗ đó.",
+                             "Play, pause, skip back or forward. Click the time bar to jump to that point.")),
+            ("rectangle.split.3x1", L("Đang phát nhạc thì tai thỏ hiện gọn hai bên, không cần mở ra. Tắt trong Cài đặt nếu không thích.",
+                                     "While music plays, the notch shows a small view on both sides. Turn it off in Settings.")),
+            ("arrow.triangle.2.circlepath", L("macOS chỉ chọn một app là \"Đang phát\". App đó dừng mà Music hoặc Spotify đang phát thì Super Notch tự chuyển sang.",
+                                             "macOS picks one app as \"Now Playing\". If it pauses while Music or Spotify plays, Super Notch switches over.")),
+            ("quote.bubble", L("Lời bài hát chạy theo nhạc, nút Yêu thích cho Apple Music, xem trước bài kế tiếp và Trình phát nổi kéo đi đâu cũng được.",
+                              "Lyrics scroll along with the song, a Favorite heart for Apple Music, a peek at the next song, and a floating player you can drag anywhere.")),
+            ("lock.shield", L("Lần đầu, macOS có thể hỏi cho Super Notch điều khiển Music hoặc Spotify. Bấm Cho phép.",
+                             "The first time, macOS may ask to let Super Notch control Music or Spotify. Click Allow.")),
         ]
         case .shelf: return [
-            ("tray.and.arrow.down", L("Thả file lên tai thỏ để giữ tạm. App chỉ nhớ vị trí file, không sao chép thêm bản nào.",
+            ("tray.and.arrow.down", L("Thả file lên tai thỏ để giữ tạm. App chỉ nhớ chỗ để file, không tạo thêm bản sao.",
                                      "Drop files on the notch to keep them handy. Only the location is saved, no extra copy is made.")),
-            ("doc.on.doc", L("Kéo file ra = sao chép. Giữ ⌘ rồi mới kéo = chuyển file, chuyển xong file tự rời kệ.",
+            ("doc.on.doc", L("Kéo file ra là sao chép. Giữ ⌘ rồi mới kéo là chuyển file, chuyển xong file tự rời khỏi kệ.",
                             "Drag a file out to copy it. Hold ⌘ before dragging to move it; moved files leave the shelf.")),
-            ("scissors", L("⌘X để cắt file trên kệ hoặc trong Finder, rồi sang thư mục đích bấm ⌘V để di chuyển file. Bật/tắt nhanh ngay trên thanh Kệ file.",
-                          "Press ⌘X to cut files on the shelf or in Finder, then ⌘V in the destination folder to move them. Toggle right from the Shelf header.")),
+            ("scissors", L("⌘X để cắt file trên kệ hoặc trong Finder, rồi sang thư mục đích bấm ⌘V để chuyển file.",
+                          "Press ⌘X to cut files on the shelf or in Finder, then ⌘V in the destination folder to move them.")),
             ("rectangle.dashed", L("Kéo chuột trên chỗ trống để chọn nhiều file, rồi kéo cả nhóm ra cùng lúc.",
                                   "Drag a box over empty space to select several files, then drag them out together.")),
             ("command", L("⌘ + bấm để chọn thêm hoặc bỏ một file, ⇧ + bấm để chọn liền một dãy. Bấm chỗ trống để bỏ chọn.",
                          "⌘-click adds or removes a file, ⇧-click selects a range. Click empty space to deselect.")),
-            ("cursorarrow.click.2", L("Bấm đúp để mở. Chuột phải: Mở, AirDrop, Sao chép, Hiện trong Finder, Chọn tất cả, Bỏ khỏi kệ.",
-                                     "Double-click to open. Right-click: Open, AirDrop, Copy, Show in Finder, Select All, Remove.")),
-            ("square.and.arrow.up", L("Nút AirDrop, Sao chép, Xử lý làm trên file đang chọn, chưa chọn file nào thì làm cả kệ.",
-                              "AirDrop, Copy and Process use the selection, or the whole shelf when nothing is selected.")),
-            ("square.grid.2x2", L("File hiện thành thẻ có ảnh xem trước. Lọc theo Ảnh, Video, PDF, Tài liệu, Thư mục ở hàng trên. Nút ⤢ (hoặc ⌃⇧L) mở bảng lớn chứa hết.",
-                                 "Files show as preview cards. Filter by Images, Videos, PDFs, Documents, Folders. The ⤢ button (or ⌃⇧L) opens the big board.")),
-            ("pencil", L("Chuột phải một file → Đổi tên file… để đổi tên ngay (đổi luôn file gốc trong Finder).",
-                        "Right-click a file → Rename File… (renames the original in Finder).")),
-            ("wand.and.stars", L("Xử lý: đổi ảnh sang JPG / PNG / HEIC, nén ảnh, thu nhỏ, xoá nền, gộp PDF, nén ZIP. File mới nằm cạnh file gốc, file gốc giữ nguyên.",
-                                "Process: convert images to JPG / PNG / HEIC, compress, resize, remove background, merge into a PDF, ZIP. New files sit next to the originals.")),
+            ("cursorarrow.click.2", L("Bấm đúp để mở. Chuột phải có Mở, AirDrop, Sao chép, Hiện trong Finder, Chọn tất cả và Bỏ khỏi kệ.",
+                                     "Double-click to open. Right-click for Open, AirDrop, Copy, Show in Finder, Select All and Remove.")),
+            ("square.and.arrow.up", L("Nút AirDrop, Sao chép và Xử lý làm trên file đang chọn. Chưa chọn file nào thì làm cho cả kệ.",
+                                     "AirDrop, Copy and Process use the selected files, or the whole shelf when nothing is selected.")),
+            ("square.grid.2x2", L("File hiện thành thẻ có ảnh xem trước. Lọc theo Ảnh, Video, PDF, Tài liệu, Thư mục ở hàng trên. Nút ⤢ (hoặc ⌃⇧L) mở bảng lớn.",
+                                 "Files show as cards with a preview. Filter by Images, Videos, PDFs, Documents or Folders on top. The ⤢ button (or ⌃⇧L) opens the big board.")),
+            ("pencil", L("Chuột phải một file rồi chọn Đổi tên file… để đổi tên ngay. File gốc trong Finder cũng đổi theo.",
+                        "Right-click a file and choose Rename File… The original in Finder is renamed too.")),
+            ("wand.and.stars", L("Nút Xử lý: đổi ảnh sang JPG, PNG hoặc HEIC, nén ảnh, thu nhỏ, xoá nền, gộp thành một PDF hoặc nén ZIP. File mới nằm cạnh file gốc, file gốc giữ nguyên.",
+                                "The Process button converts images to JPG, PNG or HEIC, compresses, resizes, removes the background, merges into one PDF or makes a ZIP. New files sit next to the originals.")),
         ]
         case .clipboard: return [
-            ("doc.on.clipboard", L("Thứ bạn copy hiện thành thẻ: ảnh, mã màu, code, link nhìn là biết. Bấm thẻ để chép lại. Mở bằng ⌃⇧2 thì dùng ← → và ↩.",
-                                  "What you copy shows as cards: images, colors, code and links at a glance. Click a card to copy it again. Opened with ⌃⇧2, use ← → and ↩.")),
+            ("doc.on.clipboard", L("Mọi thứ bạn copy hiện thành thẻ: ảnh, mã màu, code, link. Bấm một thẻ để copy lại. Mở bằng ⌃⇧2 thì dùng ← → và ↩.",
+                                  "Everything you copy shows as a card: images, colors, code, links. Click a card to copy it again. Opened with ⌃⇧2, use ← → and ↩.")),
             ("checkmark.circle", L("Mỗi lần copy, viên \"Đã chép\" hiện dưới tai thỏ. Rê chuột vào để Ghim, Dịch hoặc Xoá ngay. Tắt trong Cài đặt nếu thấy rối.",
-                                  "Each copy shows a \"Copied\" pill below the notch. Hover it to Pin, Translate or Delete. Turn it off in Settings.")),
-            ("iphone.and.arrow.forward", L("Handoff Bộ nhớ tạm chung: khi bạn bấm Copy trên iPhone hoặc iPad dùng chung iCloud, tai thỏ cũng hiện thông báo Handoff và lưu vào Bộ nhớ tạm. Chuột phải link để gửi Handoff ngược lại iPhone / iPad.",
-                                           "Universal Clipboard Handoff: copying on an iPhone or iPad on the same iCloud account shows a Handoff banner in the notch and saves to Clipboard. Right-click a link to Handoff back to iPhone / iPad.")),
-            ("magnifyingglass", L("Gõ để tìm, không cần dấu. Hàng nút trên lọc theo loại (Link, Code, Ảnh, Màu…) và theo app đã copy (icon app). Gõ @safari cũng lọc theo app.",
-                                 "Type to search. The chips filter by type (Link, Code, Image, Color…) and by the app you copied from. Typing @safari works too.")),
-            ("arrow.up.left.and.arrow.down.right", L("Nút ⤢ hoặc ⌃⇧L mở bảng lớn: một cửa sổ chứa hết Bộ nhớ tạm và Kệ file, chỉnh được cỡ.",
-                                                    "The ⤢ button or ⌃⇧L opens the big board: a resizable window with all your clipboard items and shelf files.")),
-            ("tag", L("Chuột phải → Đặt tên để đặt tên cho một mục; tên hiện dưới thẻ và tìm được.",
-                     "Right-click → Name to label an item; the name shows on the card and is searchable.")),
-            ("pin", L("Bấm ghim để giữ lại lâu dài, xem ở Đã ghim. Mục đã ghim còn nguyên khi tắt app.",
-                     "Pin items to keep them; see them under Pinned. Pinned items survive quitting.")),
-            ("contextualmenu.and.cursorarrow", L("Chuột phải: sửa nhanh chữ (viết hoa, bỏ dấu, bỏ dòng trống…), chép mã màu dạng HEX / RGB / HSL, mở liên kết, dịch.",
+                                  "Each copy shows a \"Copied\" pill below the notch. Hover it to Pin, Translate or Delete. Turn it off in Settings if it is too much.")),
+            ("iphone.and.arrow.forward", L("Copy trên iPhone hoặc iPad cùng tài khoản iCloud thì tai thỏ báo và lưu vào Bộ nhớ tạm. Chuột phải một link để gửi sang iPhone hoặc iPad.",
+                                           "Copy on an iPhone or iPad on the same iCloud account and the notch tells you and saves it to Clipboard. Right-click a link to send it to your iPhone or iPad.")),
+            ("magnifyingglass", L("Gõ để tìm, không cần gõ dấu. Hàng nút phía trên lọc theo loại (Link, Code, Ảnh, Màu…) và theo app đã copy. Gõ @safari cũng lọc theo app.",
+                                 "Type to search. The buttons on top filter by type (Link, Code, Image, Color…) and by the app you copied from. Typing @safari works too.")),
+            ("arrow.up.left.and.arrow.down.right", L("Nút ⤢ hoặc ⌃⇧L mở bảng lớn: một cửa sổ chứa hết Bộ nhớ tạm và Kệ file, kéo to nhỏ tuỳ ý.",
+                                                    "The ⤢ button or ⌃⇧L opens the big board: a resizable window with your whole clipboard and shelf.")),
+            ("tag", L("Chuột phải rồi chọn Đặt tên để đặt tên cho một mục. Tên hiện dưới thẻ và tìm được.",
+                     "Right-click and choose Name to label an item. The name shows on the card and can be searched.")),
+            ("pin", L("Bấm ghim để giữ lại lâu dài và xếp vào các nhóm ghim riêng. ⌃⇧V mở bảng nổi cạnh con trỏ để chọn và dán thẳng. Mã xác thực được nhận ra sẵn, chữ trong ảnh cũng tìm được.",
+                     "Pin an item to keep it for good and sort pins into your own groups. ⌃⇧V opens a floating panel next to your pointer to pick and paste at once. Verification codes are spotted for you, and text inside images is searchable.")),
+            ("contextualmenu.and.cursorarrow", L("Chuột phải: sửa nhanh chữ (viết hoa, bỏ dấu, bỏ dòng trống…), copy mã màu HEX / RGB / HSL, mở link, dịch.",
                                                 "Right-click: quick text fixes (case, remove accents, blank lines…), copy colors as HEX / RGB / HSL, open links, translate.")),
-            ("square.stack.3d.up", L("Copy liên tục: nhấn ⌃ hai lần (hoặc nút chồng giấy), copy nhiều thứ, rồi mỗi lần ⌘V dán lần lượt từng thứ. Nhấn ⌃ hai lần nữa để tắt; dán hết là tự tắt.",
-                                    "Paste Stack: press ⌃ twice (or the stack button), copy several things, then each ⌘V pastes the next one in order. Press ⌃ twice again to stop; it stops by itself after the last one.")),
-            ("lock.fill", L("Riêng tư: kéo thẻ thả vào nút Riêng tư (hoặc chuột phải → Chuyển vào Riêng tư). Muốn xem thì Mở khoá bằng vân tay (hoặc mật khẩu máy); tự khoá lại sau 3 phút, khi máy ngủ hoặc khoá màn hình. Chuột phải nút Riêng tư hay một thẻ riêng tư → Khoá ngay.",
-                           "Private: drag a card onto the Private chip (or right-click → Move to Private). Unlock with Touch ID (or your Mac password) to see it; it locks again after 3 minutes, on sleep or screen lock. Right-click the Private chip or a private card → Lock now.")),
-            ("rectangle.dashed", L("Chọn nhiều thẻ: kéo khung ở chỗ trống (khe trên hàng thẻ, sau thẻ cuối), ⌘ bấm thêm/bớt, ⇧ bấm chọn dải, ⌘A chọn hết. Rồi Chép gộp, Copy liên tục, Ghim, cất Riêng tư hoặc Xoá cả nhóm. Esc bỏ chọn.",
-                                  "Select several cards: drag a box in empty space (above the row, after the last card), ⌘-click to add/remove, ⇧-click for a range, ⌘A for all. Then copy them joined, Paste Stack them, pin, move to Private or delete at once. Esc clears.")),
-            ("lock", L("Mật khẩu copy từ trình quản lý mật khẩu không được lưu. Thêm app không muốn ghi trong Cài đặt.",
-                      "Passwords from password managers are never saved. Add apps to ignore in Settings.")),
+            ("square.stack.3d.up", L("Copy liên tục: nhấn ⌃ hai lần (hoặc nút chồng giấy), copy nhiều thứ, rồi mỗi lần ⌘V dán một thứ theo đúng thứ tự. Nhấn ⌃ hai lần nữa để tắt. Dán hết là tự tắt.",
+                                    "Paste Stack: press ⌃ twice (or the stack button), copy several things, then each ⌘V pastes the next one in order. Press ⌃ twice again to stop. It stops by itself after the last one.")),
+            ("lock.fill", L("Riêng tư: kéo thẻ thả vào nút Riêng tư (hoặc chuột phải rồi chọn Chuyển vào Riêng tư). Muốn xem thì mở khoá bằng vân tay hoặc mật khẩu máy. Nó tự khoá lại sau 3 phút, khi máy ngủ hoặc khoá màn hình.",
+                           "Private: drag a card onto the Private button (or right-click and choose Move to Private). Unlock with Touch ID or your Mac password to see it. It locks again after 3 minutes, on sleep or screen lock.")),
+            ("rectangle.dashed", L("Chọn nhiều thẻ: kéo khung ở chỗ trống, ⌘ bấm để thêm hay bớt, ⇧ bấm để chọn một dãy, ⌘A chọn hết. Rồi copy gộp, Copy liên tục, ghim, cất vào Riêng tư hoặc xoá cả nhóm. Esc để bỏ chọn.",
+                                  "Select several cards: drag a box in empty space, ⌘-click to add or remove, ⇧-click for a range, ⌘A for all. Then copy them together, Paste Stack them, pin, move to Private or delete at once. Esc clears.")),
+            ("lock", L("Mật khẩu copy từ app quản lý mật khẩu không bao giờ được lưu. Có thể thêm app khác không muốn ghi trong Cài đặt.",
+                      "Passwords from password managers are never saved. You can add other apps to ignore in Settings.")),
         ]
         case .capture: return [
-            ("crop", L("Chụp vùng (⌃⇧A) hoặc Ghim nổi: kéo chọn với kính lúp 8×, bấm Space để chuyển qua Chọn cửa sổ, bấm Esc để huỷ.",
-                       "Region capture (⌃⇧A) or Pin: drag with an 8× loupe, press Space to switch to Window selection, Esc to cancel.")),
-            ("arrow.up.and.down.text.horizontal", L("Chụp cuộn trang (⌃⇧S): khoanh vùng trang web hoặc tài liệu dài rồi cuộn xuống (hoặc bấm Tự cuộn), tự ghép liên tiếp và bỏ header/footer lặp.",
-                                                    "Scrolling capture (⌃⇧S): select a long webpage/document and scroll down (or click Auto-Scroll); stitches cleanly and removes sticky headers.")),
-            ("macwindow.badge.plus", L("Chụp cửa sổ (⌃⇧W) hoặc Toàn màn hình (có thể hẹn 3s / 5s); tự loại trừ Tai thỏ khỏi ảnh chụp.",
-                                       "Window capture (⌃⇧W) or Full screen (with 3s/5s timer); Super Notch is excluded from captures.")),
-            ("pencil.and.outline", L("Trình chỉnh sửa: vẽ mũi tên, khung, số bước 1-2-3, làm mờ che mật khẩu, tiêu điểm Spotlight, cắt ảnh & Làm đẹp nền (Beautify).",
-                                     "Editor: arrows, shapes, step badges 1-2-3, blur/pixelate, spotlight, crop & Beautify gradient frames.")),
-            ("text.viewfinder", L("Chụp chữ OCR (⌃⇧O): khoanh vùng bất kỳ để nhận diện chữ Việt/Anh và chép ngay vào Bộ nhớ tạm.",
-                                  "OCR Capture (⌃⇧O): select any region to copy Vietnamese/English text straight to Clipboard.")),
-            ("eyedropper.halffull", L("Lấy mã màu: chọn điểm bất kỳ trên màn hình, mã HEX được chép ngay vào Bộ nhớ tạm.",
-                                     "Color Picker: click any point on screen; the HEX code is copied immediately.")),
-            ("record.circle", L("Quay màn hình (⌃⇧R): quay toàn màn hình / vùng / cửa sổ 60fps H.264/HEVC, thu âm thanh hệ thống + Micro trực tiếp không cần driver.",
-                                "Screen Recording (⌃⇧R): record full screen / region / window at 60fps H.264/HEVC with native system audio + mic.")),
-            ("person.crop.circle", L("Bong bóng Webcam nổi kéo thả, hiệu ứng click chuột & phím tắt HUD; điều khiển Tạm dừng / Dừng ngay trên 2 cánh Tai thỏ.",
-                                     "Draggable floating Webcam bubble, click ripple & keystroke HUD; Pause / Stop right on the notch wings.")),
-            ("scissors", L("Cắt đầu cuối (Trim) và xuất nhanh video MP4 hoặc ảnh GIF động ngay sau khi dừng quay.",
-                           "Trim in/out and export MP4 or animated GIF right after stopping.")),
+            ("crop", L("Chụp vùng (⌃⇧A): kéo để chọn vùng, có kính lúp phóng to 8 lần. Bấm Space để chọn cả một cửa sổ. Bấm Tab hoặc phím 1–4 để đổi chế độ ngay lúc đang kéo: chụp ảnh, chụp chữ, dịch, chú thích.",
+                       "Region capture (⌃⇧A): drag to pick an area, with an 8× magnifier. Press Space to pick a whole window. Press Tab or 1–4 to change mode while dragging: capture, copy text, translate, annotate.")),
+            ("arrow.up.and.down.text.horizontal", L("Chụp cuộn trang (⌃⇧S): khoanh một trang web hay tài liệu dài rồi cuộn xuống, hoặc bấm Tự cuộn. Ảnh được ghép liền, phần đầu và cuối lặp lại được bỏ đi.",
+                                                    "Scrolling capture (⌃⇧S): select a long web page or document and scroll down, or click Auto-Scroll. The pieces are joined into one image and repeated headers and footers are removed.")),
+            ("macwindow.badge.plus", L("Chụp cửa sổ (⌃⇧W) hoặc toàn màn hình, có thể hẹn 3 hoặc 5 giây. Tai thỏ không bị chụp vào ảnh.",
+                                       "Window capture (⌃⇧W) or full screen, with a 3 or 5 second timer. Super Notch never appears in your captures.")),
+            ("pencil.and.outline", L("Trình chỉnh sửa có mũi tên, khung, số thứ tự, làm mờ (ô vuông, mờ mịn hoặc che đen), nhấn sáng một vùng, cắt ảnh và thêm nền đẹp. Nút Tự che tự tìm và che email, số điện thoại, số thẻ, khoá API, số căn cước.",
+                                     "The editor has arrows, shapes, numbered steps, blur (pixelate, smooth or blackout), a spotlight, crop and pretty backgrounds. The Smart Redact button finds and hides emails, phone numbers, card numbers, API keys and ID numbers for you.")),
+            ("ruler", L("Đo kích thước trên màn hình: bấm nút Đo trong mục Chụp & Quay rồi rê chuột để đo khoảng cách giữa các thành phần theo pixel. Cuộn để chỉnh độ nhạy, phím mũi tên dịch từng pixel, bấm hoặc nhấn C để copy chiều rộng × chiều cao.",
+                      "Measure on screen: click Measure in the Capture section, then move the pointer to measure the gap between things in pixels. Scroll to tune sensitivity, arrow keys nudge by one pixel, click or press C to copy width × height.")),
+            ("text.viewfinder", L("Chụp chữ (⌃⇧O): khoanh một vùng, chữ tiếng Việt hoặc tiếng Anh trong đó được copy vào Bộ nhớ tạm.",
+                                  "Copy text (⌃⇧O): select an area and the Vietnamese or English text inside it is copied to Clipboard.")),
+            ("eyedropper.halffull", L("Lấy màu: bấm một điểm bất kỳ trên màn hình, mã màu HEX được copy ngay vào Bộ nhớ tạm.",
+                                     "Color picker: click any point on screen and its HEX code is copied to Clipboard.")),
+            ("record.circle", L("Quay màn hình (⌃⇧R): quay toàn màn hình, một vùng hoặc một cửa sổ, kèm tiếng của máy và micro.",
+                                "Screen recording (⌃⇧R): record the full screen, an area or a window, with your Mac's sound and microphone.")),
+            ("person.crop.circle", L("Hình webcam nổi kéo đi đâu cũng được, có hiệu ứng khi bấm chuột và hiện phím đang bấm. Tạm dừng hoặc Dừng ngay trên hai bên tai thỏ.",
+                                     "A floating webcam bubble you can drag anywhere, a ripple on every click and the keys you press. Pause or Stop right on the notch.")),
+            ("scissors", L("Quay xong: cắt đầu cuối, bật tự phóng to theo chỗ bạn bấm, thêm nền đẹp rồi xuất MP4 hoặc ảnh GIF động.",
+                           "After recording: trim the start and end, turn on auto-zoom that follows your clicks, add a pretty backdrop, then export MP4 or an animated GIF.")),
         ]
         case .notes: return [
-            ("return", L("Enter để xuống dòng như bình thường.", "Enter adds a new line.")),
-            ("command", L("⌘ Enter hoặc nút Lưu vào Notes để lưu vào app Ghi chú, thư mục Super Notch.",
-                         "⌘ Enter or Save to Notes saves it to the Notes app, in a Super Notch folder.")),
-            ("lock.shield", L("Lần đầu macOS hỏi quyền cho Super Notch dùng Ghi chú, bấm Cho phép.",
-                             "macOS asks to let Super Notch use Notes the first time. Click Allow.")),
-            ("arrow.up.left.and.arrow.down.right", L("⌘C, ⌘V, ⌘A, ⌘Z dùng được trong ô gõ. Nút ⤢ mở ô ghi chú cỡ lớn trong bảng lớn.",
-                                                    "⌘C, ⌘V, ⌘A, ⌘Z work while typing. The ⤢ button opens a big notes editor in the big board.")),
-            ("pin", L("Đang gõ thì tai thỏ không tự thu lại. Bấm ra ngoài hoặc Esc để đóng.",
-                     "The notch stays open while you type. Click outside or press Esc to close.")),
+            ("arrow.triangle.2.circlepath", L("Ghi chú tự đồng bộ hai chiều với app Notes: tạo, sửa hay xoá ở đâu thì cả hai nơi đều cập nhật.",
+                                              "Notes sync both ways with the Notes app: create, edit or delete in either place and both stay up to date.")),
+            ("pencil.line", L("Bấm vào một ghi chú trong mục Gần đây để sửa ngay. Bấm nút thùng rác (hoặc chuột phải) để xoá, ở Notes cũng xoá theo.",
+                              "Click a note under Recent to edit it. Click the trash icon (or right-click) to delete it, and it is deleted in Notes too.")),
+            ("folder", L("Chọn thư mục đồng bộ: Super Notch (mặc định), Tất cả thư mục hoặc một thư mục bất kỳ trong Notes.",
+                         "Choose which Notes folder to sync: Super Notch (default), All Folders or any folder you pick.")),
+            ("command", L("Enter để xuống dòng. ⌘ Enter hoặc ⌘ S để lưu ngay. Nút ⤢ mở trình sửa lớn có ô tìm kiếm.",
+                          "Enter adds a new line. ⌘ Enter or ⌘ S saves. The ⤢ button opens a large editor with search.")),
+            ("calendar", L("Mục con Lịch & Việc đồng bộ với app Lịch và Lời nhắc của Mac. Xem lịch hôm nay và ngày mai, được báo trước giờ họp kèm nút Vào họp (Zoom, Meet, Teams). Thêm việc nhanh bằng câu thường ngày như \"gọi khách 14h30 ngày mai !!\".",
+                          "The Calendar & Tasks tab syncs with your Mac's Calendar and Reminders. See today and tomorrow, and get a heads-up before a meeting with a Join button (Zoom, Meet, Teams). Add tasks in plain words like \"call client 2:30pm tomorrow !!\".")),
+            ("lock.shield", L("Ghi chú khoá mật khẩu hoặc có ảnh, tệp đính kèm chỉ xem được để không mất dữ liệu. Bấm Mở trong Notes để sửa.",
+                              "Locked notes, or notes with pictures or attachments, are view-only so nothing gets lost. Click Open in Notes to edit them.")),
         ]
         case .translate: return [
             ("character.cursor.ibeam", L("Bôi đen chữ ở app bất kỳ rồi bấm ⌃⇧5: tai thỏ hiện bản dịch. Chữ Việt dịch sang Anh, chữ khác dịch sang Việt.",
                                         "Select text in any app and press ⌃⇧5. Vietnamese goes to English, everything else to Vietnamese.")),
-            ("arrow.left.arrow.right", L("Thay chỗ chọn: đưa bản dịch vào đúng chỗ vừa bôi đen. Sao chép: chép bản dịch.",
-                                        "Replace: puts the translation where your selection was. Copy: copies it.")),
+            ("arrow.left.arrow.right", L("Thay chỗ chọn: đưa bản dịch vào đúng chỗ vừa bôi đen. Sao chép: copy bản dịch.",
+                                        "Replace puts the translation where your selection was. Copy copies it.")),
             ("hand.raised", L("Đọc chữ đang bôi đen cần quyền Trợ năng: Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Trợ năng → Super Notch.",
                              "Reading the selection needs Accessibility: System Settings → Privacy & Security → Accessibility → Super Notch.")),
-            ("globe", L("Dịch bằng bộ dịch có sẵn của Mac, trên máy (macOS 15+). Lần đầu có thể cần tải gói ngôn ngữ ở Cài đặt → Chung → Ngôn ngữ & Vùng → Ngôn ngữ dịch.",
-                       "Uses the Mac's built-in translator on-device (macOS 15+). You may need to download languages in Settings → General → Language & Region → Translation Languages.")),
+            ("book.closed", L("Mục con Từ điển và Tiền tệ: tra từ bằng Từ điển có sẵn của Mac, nghe đọc to, đổi hơn 160 loại tiền (VNĐ, USD, EUR, JPY…). Bật Trợ lý nổi cạnh chữ bôi đen trong Cài đặt.",
+                             "The Dictionary and Currency tabs: look up words in the Mac's own dictionary, hear them read aloud, and convert 160+ currencies (VND, USD, EUR, JPY…). Turn on the floating helper next to selected text in Settings.")),
+            ("globe", L("Dịch ngay trên máy bằng bộ dịch có sẵn của Mac (cần macOS 15 trở lên). Lần đầu có thể cần tải gói ngôn ngữ: Cài đặt → Chung → Ngôn ngữ & Vùng → Ngôn ngữ dịch.",
+                       "Translation runs on your Mac with its built-in translator (needs macOS 15 or later). The first time you may need to download languages: Settings → General → Language & Region → Translation Languages.")),
         ]
         case .timer: return [
-            ("stopwatch", L("Bấm giờ chạy từ 00:00:00, hoặc Đếm ngược với các mốc có sẵn.",
-                           "Stopwatch counts up from 00:00:00, or pick a countdown preset.")),
-            ("cup.and.saucer.fill", L("Giữ máy thức (Keep Awake): chọn thời lượng 15p–12g hoặc vô hạn để ngăn Mac tự ngủ; tự dừng khi pin <10% hoặc khi bạn chọn Ngủ.",
-                                      "Keep Awake: pick 15m–12h or indefinite to prevent sleep; auto-stops below 10% battery or on sleep.")),
+            ("stopwatch", L("Mục Tập trung có bấm giờ, đếm ngược, Pomodoro (làm 25 phút, nghỉ 5 hoặc 15 phút, gắn với việc cần làm) và nhắc nghỉ mắt 20-20-20. Nhắc nghỉ mắt tự hoãn khi bạn đang họp, xem video toàn màn hình hoặc đang gõ.",
+                           "The Focus section has a stopwatch, a countdown, Pomodoro (25 minutes of work, 5 or 15 off, tied to a task) and 20-20-20 eye-break reminders. Eye breaks wait while you are in a call, watching full-screen video or typing.")),
+            ("cup.and.saucer.fill", L("Giữ thức: chọn từ 15 phút đến 12 giờ, hoặc không giới hạn, để Mac không tự ngủ. Tự dừng khi pin dưới 10% hoặc khi bạn cho Mac ngủ.",
+                                      "Keep Awake: pick 15 minutes to 12 hours, or no limit, so your Mac does not fall asleep. It stops by itself below 10% battery or when you put the Mac to sleep.")),
             ("rectangle.split.3x1", L("Đang chạy thì thời gian hẹn giờ hoặc giữ thức hiện gọn hai bên tai thỏ.",
-                                     "While running, timer or Keep Awake countdown shows beside the notch.")),
+                                     "While running, the timer or Keep Awake time shows beside the notch.")),
             ("bell", L("Hết giờ đếm ngược thì có thông báo thả xuống kèm tiếng chuông.",
                       "When a countdown ends, an alert drops down with a chime.")),
         ]
         case .windows: return [
-            ("macwindow.on.rectangle", L("Sắp xếp cửa sổ (⌃⇧7): hàng trái chỉnh cửa sổ app đang dùng (nửa, góc, ⅓, ⅔, phóng to, giữa, sang màn hình kế bên); hàng phải xếp nhiều cửa sổ cùng lúc.",
-                                         "Windows (⌃⇧7): left grid moves the active window; right grid arranges several windows at once.")),
+            ("macwindow.on.rectangle", L("Xếp cửa sổ (⌃⇧7): kéo một cửa sổ chạm vào tai thỏ và giữ khoảng một phần tư giây, khay 16 kiểu xếp sẽ hiện ra (có cả Sang màn hình kế bên). Thả vào ô muốn xếp. Thả ra ngoài ô thì cửa sổ ở nguyên chỗ bạn thả.",
+                                         "Windows (⌃⇧7): drag a window onto the notch and hold for a moment and a tray of 16 layouts appears (including Next Display). Drop it on the layout you want. Drop outside a layout and the window stays where you left it.")),
+            ("square.grid.2x2", L("Hoặc dùng hai hàng nút bên trái và bên phải để xếp một hay nhiều cửa sổ cùng lúc.",
+                                 "Or use the left and right button grids to arrange one or several windows at once.")),
             ("arrow.uturn.backward", L("Trả lại: đưa các cửa sổ vừa chỉnh về đúng chỗ cũ. Thu nhỏ: cất cửa sổ đang dùng xuống Dock.",
                                       "Restore puts the windows you just moved back. Minimize sends the current window to the Dock.")),
             ("hand.raised", L("Chỉnh cửa sổ cần quyền Trợ năng (Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Trợ năng).",
                              "Window controls need Accessibility access (System Settings → Privacy & Security → Accessibility).")),
         ]
         case .display: return [
-            ("sun.max", L("Màn hình (⌃⇧8) · Độ sáng & DDC/CI: chỉnh sáng Built-in, điều khiển độ sáng/loa/tương phản/ngõ vào màn hình rời USB-C / HDMI / DisplayPort và đồng bộ phím sáng bàn phím.",
-                         "Display (⌃⇧8) · Brightness & DDC/CI: adjust Built-in brightness, hardware brightness/volume/contrast/input on external monitors, and sync keyboard brightness keys.")),
-            ("moon.stars.fill", L("Bảo vệ mắt: kéo Giảm sáng sâu (Extra Dim) thấp hơn mức tối thiểu hệ thống, bật Night Shift, True Tone hoặc Màu ấm; lớp phủ tự loại trừ khỏi ảnh chụp & quay màn hình.",
-                                  "Eye Care: dim further below macOS minimum brightness (Extra Dim), toggle Night Shift, True Tone or Warm Tint overlays excluded from captures.")),
-            ("sparkles.tv", L("Phân giải & Hz: chuyển nhanh độ phân giải HiDPI, tần số quét (120Hz/60Hz…), xoay góc 0°–270° và bật/tắt phản chiếu màn hình.",
-                              "HiDPI & Refresh: switch HiDPI scaling, refresh rates, rotation (0°–270°) and mirroring.")),
-            ("pip.fill", L("PiP & Màn hình ảo: tạo màn hình ảo HiDPI độc lập (1080p/1440p/4K/16:10/21:9) và mở cửa sổ PiP theo dõi trực tiếp bất kỳ màn hình nào.",
-                           "PiP & Virtual Display: create isolated HiDPI virtual displays and stream any screen inside a floating PiP window.")),
+            ("sun.max", L("Màn hình (⌃⇧8): chỉnh độ sáng màn hình Mac. Với màn hình rời (USB-C, HDMI, DisplayPort) chỉnh được cả độ sáng, loa, độ tương phản và cổng vào. Phím chỉnh sáng trên bàn phím cũng điều khiển được màn hình rời.",
+                         "Display (⌃⇧8): adjust your Mac's brightness. External monitors (USB-C, HDMI, DisplayPort) also get brightness, volume, contrast and input. The brightness keys on your keyboard work on external monitors too.")),
+            ("moon.stars.fill", L("Bảo vệ mắt: giảm sáng sâu hơn mức thấp nhất của macOS, bật Night Shift, True Tone hoặc lớp màu ấm. Các lớp này không lọt vào ảnh chụp hay video quay màn hình.",
+                                  "Eye care: dim below the lowest macOS level, turn on Night Shift, True Tone or a warm tint. These never show up in screenshots or recordings.")),
+            ("sparkles.tv", L("Độ phân giải và tần số quét: đổi nhanh độ phân giải, tần số quét (120Hz, 60Hz…), xoay màn hình 0° đến 270° và bật tắt chiếu gương.",
+                              "Resolution and refresh rate: switch resolution and refresh rate (120Hz, 60Hz…), rotate from 0° to 270° and turn mirroring on or off.")),
+            ("pip.fill", L("Màn hình ảo: tạo màn hình ảo (1080p, 1440p, 4K, 16:10, 21:9). Cửa sổ xem trước: mở một cửa sổ nổi xem trực tiếp bất kỳ màn hình nào.",
+                           "Virtual displays: create one (1080p, 1440p, 4K, 16:10, 21:9). Preview window: open a floating window that shows any screen live.")),
         ]
         case .system: return [
-            ("gauge.with.dots.needle.33percent", L("Xem Pin Mac chi tiết (công suất W, nhiệt độ, sức khỏe, chu kỳ), CPU, RAM và tốc độ mạng.",
-                                                  "View detailed Mac battery stats (watts, temp, health, cycles), CPU, memory and network speed.")),
-            ("airpodspro", L("Theo dõi % pin các thiết bị Bluetooth đã kết nối và các app đang tiêu tốn nhiều năng lượng.",
-                            "Track connected Bluetooth device battery levels and top energy-consuming apps.")),
-            ("bolt.shield", L("Bật Chế độ nguồn điện thấp, đặt Giới hạn sạc 80%–100% và xem Biểu đồ Pin 14 ngày.",
-                              "Toggle Low Power Mode, set 80%–100% Charge Limit and view 14-day Battery History Charts.")),
+            ("gauge.with.dots.needle.33percent", L("Xem pin Mac chi tiết (công suất, nhiệt độ, sức khoẻ pin, số lần sạc), CPU, RAM và tốc độ mạng.",
+                                                  "See detailed Mac battery info (watts, temperature, health, charge cycles), CPU, memory and network speed.")),
+            ("airpodspro", L("Theo dõi % pin các thiết bị Bluetooth đang kết nối và các app đang tốn nhiều điện.",
+                            "Track battery levels of connected Bluetooth devices and the apps using the most power.")),
+            ("bolt.shield", L("Bật Chế độ nguồn điện thấp, đặt giới hạn sạc từ 80% đến 100% và xem biểu đồ pin 14 ngày.",
+                              "Turn on Low Power Mode, set a charge limit from 80% to 100% and view 14-day battery charts.")),
         ]
         case .cleaner: return [
-            ("sparkles", L("Rác hệ thống (⌃⇧0): quét bộ nhớ đệm an toàn (tự bỏ qua app đang mở, không đụng dữ liệu cá nhân/.git/.claude/.ssh) và mặc định đưa vào Thùng rác.",
-                           "System Junk (⌃⇧0): scans caches safely (skips running apps and protects personal/.git/.claude/.ssh paths) and moves items to Trash by default.")),
-            ("shippingbox", L("Gỡ sạch & Đặt lại app: giữ .app khi chọn Đặt lại, hoặc gỡ toàn bộ + tự cảnh báo trên Tai thỏ nếu bạn kéo app vào Thùng rác từ Finder.",
-                              "Uninstaller & Reset: keep .app on Reset or remove leftovers completely, plus automatic Notch alerts when you trash an app from Finder.")),
-            ("doc.text.magnifyingglass", L("File lớn & cũ + Mục khởi động: lọc Video / Bộ cài / File nén kèm xem nhanh Quick Look, phát hiện LaunchAgent mồ côi & 6 tác vụ bảo trì hệ thống.",
-                                           "Large Files & Startup: filter Videos / Installers / Archives with Quick Look preview, catch orphaned LaunchAgents & run 6 safe maintenance tasks.")),
-            ("keyboard", L("Lau bàn phím: khoá mọi phím 2 phút (bấm Esc 5 lần để mở sớm; nút nguồn / Touch ID không khoá). Cần quyền Trợ năng.",
-                          "Clean Keyboard: locks keys for 2 minutes (Esc 5× to unlock early; power / Touch ID excluded). Needs Accessibility.")),
+            ("sparkles", L("Rác hệ thống (⌃⇧0): quét bộ nhớ đệm an toàn, bỏ qua app đang mở và không đụng vào dữ liệu cá nhân. Mặc định chỉ đưa vào Thùng rác, chưa xoá hẳn.",
+                           "System junk (⌃⇧0): safely scans caches, skips running apps and leaves your personal data alone. By default items only go to the Trash, they are not deleted for good.")),
+            ("shippingbox", L("Gỡ sạch và Đặt lại app: Đặt lại thì giữ app, Gỡ sạch thì xoá cả file thừa. Kéo app vào Thùng rác trong Finder, tai thỏ cũng báo nếu còn file thừa.",
+                              "Uninstall and Reset: Reset keeps the app, Uninstall also removes leftover files. If you drag an app to the Trash in Finder, the notch warns you about leftovers.")),
+            ("doc.text.magnifyingglass", L("File lớn và cũ: lọc Video, Bộ cài, File nén và xem nhanh trước khi xoá. Mục khởi động: tìm mục bị bỏ quên. Có thêm 6 việc bảo trì an toàn.",
+                                           "Large and old files: filter Videos, Installers and Archives and preview before deleting. Startup items: find forgotten ones. Plus 6 safe maintenance tasks.")),
+            ("keyboard", L("Lau bàn phím: khoá mọi phím trong 2 phút (bấm Esc 5 lần để mở sớm; nút nguồn và Touch ID không bị khoá). Cần quyền Trợ năng.",
+                          "Clean Keyboard: locks every key for 2 minutes (press Esc 5 times to unlock early; the power button and Touch ID stay on). Needs Accessibility.")),
         ]
         case .alerts: return [
-            ("airpodspro", L("Kết nối Bluetooth: tự nhận diện AirPods/Beats/chuột/bàn phím và hiển thị % pin trực tiếp trên tai thỏ.",
-                            "Bluetooth connected: identifies AirPods/Beats/accessories and displays battery percentages on the notch.")),
-            ("bolt.fill", L("Mọi thông báo (đã chép ⌘C, cắt/dán file ⌘X/⌘V, cắm/rút sạc, pin yếu, đạt ngưỡng sạc) đều hiển thị đồng nhất trên tai thỏ.",
-                           "All alerts (⌘C copied, ⌘X/⌘V file move, plug/unplug, low/charged rules) share one unified Notch banner.")),
-            ("iphone.and.arrow.forward", L("Handoff & Continuity: hiển thị thông báo khi copy từ iPhone/iPad (Universal Clipboard), kết nối Camera iPhone, Sidecar iPad, Phản chiếu iPhone hoặc app Handoff trên Dock.",
-                                           "Handoff & Continuity: shows Notch banners for Universal Clipboard copies from iPhone/iPad, Continuity Camera, Sidecar, iPhone Mirroring, and Dock Handoff activities.")),
-            ("sparkles", L("Tùy chỉnh quy tắc cảnh báo, âm thanh, viền sáng cạnh màn hình và tự đóng thông báo pin mặc định của macOS trong Cài đặt → Cảnh báo.",
-                          "Customize alert thresholds, sounds, screen edge glow and macOS alert auto-dismiss in Settings → Alerts.")),
+            ("airpodspro", L("Kết nối Bluetooth: tự nhận ra AirPods, Beats, chuột, bàn phím và hiện % pin ngay trên tai thỏ.",
+                            "Bluetooth connected: spots AirPods, Beats, mice and keyboards and shows their battery on the notch.")),
+            ("bolt.fill", L("Mọi thông báo (đã copy ⌘C, cắt hoặc dán file ⌘X / ⌘V, cắm hoặc rút sạc, pin yếu, đạt mức sạc) đều hiện cùng một kiểu dưới tai thỏ.",
+                           "All alerts (⌘C copied, ⌘X / ⌘V file move, plug or unplug, low battery, charge level reached) share one look under the notch.")),
+            ("iphone.and.arrow.forward", L("Copy từ iPhone hoặc iPad, dùng Camera iPhone, Sidecar, Phản chiếu iPhone hay chuyển việc Handoff trên Dock đều hiện thông báo trên tai thỏ.",
+                                           "Copying from an iPhone or iPad, Continuity Camera, Sidecar, iPhone Mirroring and Handoff in the Dock all show a banner on the notch.")),
+            ("sparkles", L("Tuỳ chỉnh mức cảnh báo, âm thanh, viền sáng cạnh màn hình và tự đóng thông báo pin mặc định của macOS ở Cài đặt → Cảnh báo.",
+                          "Customize alert levels, sounds, the screen edge glow and auto-closing of macOS battery alerts in Settings → Alerts.")),
             ("wifi.slash", L("Mất mạng hơn vài giây thì báo, có mạng lại cũng báo. Wi-Fi chập chờn chốc lát thì không báo.",
-                            "Losing the internet for more than a few seconds drops an alert, and so does getting it back.")),
+                            "Losing the internet for more than a few seconds drops an alert, and so does getting it back. A brief Wi-Fi blip does not.")),
             ("waveform", L("App đang ghi âm (Ghi âm, QuickTime…) thì tai thỏ hiện sóng âm và thời gian. Sóng âm cần quyền micro.",
-                          "When an app records audio (Voice Memos, QuickTime…), the notch shows a waveform and time. The waveform needs mic access.")),
-            ("arrow.down.circle", L("Đang tải file bằng Safari, Chrome hoặc nhận AirDrop vào thư mục Tải về: hai bên tai thỏ hiện % và tốc độ.",
-                                   "Downloading with Safari, Chrome or receiving AirDrop into Downloads: the notch shows % and speed.")),
-            ("switch.2", L("Bật / tắt từng loại trong Cài đặt.", "Turn each one on or off in Settings.")),
+                          "When an app records audio (Voice Memos, QuickTime…), the notch shows a sound wave and the time. The wave needs microphone access.")),
+            ("arrow.down.circle", L("Đang tải file bằng Safari, Chrome hoặc nhận AirDrop vào thư mục Tải về thì hai bên tai thỏ hiện % và tốc độ.",
+                                   "Downloading with Safari or Chrome, or receiving AirDrop into Downloads, shows % and speed beside the notch.")),
+            ("switch.2", L("Bật hoặc tắt từng loại trong Cài đặt.", "Turn each one on or off in Settings.")),
         ]
         }
+    }
+
+    /// "1 Kệ file, 2 Bộ nhớ tạm, …, 0 Dọn dẹp": lấy thẳng từ tên mục nên không bao giờ lệch khi đổi tên.
+    private static var shortcutList: String {
+        Tab.permanentTabs.enumerated()
+            .map { "\($0.offset == 9 ? 0 : $0.offset + 1) \($0.element.title)" }
+            .joined(separator: ", ")
     }
 }
 
@@ -6370,10 +6509,11 @@ struct TipsView: View {
                             } label: {
                                 VStack(spacing: 3) {
                                     Image(systemName: t.symbol).font(.system(size: 14, weight: .semibold))
-                                    Text(t.title).font(.system(size: 10.5, weight: .medium)).lineLimit(1)
+                                    Text(t.title).font(.system(size: 10.5, weight: .medium)).lineLimit(1).fixedSize()
                                 }
-                                .padding(.horizontal, 4)
-                                .frame(width: 78, height: 44)
+                                .padding(.horizontal, 9)
+                                .frame(minWidth: 70)
+                                .frame(height: 44)
                                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
                                     .fill(selected ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.05)))
                                 .foregroundStyle(selected ? Color.accentColor : Color.primary.opacity(0.75))
@@ -6406,9 +6546,17 @@ struct TipsView: View {
             .frame(maxWidth: .infinity, minHeight: 220, maxHeight: .infinity, alignment: .topLeading)
             .softCard()
 
-            Text(L("Mở lại bất cứ lúc nào: bấm nút ? trên tai thỏ hoặc vào Cài đặt → Thông tin & Cập nhật → Mẹo dùng.",
-                   "Open again anytime: click the ? button in the notch or Settings → About & Updates → Tips."))
-                .noteText().multilineTextAlignment(.center)
+            HStack(spacing: 12) {
+                Text(L("Mở lại bất cứ lúc nào: nút ⋯ trên tai thỏ → Mẹo dùng mục này, hoặc Cài đặt → Thông tin & Cập nhật → Mẹo dùng.",
+                       "Open again anytime: the ⋯ button in the notch → Tips for this tab, or Settings → About & Updates → Tips."))
+                    .noteText().multilineTextAlignment(.leading)
+                Button {
+                    AppDelegate.shared?.showWelcome()
+                } label: {
+                    Label(L("Xem lại màn chào", "Show welcome again"), systemImage: "hand.wave")
+                }
+                .glassButton()
+            }
         }
         .padding(.horizontal, 26).padding(.top, 40).padding(.bottom, 22)
         .frame(minWidth: 660, maxWidth: .infinity, minHeight: 460, maxHeight: .infinity)
@@ -7063,6 +7211,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var powerMenuBar: PowerMenuBarController?
     var recording: RecordingWatcher?
     private var updateTimer: Timer?
+    /// Máy mới cài: lần mở đầu hiện màn chào thay cho cửa sổ Mẹo dùng.
+    private var showWelcomeOnLaunch = false
 
     lazy var settingsPanel = Panel(
         title: L("Super Notch · Cài đặt", "Super Notch · Settings"),
@@ -7082,6 +7232,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         defaultSize: NSSize(width: 720, height: 560),
         autosaveName: "SuperNotchTips"
     ) { AnyView(TipsView()) }
+    lazy var welcomePanel = Panel(
+        title: WelcomeFlow.windowTitle,
+        resizable: false
+    ) { AnyView(WelcomeView()) }
     lazy var bugPanel = Panel(
         title: L("Super Notch · Báo lỗi", "Super Notch · Bug Report"),
         resizable: true,
@@ -7096,6 +7250,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Ghi lệnh vào trình đọc nhạc đúng lúc nó vừa thoát sẽ gây SIGPIPE và làm sập app: bỏ qua tín hiệu này.
         signal(SIGPIPE, SIG_IGN)
+        // Máy mới cài hay không phải đọc TRƯỚC khi app ghi bất kỳ khoá nào (kệ, ghi chú, lần kiểm tra cập nhật…).
+        showWelcomeOnLaunch = WelcomeFlow.claimFirstRun()
         AppDelegate.shared = self
         controller = NotchController(model: model)
         ClipboardWatcher.shared = ClipboardWatcher(model: model)
@@ -7112,12 +7268,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         FileCutMove.shared.setup(model: model)
         SmoothScrollManager.shared.setup()
         PrivateVault.shared.setup(model: model)
+        DirectPasteController.shared.setup()
+        NotesSyncManager.shared.setup(model: model)
+        MenuBarHiderController.shared.setup()
+        SelectionAssistController.shared.setup()
+        setupWellnessAndCalendar()
         // Mở cùng máy bật sẵn cho người cài mới. Người đang dùng bản cũ đã tự chọn bật / tắt
         // trong Cài đặt thì giữ nguyên. Đăng ký không được (ví dụ đang chạy thẳng từ .dmg) thì lần mở sau thử lại.
         let d = UserDefaults.standard
         if d.object(forKey: "loginDefaultPending") == nil {
-            let fresh = ["lastUpdateCheck", "tipsShown", "shelf", "notes", "defaultTab"].allSatisfy { d.object(forKey: $0) == nil }
-            d.set(fresh, forKey: "loginDefaultPending")
+            d.set(WelcomeFlow.isFreshInstall(d), forKey: "loginDefaultPending")
         }
         if d.bool(forKey: "loginDefaultPending") {
             if SMAppService.mainApp.status == .enabled {
@@ -7144,18 +7304,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func lowerAllPanels() {
         settingsPanel.lowerLevel()
         tipsPanel.lowerLevel()
+        welcomePanel.lowerLevel()
         aboutPanel.lowerLevel()
         bugPanel.lowerLevel()
         updatePanel.lowerLevel()
         BatteryHistoryWindow.shared.lowerLevel()
         CleanerDetailWindow.shared.lowerLevel()
         LibraryWindow.shared.lowerLevel()
+        FloatingClipboardPanelController.shared.lowerLevel()
+        FloatingPlayerController.shared.lowerLevel()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         PrivateVault.shared.lock()
         ScreenRecorderEngine.shared.tearDownForTermination()
         ScrollingCaptureController.shared.cancel()
+        ScreenMeasureOverlay.shared.close()
         SystemScreenshotWatcher.shared.stop()
         PinnedScreenshotManager.shared.closeAll()
         WebcamOverlayController.shared.hide()
@@ -7167,6 +7331,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         powerMenuBar?.tearDown()
         PowerManager.shared.stop()
         HandoffCenter.shared.stop()
+        NotesSyncManager.shared.stop()
+        MenuBarHiderController.shared.stop()
+        PresentationModeController.shared.stop()
+        PomodoroEngine.shared.stop()
+        EyeBreakEngine.shared.stop()
+        CalendarReminderStore.shared.stop()
+        DirectPasteController.shared.stop()
+        FloatingClipboardPanelController.shared.stop()
+        FloatingPlayerController.shared.stop()
+        SelectionAssistController.shared.stop()
+        SpeechService.shared.stop()
         MediaWatcher.shared?.stop()
         KeyboardLock.shared.unlock()
         PasteStack.shared.stop(.quit)
@@ -7218,6 +7393,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         powerMenuBar = PowerMenuBarController(power: pm, settings: pm.settings)
     }
 
+    private func setupWellnessAndCalendar() {
+        let pomo = PomodoroEngine.shared
+        pomo.onPhaseCompleted = { [weak self] finished, next in
+            guard let self else { return }
+            let title = finished == .work
+                ? L("Hoàn thành phiên Pomodoro!", "Pomodoro work session complete!")
+                : L("Hết giờ nghỉ Pomodoro", "Pomodoro break finished")
+            let detail = L("Kế tiếp: \(next.title)", "Next: \(next.title)")
+            self.model.showTransient(.message(symbol: next.symbol, title: title, detail: detail), seconds: 5.5)
+        }
+        pomo.onTwoMinuteWarning = { [weak self] current in
+            guard let self else { return }
+            self.model.showTransient(
+                .message(
+                    symbol: current.symbol,
+                    title: L("Pomodoro còn 2 phút", "2 minutes left in Pomodoro"),
+                    detail: current.title
+                ),
+                seconds: 4.0
+            )
+        }
+
+        let eye = EyeBreakEngine.shared
+        eye.onBreakDue = { [weak self] in
+            self?.model.showTransient(.eyeBreak, seconds: 15.0)
+        }
+        eye.onBreakDismissed = { [weak self] in
+            guard let self else { return }
+            if case .eyeBreak = self.model.transient {
+                self.model.dismissTransient()
+            }
+        }
+        eye.onBreakFinished = { [weak self] in
+            guard let self else { return }
+            if case .eyeBreak = self.model.transient {
+                self.model.dismissTransient()
+            }
+            let count = EyeBreakEngine.shared.breaksCompletedToday
+            self.model.showTransient(
+                .message(
+                    symbol: "eye.fill",
+                    title: L("Nghỉ mắt xong ✓", "Eye break complete ✓"),
+                    detail: L("Hôm nay đã nghỉ \(count) lần", "\(count) break(s) completed today")
+                ),
+                seconds: 3.0
+            )
+        }
+        eye.setup()
+
+        let cal = CalendarReminderStore.shared
+        cal.onMeetingAlert = { [weak self] event in
+            self?.model.showTransient(.meetingAlert(event), seconds: 20.0)
+        }
+        cal.setup()
+    }
+
     /// Phím tắt toàn hệ thống vừa được bấm.
     func perform(_ a: HotAction) {
         if let layout = a.windowLayout {
@@ -7247,8 +7478,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             CaptureEngine.shared.startCapture(.window)
         case .captureOCR:
             CaptureEngine.shared.startCapture(.ocr)
+        case .captureMeasure:
+            ScreenMeasureOverlay.shared.start()
         case .recordToggle:
             ScreenRecorderEngine.shared.toggleQuickRecord()
+        case .toggleMenuBarHider:
+            MenuBarHiderController.shared.toggleCollapsed()
+        case .togglePresentationMode:
+            PresentationModeController.shared.toggle(model: model)
+        case .calendarSchedule:
+            if model.hidden { toggleHidden() }
+            if model.expanded && model.tab == .notes && model.notesSubTab == .schedule {
+                controller.collapse()
+            } else {
+                model.notesSubTab = .schedule
+                controller.expand(tab: .notes, byKeyboard: true)
+            }
+        case .togglePomodoro:
+            PomodoroEngine.shared.toggle()
+        case .eyeBreakNow:
+            EyeBreakEngine.shared.startBreakNow()
+        case .floatingClipboard:
+            FloatingClipboardPanelController.shared.toggle(model: model)
+        case .toggleFloatingPlayer:
+            FloatingPlayerController.shared.toggle(model: model)
         default:
             guard let t = a.tab else { return }
             if model.hidden { toggleHidden() }
@@ -7291,11 +7544,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         updater.onInstallFailed = { [weak self] in self?.updatePanel.show(attention: true) }
         let justUpdated = updater.noteJustUpdated()
-        // Mẹo dùng tự mở một lần (cài mới hoặc vừa lên bản có Mẹo dùng); lúc đó không mở thêm cửa sổ Cập nhật.
+        // Máy mới cài thì mở màn chào; người vừa lên bản có Mẹo dùng thì mở Mẹo dùng một lần.
+        // Lúc đó không mở thêm cửa sổ Cập nhật.
         if !UserDefaults.standard.bool(forKey: "tipsShown") {
             UserDefaults.standard.set(true, forKey: "tipsShown")
+            let welcome = showWelcomeOnLaunch
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-                MainActor.assumeIsolated { self?.showTips(.start, attention: true) }
+                MainActor.assumeIsolated {
+                    if welcome { self?.showWelcome(attention: true) } else { self?.showTips(.start, attention: true) }
+                }
             }
         } else if justUpdated {
             updatePanel.show(attention: true)
@@ -7324,6 +7581,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func toggleHidden() {
+        if PresentationModeController.shared.isActive && model.hidden {
+            PresentationModeController.shared.setActive(false, model: model)
+            return
+        }
         controller.setHidden(!model.hidden)
     }
 

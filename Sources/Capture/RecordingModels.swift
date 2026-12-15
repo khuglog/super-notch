@@ -117,6 +117,7 @@ struct RecordedVideo: Identifiable, Equatable {
     let pixelSize: CGSize
     let fileSizeBytes: Int64
     let thumbnail: NSImage?
+    let clickEvents: [RecordingClickEvent]
 
     init(
         id: UUID = UUID(),
@@ -125,7 +126,8 @@ struct RecordedVideo: Identifiable, Equatable {
         duration: TimeInterval,
         pixelSize: CGSize,
         fileSizeBytes: Int64,
-        thumbnail: NSImage?
+        thumbnail: NSImage?,
+        clickEvents: [RecordingClickEvent] = []
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -134,6 +136,7 @@ struct RecordedVideo: Identifiable, Equatable {
         self.pixelSize = pixelSize
         self.fileSizeBytes = fileSizeBytes
         self.thumbnail = thumbnail
+        self.clickEvents = clickEvents
     }
 
     static func == (lhs: RecordedVideo, rhs: RecordedVideo) -> Bool {

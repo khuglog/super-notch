@@ -5,7 +5,6 @@ import CoreGraphics
 import ImageIO
 import ScreenCaptureKit
 import UniformTypeIdentifiers
-import Vision
 
 @MainActor
 final class CaptureEngine: ObservableObject {
@@ -93,12 +92,14 @@ final class CaptureEngine: ObservableObject {
                     guard w.isOnScreen, w.windowLayer == 0 else { return nil }
                     if let bid = w.owningApplication?.bundleIdentifier, bid == myBundle { return nil }
                     if w.owningApplication?.processID == myPID { return nil }
-                    guard w.frame.width >= 30, w.frame.height >= 30 else { return nil }
+                    let title = (w.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard w.frame.width >= 80, w.frame.height >= 50 else { return nil }
+                    if w.frame.height < 64 && title.isEmpty { return nil }
                     let appKitFrame = CaptureCoords.quartzToAppKit(w.frame, primaryHeight: primaryH)
                     return OverlayWindowCandidate(
                         id: w.windowID,
                         frame: appKitFrame,
-                        title: w.title ?? "",
+                        title: title,
                         appName: w.owningApplication?.applicationName ?? ""
                     )
                 }
@@ -150,8 +151,17 @@ final class CaptureEngine: ObservableObject {
                     PermissionCenter.shared.markScreenRecordingGranted()
                 }
 
+                let initialOverlayAction: OverlayActionMode? = {
+                    switch mode {
+                    case .region, .window: return .capture
+                    case .ocr: return .ocr
+                    case .scroll, .pinRegion, .fullScreen: return nil
+                    }
+                }()
+
                 CaptureSelectionOverlay.present(
                     initialWindowMode: mode == .window,
+                    initialActionMode: initialOverlayAction,
                     frozenSnapshots: snapshots.isEmpty ? nil : snapshots,
                     windows: windowCandidates
                 ) { [weak self] result in
@@ -160,7 +170,7 @@ final class CaptureEngine: ObservableObject {
                     case .cancelled:
                         self.isCapturing = false
 
-                    case .region(let displayID, let appKitRect, let scale):
+                    case .region(let displayID, let appKitRect, let scale, let actionOverride):
                         if mode == .scroll {
                             ScrollingCaptureController.shared.start(displayID: displayID, appKitRect: appKitRect, scale: scale)
                             return
@@ -172,12 +182,12 @@ final class CaptureEngine: ObservableObject {
                         }
                         if let cropped = Self.cropCGImage(cg, appKitGlobalRect: appKitRect, screen: screen, scale: scale) {
                             self.isCapturing = false
-                            self.handleCapturedCGImage(cropped, scale: scale, mode: mode)
+                            self.handleCapturedCGImage(cropped, scale: scale, mode: mode, actionOverride: actionOverride)
                         } else {
                             self.isCapturing = false
                         }
 
-                    case .window(let windowID, let winFrame, let scale):
+                    case .window(let windowID, let winFrame, let scale, let actionOverride):
                         if mode == .scroll {
                             let targetScreen = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: winFrame.midX, y: winFrame.midY)) })
                                 ?? NSScreen.screens.first(where: { $0.frame.intersects(winFrame) })
@@ -215,7 +225,7 @@ final class CaptureEngine: ObservableObject {
                                     showsCursor: CaptureSettings.shared.includeCursor
                                 )
                                 self.isCapturing = false
-                                self.handleCapturedCGImage(cg, scale: pxScale, mode: mode)
+                                self.handleCapturedCGImage(cg, scale: pxScale, mode: mode, actionOverride: actionOverride)
                             } catch {
                                 self.isCapturing = false
                                 self.handleCaptureFailure(error)
@@ -277,15 +287,19 @@ final class CaptureEngine: ObservableObject {
 
     // MARK: - Xử lý kết quả hậu chụp
 
-    private func handleCapturedCGImage(_ cg: CGImage, scale: CGFloat, mode: CaptureMode) {
+    private func handleCapturedCGImage(_ cg: CGImage, scale: CGFloat, mode: CaptureMode, actionOverride: OverlayActionMode? = nil) {
         if CaptureSettings.shared.playShutterSound {
             playShutter()
         }
         PermissionCenter.shared.markScreenRecordingGranted()
         PermissionCenter.shared.refresh()
 
-        if mode == .ocr {
-            runOCR(on: cg)
+        if actionOverride == .ocr || (actionOverride == nil && mode == .ocr) {
+            runOCR(on: cg, openTranslate: false)
+            return
+        }
+        if actionOverride == .translate {
+            runOCR(on: cg, openTranslate: true)
             return
         }
 
@@ -325,6 +339,11 @@ final class CaptureEngine: ObservableObject {
 
         if mode == .pinRegion {
             PinnedScreenshotManager.shared.pin(shot)
+            return
+        }
+
+        if actionOverride == .annotate {
+            ScreenshotEditorManager.shared.open(shot)
             return
         }
 
@@ -407,18 +426,12 @@ final class CaptureEngine: ObservableObject {
 
     // MARK: - OCR (Vision)
 
-    private func runOCR(on cg: CGImage) {
+    private func runOCR(on cg: CGImage, openTranslate: Bool = false) {
         Task.detached(priority: .userInitiated) {
-            let req = VNRecognizeTextRequest()
-            req.recognitionLevel = .accurate
-            req.recognitionLanguages = ["vi-VN", "en-US"]
-            req.usesLanguageCorrection = true
-
-            let handler = VNImageRequestHandler(cgImage: cg, options: [:])
             do {
-                try handler.perform([req])
-                let lines = (req.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-                let text = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                let result = try VisionOCR.recognize(cgImage: cg, usesLanguageCorrection: true)
+                let text = result.fullText
+                let lineCount = result.lines.count
 
                 await MainActor.run {
                     if text.isEmpty {
@@ -430,9 +443,11 @@ final class CaptureEngine: ObservableObject {
                             ),
                             seconds: 3.0
                         )
+                    } else if openTranslate {
+                        AppDelegate.shared?.model.translateSubTab = .translate
+                        TranslateModel.shared.start(text: text)
                     } else {
                         ClipboardWatcher.shared?.copyText(text, source: L("Super Notch · Chụp chữ OCR", "Super Notch · OCR"))
-                        let lineCount = lines.count
                         let preview = String(text.prefix(64)).replacingOccurrences(of: "\n", with: " ")
                         AppDelegate.shared?.model.showTransient(
                             .message(

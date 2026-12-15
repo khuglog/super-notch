@@ -30,6 +30,8 @@
 	<string>Super Notch lưu ghi chú nhanh vào app Notes, và hỏi Apple Music, Spotify đang phát bài gì để hiện trên tai thỏ.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Super Notch đọc phần trăm pin tai nghe Bluetooth để hiện trên tai thỏ khi tai nghe kết nối.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Super Notch đọc lịch hẹn hôm nay, hiển thị nhắc họp và tạo sự kiện mới ngay trên tai thỏ.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Super Notch dùng camera khi bạn bật tuỳ chọn hiển thị webcam lúc quay màn hình. Không ghi hay gửi hình ảnh khi bạn không quay.</string>
 	<key>NSHighResolutionCapable</key>
@@ -38,6 +40,8 @@
 	<string>Hưng Nguyễn 719</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Super Notch dùng micro để vẽ sóng âm khi có app ghi âm và thu giọng nói khi bạn bật micro lúc quay màn hình. Không lưu hay gửi âm thanh đi đâu ngoài tệp bạn tự quay.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Super Notch đồng bộ danh sách việc cần làm và tạo lời nhắc nhanh với app Lời nhắc của macOS.</string>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
 		<dict>

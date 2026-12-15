@@ -96,6 +96,7 @@ private final class PinnedPanelController {
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         p.isMovableByWindowBackground = true
         p.hidesOnDeactivate = false
+        p.sharingType = Prefs.hideFloatingFromScreenSharing ? .none : .readOnly
         self.panel = p
 
         let root = PinnedScreenshotView(state: state, onEdit: { [weak self] in
@@ -255,5 +256,12 @@ final class PinnedScreenshotManager {
     func closeAll() {
         for ctrl in panels.values { ctrl.close() }
         panels.removeAll()
+    }
+
+    func syncSharingType() {
+        let type: NSWindow.SharingType = Prefs.hideFloatingFromScreenSharing ? .none : .readOnly
+        for ctrl in panels.values {
+            ctrl.panel.sharingType = type
+        }
     }
 }

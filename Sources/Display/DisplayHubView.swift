@@ -4,6 +4,99 @@ import AppKit
 import CoreGraphics
 import SwiftUI
 
+/// Hàng nổi bật của Màn hình: 3 mục con, tên màn hình đang chỉnh (tối đa 12 ký tự; hết chỗ thì bỏ độ phân giải) và nút quét lại.
+struct DisplayHeaderAccessory: View {
+    @ObservedObject private var dm = DisplayManager.shared
+    @AppStorage("displayHubSubTab") private var subTabRaw = DisplayHubSubTab.brightness.rawValue
+
+    private var subTab: DisplayHubSubTab {
+        DisplayHubSubTab(rawValue: subTabRaw) ?? .brightness
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            row(showResolution: true)
+            row(showResolution: false)
+        }
+    }
+
+    private func compactName(_ s: String, maxChars: Int) -> String {
+        guard s.count > maxChars else { return s }
+        return String(s.prefix(max(4, maxChars - 1))) + "…"
+    }
+
+    /// Tên ngắn trên hàng đầu: màn hình của chính máy Mac gọi gọn là "Màn hình Mac" thay vì cắt cụt "Built-in Re…".
+    private func shortName(_ d: ManagedDisplay) -> String {
+        d.isBuiltin && !d.isVirtual ? L("Màn hình Mac", "Built-in") : compactName(d.name, maxChars: 12)
+    }
+
+    private func row(showResolution: Bool) -> some View {
+        let tint = Tab.display.tint
+        let subTabBinding = Binding<DisplayHubSubTab>(
+            get: { subTab },
+            set: { subTabRaw = $0.rawValue }
+        )
+        return HStack(spacing: 6) {
+            NotchSubTabBar(items: DisplayHubSubTab.allCases, selection: subTabBinding, tint: tint)
+
+            Spacer(minLength: 4)
+
+            if let cur = dm.selectedDisplay {
+                if dm.displays.count > 1 {
+                    NotchPillMenu(
+                        title: shortName(cur),
+                        symbol: cur.isVirtual ? "rectangle.dashed.badge.record" : (cur.isBuiltin ? "laptopcomputer" : "display"),
+                        compact: true,
+                        prominent: false
+                    ) {
+                        ForEach(dm.displays) { d in
+                            Button {
+                                dm.selectedDisplayID = d.id
+                            } label: {
+                                HStack {
+                                    Text("\(d.name) (\(d.shortResolution))")
+                                    if d.id == cur.id { Image(systemName: "checkmark") }
+                                }
+                            }
+                        }
+                    }
+                    .help(L("Chọn màn hình muốn điều chỉnh", "Select display to control"))
+                } else {
+                    HStack(spacing: 5) {
+                        Image(systemName: cur.isBuiltin ? "laptopcomputer" : "display")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(tint)
+                        Text(shortName(cur))
+                            .font(.system(size: 10.5, weight: .medium))
+                            .lineLimit(1)
+                        if showResolution {
+                            Text(cur.shortResolution)
+                                .font(.system(size: 10, weight: .semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(.white.opacity(0.55))
+                                .lineLimit(1)
+                        }
+                    }
+                    .fixedSize()
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(Color.white.opacity(0.06)))
+                }
+            }
+
+            NotchMiniIconButton(
+                symbol: "arrow.clockwise",
+                size: 24,
+                iconSize: 10.5,
+                fillOpacity: 0.08,
+                help: L("Quét lại màn hình và khả năng chỉnh độ sáng", "Rescan displays and brightness control")
+            ) {
+                dm.refreshDisplays(probeDDC: true)
+            }
+        }
+    }
+}
+
 struct DisplayHubView: View {
     @ObservedObject private var dm = DisplayManager.shared
     @ObservedObject private var settings = DisplaySettings.shared
@@ -23,7 +116,6 @@ struct DisplayHubView: View {
 
     var body: some View {
         VStack(spacing: 7) {
-            subTabBar
             Group {
                 switch subTab {
                 case .brightness: brightnessColorContent
@@ -47,72 +139,6 @@ struct DisplayHubView: View {
         }
         .onAppear {
             dm.refreshDisplays(probeDDC: false)
-        }
-    }
-
-    // MARK: - Sub-Tab Bar & Selector
-
-    private var subTabBar: some View {
-        let tint = Tab.display.tint
-        let subTabBinding = Binding<DisplayHubSubTab>(
-            get: { subTab },
-            set: { subTabRaw = $0.rawValue }
-        )
-        return HStack(spacing: 6) {
-            NotchSubTabBar(items: DisplayHubSubTab.allCases, selection: subTabBinding, tint: tint)
-
-            Spacer(minLength: 4)
-
-            if let cur = currentDisplay {
-                if dm.displays.count > 1 {
-                    NotchPillMenu(
-                        title: compactName(cur.name, maxChars: 20),
-                        symbol: cur.isVirtual ? "rectangle.dashed.badge.record" : (cur.isBuiltin ? "laptopcomputer" : "display"),
-                        compact: true,
-                        prominent: false
-                    ) {
-                        ForEach(dm.displays) { d in
-                            Button {
-                                dm.selectedDisplayID = d.id
-                            } label: {
-                                HStack {
-                                    Text("\(d.name) (\(d.shortResolution))")
-                                    if d.id == cur.id { Image(systemName: "checkmark") }
-                                }
-                            }
-                        }
-                    }
-                    .help(L("Chọn màn hình muốn điều chỉnh", "Select display to control"))
-                } else {
-                    HStack(spacing: 5) {
-                        Image(systemName: cur.isBuiltin ? "laptopcomputer" : "display")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(tint)
-                        Text(compactName(cur.name, maxChars: 20))
-                            .font(.system(size: 10.5, weight: .medium))
-                            .lineLimit(1)
-                        Text(cur.shortResolution)
-                            .font(.system(size: 10, weight: .semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(.white.opacity(0.55))
-                            .lineLimit(1)
-                    }
-                    .fixedSize()
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(Color.white.opacity(0.06)))
-                }
-            }
-
-            NotchMiniIconButton(
-                symbol: "arrow.clockwise",
-                size: 24,
-                iconSize: 10.5,
-                fillOpacity: 0.08,
-                help: L("Quét lại màn hình & DDC/CI", "Rescan displays & DDC/CI")
-            ) {
-                dm.refreshDisplays(probeDDC: true)
-            }
         }
     }
 
@@ -732,7 +758,7 @@ struct DisplayHubView: View {
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if !perms.screenRecordingGranted {
-                    ScreenRecordingPermissionMenu(title: L("Cấp quyền Ghi MH", "Allow Capture"))
+                    ScreenRecordingPermissionMenu(title: L("Cấp quyền ghi màn hình", "Allow Screen Recording"))
                 }
             }
 

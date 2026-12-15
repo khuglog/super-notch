@@ -1,5 +1,5 @@
 // Super Notch — phím tắt toàn hệ thống (đổi được trong Cài đặt).
-// Mặc định: ⌥⌘N ẩn / hiện, ⌃⇧1 → ⌃⇧0 mở thẳng 10 mục (4 = Chụp & Quay, 6 = Dịch nhanh, 8 = Màn hình, 0 = Dọn dẹp), ⌃⇧L mở Bảng lớn.
+// Mặc định: ⌥⌘N ẩn / hiện, ⌃⇧1 → ⌃⇧0 mở thẳng 10 mục (1 Kệ file, 2 Bộ nhớ tạm, 3 Chụp & Quay, 4 Ghi chú & Lịch, 5 Dịch nhanh, 6 Tập trung, 7 Cửa sổ, 8 Màn hình, 9 Hệ thống, 0 Dọn dẹp), ⌃⇧L mở Bảng lớn.
 // Chọn ⌃⇧ + số: Final Cut Pro đã dùng ⌥ + số, ⌃⌥ + số, ⇧⌥ + số, ⌃⌥⌘ + số;
 // Finder dùng ⌃⌘ + số (nhóm theo); macOS dùng ⇧⌘3/4/5 và ⌃ + số.
 
@@ -98,7 +98,7 @@ struct KeyCombo: Equatable {
 
 /// Việc mà một phím tắt làm. Thứ tự này cũng là số id đăng ký với hệ thống.
 enum HotAction: String, CaseIterable, Identifiable {
-    case toggleHidden, shelf, clipboard, capture, notes, translate, timer, windows, display, system, cleaner, library, captureRegion, captureScroll, captureWindow, captureOCR, recordToggle
+    case toggleHidden, shelf, clipboard, capture, notes, translate, timer, windows, display, system, cleaner, library, captureRegion, captureScroll, captureWindow, captureOCR, captureMeasure, recordToggle, toggleMenuBarHider, togglePresentationMode, calendarSchedule, togglePomodoro, eyeBreakNow, floatingClipboard, toggleFloatingPlayer
     case winLeft, winRight, winTop, winBottom, winTopLeft, winTopRight, winBottomLeft, winBottomRight
     case winLeftThird, winCenterThird, winRightThird, winLeftTwoThirds, winRightTwoThirds, winMaximize, winCenter, winNextScreen
     case winRestore, winMinimize
@@ -182,7 +182,15 @@ enum HotAction: String, CaseIterable, Identifiable {
         case .captureScroll: return L("Chụp cuộn trang (trang web dài)", "Scrolling capture (long page)")
         case .captureWindow: return L("Chụp cửa sổ", "Capture window")
         case .captureOCR: return L("Chụp chữ trên màn hình (OCR)", "Capture screen text (OCR)")
+        case .captureMeasure: return L("Đo kích thước UI trên màn hình", "Measure UI on screen")
         case .recordToggle: return L("Bắt đầu / Dừng quay màn hình", "Start / Stop screen recording")
+        case .toggleMenuBarHider: return L("Thu gọn / Hiện icon thanh menu", "Collapse / Expand menu bar icons")
+        case .togglePresentationMode: return L("Bật / Tắt Chế độ Thuyết trình", "Toggle Presentation Mode")
+        case .calendarSchedule: return L("Mở Lịch & Việc cần làm", "Open Calendar & Tasks")
+        case .togglePomodoro: return L("Bắt đầu / Tạm dừng Pomodoro", "Start / Pause Pomodoro")
+        case .eyeBreakNow: return L("Nghỉ mắt 20 giây ngay", "Take 20s Eye Break now")
+        case .floatingClipboard: return L("Mở bảng nổi Bộ nhớ tạm cạnh con trỏ", "Open Floating Clipboard Panel near cursor")
+        case .toggleFloatingPlayer: return L("Bật / Tắt trình phát nhạc nổi", "Toggle Floating Music Player")
         case .winRestore: return L("Trả lại vị trí cửa sổ", "Restore window position")
         case .winMinimize: return L("Thu nhỏ cửa sổ", "Minimize window")
         default: return L("Mở ", "Open ") + (tab?.title ?? "")
@@ -209,6 +217,8 @@ enum HotAction: String, CaseIterable, Identifiable {
             return KeyCombo(keyCode: UInt32(kVK_ANSI_O), mods: UInt32(controlKey | shiftKey), label: "O")
         case .recordToggle:
             return KeyCombo(keyCode: UInt32(kVK_ANSI_R), mods: UInt32(controlKey | shiftKey), label: "R")
+        case .floatingClipboard:
+            return KeyCombo(keyCode: UInt32(kVK_ANSI_V), mods: UInt32(controlKey | shiftKey), label: "V")
         case .winLeft: return KeyCombo(keyCode: UInt32(kVK_LeftArrow), mods: co, label: "←")
         case .winRight: return KeyCombo(keyCode: UInt32(kVK_RightArrow), mods: co, label: "→")
         case .winTop: return KeyCombo(keyCode: UInt32(kVK_UpArrow), mods: co, label: "↑")

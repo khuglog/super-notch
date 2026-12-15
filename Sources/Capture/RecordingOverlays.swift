@@ -542,6 +542,7 @@ final class RegionBorderOverlay {
         p.level = .screenSaver
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         p.hidesOnDeactivate = false
+        p.sharingType = .none
 
         let host = NSView(frame: CGRect(origin: .zero, size: frame.size))
         host.wantsLayer = true

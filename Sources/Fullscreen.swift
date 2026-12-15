@@ -46,7 +46,7 @@ final class FullscreenWatcher {
     }
 
     func check() {
-        guard let g = geometry(), Prefs.hideInFullscreen, g.screenFrame.width > 0 else {
+        guard let g = geometry(), g.screenFrame.width > 0 else {
             generation += 1
             set(false, why: nil)
             return
@@ -101,10 +101,14 @@ final class FullscreenWatcher {
             let line = "\(v ? "toàn màn hình" : "không") (\(why))"
             if line != lastWhy { Diag.log("Dò toàn màn hình: \(line)"); lastWhy = line }
         }
-        guard model.fullscreenHidden != v else { return }
-        model.fullscreenHidden = v
-        Diag.log("Toàn màn hình: \(v ? "ẩn" : "hiện lại") tai thỏ")
-        if v { model.hideCopiedTransient() }
+        if model.isFrontAppFullscreen != v {
+            model.isFrontAppFullscreen = v
+        }
+        let shouldHide = v && Prefs.hideInFullscreen
+        guard model.fullscreenHidden != shouldHide else { return }
+        model.fullscreenHidden = shouldHide
+        Diag.log("Toàn màn hình: \(shouldHide ? "ẩn" : "hiện lại") tai thỏ")
+        if shouldHide { model.hideCopiedTransient() }
     }
 
     /// Hỏi Trợ năng: cửa sổ đang dùng (hoặc cửa sổ chính) của app có thuộc tính AXFullScreen = true và nằm trên màn hình này.

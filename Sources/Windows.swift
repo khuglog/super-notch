@@ -38,6 +38,28 @@ enum WindowLayout: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Nhãn ngắn gọn vừa khít 1 dòng trên khay kéo-thả 2×8 dưới Tai thỏ.
+    var shortDropTitle: String {
+        switch self {
+        case .left: return L("Trái", "Left")
+        case .right: return L("Phải", "Right")
+        case .top: return L("Trên", "Top")
+        case .bottom: return L("Dưới", "Bottom")
+        case .topLeft: return L("Trên trái", "Top L")
+        case .topRight: return L("Trên phải", "Top R")
+        case .bottomLeft: return L("Dưới trái", "Bot L")
+        case .bottomRight: return L("Dưới phải", "Bot R")
+        case .leftThird: return L("⅓ trái", "Left ⅓")
+        case .centerThird: return L("⅓ giữa", "Mid ⅓")
+        case .rightThird: return L("⅓ phải", "Right ⅓")
+        case .leftTwoThirds: return L("⅔ trái", "Left ⅔")
+        case .rightTwoThirds: return L("⅔ phải", "Right ⅔")
+        case .maximize: return L("Phóng to", "Max")
+        case .center: return L("Ở giữa", "Center")
+        case .nextScreen: return L("Màn kế", "Next")
+        }
+    }
+
     /// Vùng trên màn hình, gốc ở góc trên bên trái, đơn vị 0…1.
     var unit: CGRect? {
         let t: CGFloat = 1.0 / 3
@@ -258,6 +280,67 @@ enum WindowSnap {
         Diag.log("Cửa sổ: \(layout.rawValue) · \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "")")
     }
 
+    /// Khung mục tiêu theo toạ độ Cocoa (gốc dưới-trái) để vẽ lớp xem trước khi kéo cửa sổ lên Tai thỏ.
+    static func cocoaRect(for layout: WindowLayout, on screen: NSScreen) -> CGRect? {
+        let h = primaryHeight
+        if layout == .nextScreen {
+            let screens = NSScreen.screens
+            guard screens.count > 1, let idx = screens.firstIndex(where: { $0.frame == screen.frame }) else { return nil }
+            let targetScreen = screens[(idx + 1) % screens.count]
+            let axTarget = axVisible(targetScreen)
+            return CGRect(x: axTarget.minX, y: h - axTarget.maxY, width: axTarget.width, height: axTarget.height)
+        }
+        guard let unit = layout.unit else { return nil }
+        let axTarget = place(unit, in: axVisible(screen))
+        return CGRect(x: axTarget.minX, y: h - axTarget.maxY, width: axTarget.width, height: axTarget.height)
+    }
+
+    /// Xếp một cửa sổ cụ thể (theo PID & khung gần khớp) vào bố cục `layout` trên màn hình `screen`.
+    static func apply(_ layout: WindowLayout, toPID pid: pid_t, matchingBounds quartzBounds: CGRect?, on screen: NSScreen, model m: NotchModel) {
+        guard ensureTrusted(m) else { return }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.5)
+        var targetWin: AXUIElement?
+        if let qb = quartzBounds {
+            var bestDist: CGFloat = 120
+            for w in axWindows(for: pid) {
+                guard isStandard(w), !bool(w, "AXFullScreen"), let f = frame(of: w) else { continue }
+                let dist = hypot(f.minX - qb.minX, f.minY - qb.minY) + hypot(f.width - qb.width, f.height - qb.height)
+                if dist < bestDist {
+                    bestDist = dist
+                    targetWin = w
+                }
+            }
+        }
+        if targetWin == nil {
+            targetWin = focusedWindow(pid)
+        }
+        guard let win = targetWin, !bool(win, "AXFullScreen"), let current = frame(of: win) else { return }
+
+        let target: CGRect
+        if layout == .nextScreen {
+            let screens = NSScreen.screens
+            guard screens.count > 1,
+                  let idx = screens.firstIndex(where: { $0.frame == screen.frame }) ?? screens.firstIndex(where: { $0 == Self.screen(for: current) }) else {
+                reportStatus(L("Chỉ có một màn hình", "There is only one display"), model: m)
+                return
+            }
+            let a = axVisible(screens[idx]), b = axVisible(screens[(idx + 1) % screens.count])
+            guard a.width > 0, a.height > 0, b.width > 0, b.height > 0 else { return }
+            let rx = (current.minX - a.minX) / a.width, ry = (current.minY - a.minY) / a.height
+            let w = min(current.width / a.width, 1) * b.width
+            let h = min(current.height / a.height, 1) * b.height
+            let x = min(max(b.minX + rx * b.width, b.minX), max(b.minX, b.maxX - w))
+            let y = min(max(b.minY + ry * b.height, b.minY), max(b.minY, b.maxY - h))
+            target = CGRect(x: x, y: y, width: w, height: h).integral
+        } else {
+            guard let unit = layout.unit else { return }
+            target = place(unit, in: axVisible(screen))
+        }
+        commit([Move(window: win, current: current, target: target)])
+        Diag.log("Kéo-thả cửa sổ: \(layout.rawValue) · pid \(pid)")
+    }
+
     static func arrange(_ layout: MultiLayout, model m: NotchModel) {
         guard ensureTrusted(m) else { return }
         let all = visibleWindows()
@@ -441,11 +524,58 @@ enum WindowSnap {
     private static func set(_ el: AXUIElement, _ r: CGRect) {
         var origin = r.origin, size = r.size
         guard let pv = AXValueCreate(.cgPoint, &origin), let sv = AXValueCreate(.cgSize, &size) else { return }
-        // Vị trí trước, rồi cỡ, rồi vị trí lần nữa: có app không cho to hơn phần còn lại của màn hình
-        // tính từ vị trí cũ, hoặc tự đẩy cửa sổ khi đổi cỡ.
+
+        // Trên Safari / Chrome / Electron, nếu AXEnhancedUserInterface đang bật = true,
+        // macOS bật animation nội bộ và hay bỏ qua lệnh đặt kAXSizeAttribute (chỉ dời vị trí mà không đổi cỡ).
+        // Tạm tắt AXEnhancedUserInterface trước khi đặt vị trí & kích thước.
+        var pid: pid_t = 0
+        var appEl: AXUIElement?
+        var hadEnhancedUI = false
+        if AXUIElementGetPid(el, &pid) == .success, pid != 0 {
+            let app = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(app, 0.4)
+            appEl = app
+            var enhRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(app, "AXEnhancedUserInterface" as CFString, &enhRef) == .success,
+               let b = enhRef as? Bool, b {
+                hadEnhancedUI = true
+                AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanFalse)
+            }
+        }
+
+        // Đặt cỡ -> vị trí -> cỡ -> vị trí để xử lý cả trường hợp thu nhỏ từ cửa sổ lớn lẫn mở rộng trên màn hình đích.
+        AXUIElementSetAttributeValue(el, kAXSizeAttribute as CFString, sv)
         AXUIElementSetAttributeValue(el, kAXPositionAttribute as CFString, pv)
         AXUIElementSetAttributeValue(el, kAXSizeAttribute as CFString, sv)
         AXUIElementSetAttributeValue(el, kAXPositionAttribute as CFString, pv)
+
+        // Nếu sau cú thả kéo chuột app (đặc biệt Safari) vẫn chưa khớp kích thước, nhắc lại 1 lần sau 70ms.
+        let needRetry: Bool = {
+            guard let actual = frame(of: el) else { return false }
+            return abs(actual.width - r.width) > 4 || abs(actual.height - r.height) > 4
+                || abs(actual.minX - r.minX) > 4 || abs(actual.minY - r.minY) > 4
+        }()
+        if needRetry {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.07) {
+                MainActor.assumeIsolated {
+                    if let app = appEl {
+                        AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanFalse)
+                    }
+                    AXUIElementSetAttributeValue(el, kAXPositionAttribute as CFString, pv)
+                    AXUIElementSetAttributeValue(el, kAXSizeAttribute as CFString, sv)
+                    AXUIElementSetAttributeValue(el, kAXPositionAttribute as CFString, pv)
+                    if hadEnhancedUI, let app = appEl, NSWorkspace.shared.isVoiceOverEnabled {
+                        AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+                    }
+                }
+            }
+        } else if hadEnhancedUI, let app = appEl, NSWorkspace.shared.isVoiceOverEnabled {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                MainActor.assumeIsolated {
+                    _ = AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+                }
+            }
+        }
     }
 
     // MARK: Màn hình
@@ -536,29 +666,46 @@ struct SnapTile<Label: View>: View {
     }
 }
 
-struct WindowsView: View {
+/// Hàng nổi bật của Cửa sổ: app đang được chỉnh (hoặc thông báo), nút cấp quyền, Thu nhỏ, Trả lại, tuỳ chỉnh phím tắt.
+struct WindowsHeaderAccessory: View {
     @ObservedObject var m: NotchModel
     @ObservedObject private var perms = PermissionCenter.shared
     @State private var front = NSWorkspace.shared.frontmostApplication
     @State private var hotkeyTick = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                if let icon = front?.icon, front?.processIdentifier != getpid() {
-                    Image(nsImage: icon).resizable().frame(width: 18, height: 18)
+        ViewThatFits(in: .horizontal) {
+            row(showReset: true)
+            row(showReset: false)
+        }
+        .onAppear {
+            front = NSWorkspace.shared.frontmostApplication
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)) { _ in
+            front = NSWorkspace.shared.frontmostApplication
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .rinHotkeysChanged)) { _ in
+            hotkeyTick += 1
+        }
+    }
+
+    private func row(showReset: Bool) -> some View {
+        HStack(spacing: 8) {
+            if let icon = front?.icon, front?.processIdentifier != getpid() {
+                Image(nsImage: icon).resizable().frame(width: 18, height: 18)
+            }
+            Text(statusText)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(m.toolStatus != nil ? Color.orange : .white.opacity(0.8))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 6)
+            if !perms.accessibilityTrusted {
+                Button(L("Cấp quyền", "Grant")) {
+                    Access.grant()
                 }
-                Text(statusText)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(m.toolStatus != nil ? Color.orange : .white.opacity(0.8))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 6)
-                if !perms.accessibilityTrusted {
-                    Button(L("Cấp quyền", "Grant")) {
-                        Access.grant()
-                    }
-                    .buttonStyle(PillButton(prominent: true))
+                .buttonStyle(PillButton(prominent: true))
+                if showReset {
                     Button(L("Đặt lại quyền", "Reset access")) {
                         Access.resetAndGrant()
                     }
@@ -567,26 +714,51 @@ struct WindowsView: View {
                     .help(L("Dùng khi bạn đã bật Super Notch trong Trợ năng nhưng app vẫn báo thiếu quyền (do cài bản mới)",
                             "Use if Super Notch is already enabled in Accessibility but still asks for permission after an update"))
                 }
-                Button { WindowSnap.minimize(model: m) } label: {
-                    HStack(spacing: 4) { Image(systemName: "minus.rectangle"); Text(L("Thu nhỏ", "Minimize")) }
-                }
-                .buttonStyle(PillButton())
-                .help(actionHelp(L("Cất cửa sổ đang dùng xuống Dock", "Minimize the current window to the Dock"), action: .winMinimize))
-                Button { WindowSnap.restore(model: m) } label: {
-                    HStack(spacing: 4) { Image(systemName: "arrow.uturn.backward"); Text(L("Trả lại", "Restore")) }
-                }
-                .buttonStyle(PillButton())
-                .help(actionHelp(L("Đưa các cửa sổ vừa chỉnh về chỗ cũ", "Put the windows you just moved back"), action: .winRestore))
-                NotchMiniIconButton(
-                    symbol: "keyboard",
-                    size: 24,
-                    iconSize: 10.5,
-                    fillOpacity: 0.08,
-                    help: L("Tuỳ chỉnh phím tắt sắp xếp cửa sổ", "Customize window shortcuts")
-                ) {
-                    AppDelegate.shared?.showSettings(section: .tools)
-                }
             }
+            Button { WindowSnap.minimize(model: m) } label: {
+                HStack(spacing: 4) { Image(systemName: "minus.rectangle"); Text(L("Thu nhỏ", "Minimize")) }
+            }
+            .buttonStyle(PillButton())
+            .help(actionHelp(L("Cất cửa sổ đang dùng xuống Dock", "Minimize the current window to the Dock"), action: .winMinimize))
+            Button { WindowSnap.restore(model: m) } label: {
+                HStack(spacing: 4) { Image(systemName: "arrow.uturn.backward"); Text(L("Trả lại", "Restore")) }
+            }
+            .buttonStyle(PillButton())
+            .help(actionHelp(L("Đưa các cửa sổ vừa chỉnh về chỗ cũ", "Put the windows you just moved back"), action: .winRestore))
+            NotchMiniIconButton(
+                symbol: "keyboard",
+                size: 24,
+                iconSize: 10.5,
+                fillOpacity: 0.08,
+                help: L("Tuỳ chỉnh phím tắt sắp xếp cửa sổ", "Customize window shortcuts")
+            ) {
+                AppDelegate.shared?.showSettings(section: .shortcuts)
+            }
+        }
+    }
+
+    private func actionHelp(_ base: String, action: HotAction) -> String {
+        _ = hotkeyTick
+        guard HotkeyCenter.isEnabled(action), let c = HotkeyCenter.combo(action) else {
+            return base
+        }
+        return "\(base) (\(c.display))"
+    }
+
+    private var statusText: String {
+        if let s = m.toolStatus { return s }
+        guard perms.accessibilityTrusted else { return L("Cần quyền Trợ năng để chỉnh cửa sổ", "Needs Accessibility access to move windows") }
+        guard let f = front, f.processIdentifier != getpid() else { return L("Bấm vào app muốn chỉnh trước", "Click the app you want to adjust first") }
+        return L("Đang chỉnh: \(f.localizedName ?? "")", "Adjusting: \(f.localizedName ?? "")")
+    }
+}
+
+struct WindowsView: View {
+    @ObservedObject var m: NotchModel
+    @State private var hotkeyTick = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
                     caption(L("Cửa sổ đang dùng", "Current window"))
@@ -628,12 +800,8 @@ struct WindowsView: View {
                 }
             }
         }
-        .onAppear {
-            front = NSWorkspace.shared.frontmostApplication
-        }
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)) { _ in
-            front = NSWorkspace.shared.frontmostApplication
-        }
+        // Không còn hàng trạng thái ở đầu thân: hai lưới tự canh giữa thay vì dính mép trái.
+        .frame(maxWidth: .infinity)
         .onReceive(NotificationCenter.default.publisher(for: .rinHotkeysChanged)) { _ in
             hotkeyTick += 1
         }
@@ -645,21 +813,6 @@ struct WindowsView: View {
             return title
         }
         return "\(title)  \(c.display)"
-    }
-
-    private func actionHelp(_ base: String, action: HotAction) -> String {
-        _ = hotkeyTick
-        guard HotkeyCenter.isEnabled(action), let c = HotkeyCenter.combo(action) else {
-            return base
-        }
-        return "\(base) (\(c.display))"
-    }
-
-    private var statusText: String {
-        if let s = m.toolStatus { return s }
-        guard perms.accessibilityTrusted else { return L("Cần quyền Trợ năng để chỉnh cửa sổ", "Needs Accessibility access to move windows") }
-        guard let f = front, f.processIdentifier != getpid() else { return L("Bấm vào app muốn chỉnh trước", "Click the app you want to adjust first") }
-        return L("Đang chỉnh: \(f.localizedName ?? "")", "Adjusting: \(f.localizedName ?? "")")
     }
 
     private func caption(_ s: String) -> some View {

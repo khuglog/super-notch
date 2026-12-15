@@ -51,17 +51,20 @@ enum ScreenshotRenderer {
             guard !ciRect.isNull, !ciRect.isEmpty else { continue }
 
             let filtered: CIImage?
-            if item.pixelate {
+            switch item.blurStyle {
+            case .pixelate:
                 let f = CIFilter(name: "CIPixellate")
                 f?.setValue(acc.clampedToExtent(), forKey: kCIInputImageKey)
                 f?.setValue(max(12.0, Double(item.lineWidth) * 3.5), forKey: kCIInputScaleKey)
                 f?.setValue(CIVector(x: ciRect.midX, y: ciRect.midY), forKey: kCIInputCenterKey)
                 filtered = f?.outputImage?.cropped(to: ciRect)
-            } else {
+            case .gaussian:
                 let f = CIFilter(name: "CIGaussianBlur")
                 f?.setValue(acc.clampedToExtent(), forKey: kCIInputImageKey)
                 f?.setValue(max(10.0, Double(item.lineWidth) * 2.8), forKey: kCIInputRadiusKey)
                 filtered = f?.outputImage?.cropped(to: ciRect)
+            case .blackout:
+                filtered = CIImage(color: CIColor(red: 0.06, green: 0.06, blue: 0.08, alpha: 1.0)).cropped(to: ciRect)
             }
             if let patch = filtered {
                 acc = patch.composited(over: acc)
@@ -453,6 +456,8 @@ final class ScreenshotEditorState: ObservableObject {
     @Published var filled: Bool = false
     @Published var fontSize: CGFloat = 30.0
     @Published var nextCounter: Int = 1
+    @Published var blurStyle: BlurStyle = .pixelate
+    @Published var isSmartRedacting = false
     @Published var beautify: BeautifyStyle = BeautifyStyle()
     @Published var showBeautifyPanel = false
     @Published var pendingCropRect: CGRect?
@@ -460,6 +465,8 @@ final class ScreenshotEditorState: ObservableObject {
     @Published var editingTextID: UUID?
     @Published var draftText: String = ""
     @Published var statusMessage: String?
+    /// Thông báo dài (kết quả Tự che) hiện nổi trên ảnh vì thanh dưới không đủ chỗ cho cả câu.
+    @Published var noticeMessage: String?
 
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
@@ -470,6 +477,7 @@ final class ScreenshotEditorState: ObservableObject {
     private var cachedBlurInputSignature: [AnnotationItem] = []
     private var cachedBlurredCG: CGImage?
     private var statusWork: DispatchWorkItem?
+    private var noticeWork: DispatchWorkItem?
 
     init(shot: CapturedScreenshot) {
         self.shot = shot
@@ -508,6 +516,59 @@ final class ScreenshotEditorState: ObservableObject {
         let h = CGFloat(baseCG.height)
         if !beautify.enabled { return CGSize(width: w, height: h) }
         return ScreenshotRenderer.beautifiedLayout(imgW: w, imgH: h, padPx: beautify.padding * imageScale, aspect: beautify.aspect).canvas
+    }
+
+    func runSmartRedact() {
+        guard !isSmartRedacting else { return }
+        isSmartRedacting = true
+        scanSmartRedact(on: baseCG, canRetry: true)
+    }
+
+    /// Quét `cg`; nếu ảnh nền bị đổi trong lúc quét (cắt/xoay/hoàn tác) thì toạ độ cũ không còn đúng → quét lại 1 lần trên ảnh mới.
+    private func scanSmartRedact(on cg: CGImage, canRetry: Bool) {
+        let lw = lineWidth * imageScale
+        Task.detached(priority: .userInitiated) {
+            do {
+                let hits = try SmartRedactService.detect(in: cg)
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    guard self.baseCG === cg else {
+                        if canRetry {
+                            self.scanSmartRedact(on: self.baseCG, canRetry: false)
+                        } else {
+                            self.isSmartRedacting = false
+                            self.flashNotice(L("Ảnh vừa thay đổi · hãy bấm quét lại", "The image just changed · tap to scan again"))
+                        }
+                        return
+                    }
+                    self.isSmartRedacting = false
+                    guard !hits.isEmpty else {
+                        self.flashNotice(L("Không tự tìm thấy thông tin nhạy cảm · hãy tự kiểm tra lại", "Nothing sensitive found automatically · please check yourself"))
+                        return
+                    }
+                    self.pushUndoSnapshot()
+                    for hit in hits {
+                        // Luôn che đen hẳn: làm mờ/ô vuông có thể bị khôi phục chữ
+                        var item = AnnotationItem(
+                            tool: .blur,
+                            start: CGPoint(x: hit.rect.minX, y: hit.rect.minY),
+                            end: CGPoint(x: hit.rect.maxX, y: hit.rect.maxY),
+                            color: self.color,
+                            lineWidth: lw,
+                            pixelate: false
+                        )
+                        item.blurStyle = .blackout
+                        self.annotations.append(item)
+                    }
+                    self.flashNotice(L("Đã che \(hits.count) chỗ · hãy kiểm tra lại trước khi gửi", "Hid \(hits.count) spots · check before you share"))
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.isSmartRedacting = false
+                    self?.flashNotice(L("Không quét được ảnh này · thử lại hoặc che thủ công", "Couldn't scan this image · try again or hide it by hand"))
+                }
+            }
+        }
     }
 
     func pushUndoSnapshot() {
@@ -686,6 +747,16 @@ final class ScreenshotEditorState: ObservableObject {
         let updated = syncEditedShot()
         PinnedScreenshotManager.shared.pin(updated)
         flashStatus(L("Đã ghim nổi trên màn hình", "Pinned on screen"))
+    }
+
+    func flashNotice(_ text: String) {
+        noticeMessage = text
+        noticeWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.noticeMessage = nil }
+        }
+        noticeWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: w)
     }
 
     func flashStatus(_ text: String) {
@@ -985,7 +1056,7 @@ private final class AnnotationCanvasNSView: NSView {
             needsDisplay = true
 
         default:
-            let item = AnnotationItem(
+            var item = AnnotationItem(
                 tool: state.selectedTool,
                 start: imgPt,
                 end: imgPt,
@@ -993,8 +1064,10 @@ private final class AnnotationCanvasNSView: NSView {
                 color: state.color,
                 lineWidth: state.lineWidth * state.imageScale,
                 filled: state.filled,
-                fontSize: state.fontSize * state.imageScale
+                fontSize: state.fontSize * state.imageScale,
+                pixelate: state.blurStyle == .pixelate
             )
+            item.blurStyle = state.blurStyle
             state.selectedAnnotationID = nil
             dragAction = .creating(item)
             needsDisplay = true
@@ -1098,6 +1171,23 @@ private struct ScreenshotEditorRootView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .bottom) {
+                    if let note = state.noticeMessage {
+                        Text(note)
+                            .font(.system(size: 12, weight: .semibold))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(Capsule().fill(.regularMaterial))
+                            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.14), lineWidth: 1))
+                            .padding(.bottom, 14)
+                            .transition(.opacity)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .animation(HoverAnim.micro, value: state.noticeMessage)
 
                 if state.showBeautifyPanel {
                     Divider()
@@ -1178,12 +1268,37 @@ private struct ScreenshotEditorRootView: View {
                             .font(.system(size: 11.5))
                     }
 
+                    if state.selectedTool == .blur {
+                        HStack(spacing: 3) {
+                            ForEach(BlurStyle.allCases) { style in
+                                Button(style.title) {
+                                    state.blurStyle = style
+                                }
+                                .buttonStyle(WindowChipStyle(selected: state.blurStyle == style))
+                            }
+                        }
+                    }
+
                     if state.selectedTool == .crop && state.pendingCropRect != nil {
                         Button(L("Áp dụng cắt", "Apply Crop")) { state.applyCrop() }
                             .glassButton(prominent: true)
                         Button(L("Huỷ", "Cancel")) { state.pendingCropRect = nil }
                             .glassButton()
                     }
+
+                    Divider().frame(height: 20)
+
+                    Button {
+                        state.runSmartRedact()
+                    } label: {
+                        Label(
+                            state.isSmartRedacting ? L("Đang quét…", "Scanning…") : L("Tự che thông tin", "Smart Redact"),
+                            systemImage: "shield.lefthalf.filled"
+                        )
+                    }
+                    .glassButton()
+                    .disabled(state.isSmartRedacting)
+                    .help(L("Tự tìm và che đen email, số điện thoại, số thẻ, số tài khoản, CCCD và mật khẩu/khoá. Hãy kiểm tra lại trước khi gửi", "Finds and blacks out emails, phone numbers, card and account numbers, ID numbers and passwords/keys. Check before you share"))
 
                     Divider().frame(height: 20)
 

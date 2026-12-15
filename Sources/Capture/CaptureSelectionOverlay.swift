@@ -16,11 +16,18 @@ private final class OverlayPanel: NSPanel {
     override var canBecomeMain: Bool { true }
 }
 
+enum SelectionOverlayPurpose {
+    case screenshot
+    case recording
+}
+
 @MainActor
 final class CaptureSelectionOverlay {
     private static var active: CaptureSelectionOverlay?
 
     fileprivate var isWindowMode: Bool
+    fileprivate let purpose: SelectionOverlayPurpose
+    fileprivate var actionMode: OverlayActionMode?
     fileprivate let frozenSnapshots: [CGDirectDisplayID: CGImage]?
     fileprivate let windows: [OverlayWindowCandidate]
     fileprivate var globalMouse: NSPoint = NSEvent.mouseLocation
@@ -32,6 +39,8 @@ final class CaptureSelectionOverlay {
 
     static func present(
         initialWindowMode: Bool,
+        purpose: SelectionOverlayPurpose = .screenshot,
+        initialActionMode: OverlayActionMode? = nil,
         frozenSnapshots: [CGDirectDisplayID: CGImage]?,
         windows: [OverlayWindowCandidate],
         completion: @escaping @MainActor (CaptureSelectionResult) -> Void
@@ -39,6 +48,8 @@ final class CaptureSelectionOverlay {
         active?.finish(.cancelled)
         let overlay = CaptureSelectionOverlay(
             initialWindowMode: initialWindowMode,
+            purpose: purpose,
+            initialActionMode: initialActionMode,
             frozenSnapshots: frozenSnapshots,
             windows: windows,
             completion: completion
@@ -49,11 +60,15 @@ final class CaptureSelectionOverlay {
 
     private init(
         initialWindowMode: Bool,
+        purpose: SelectionOverlayPurpose,
+        initialActionMode: OverlayActionMode?,
         frozenSnapshots: [CGDirectDisplayID: CGImage]?,
         windows: [OverlayWindowCandidate],
         completion: @escaping @MainActor (CaptureSelectionResult) -> Void
     ) {
         self.isWindowMode = initialWindowMode
+        self.purpose = purpose
+        self.actionMode = initialActionMode
         self.frozenSnapshots = frozenSnapshots
         self.windows = windows
         self.completion = completion
@@ -144,6 +159,32 @@ final class CaptureSelectionOverlay {
             updateCursor()
             redrawAll()
             return true
+        }
+        if let current = actionMode {
+            switch Int(e.keyCode) {
+            case kVK_Tab:
+                actionMode = current.next
+                redrawAll()
+                return true
+            case kVK_ANSI_1:
+                actionMode = .capture
+                redrawAll()
+                return true
+            case kVK_ANSI_2:
+                actionMode = .ocr
+                redrawAll()
+                return true
+            case kVK_ANSI_3:
+                actionMode = .translate
+                redrawAll()
+                return true
+            case kVK_ANSI_4:
+                actionMode = .annotate
+                redrawAll()
+                return true
+            default:
+                break
+            }
         }
         return false
     }
@@ -242,7 +283,7 @@ private final class SelectionCanvasView: NSView {
         if coord.isWindowMode {
             let pt = NSEvent.mouseLocation
             if let w = coord.hoveredWindow(at: pt) {
-                coord.finish(.window(windowID: w.id, frame: w.frame, scale: screen.backingScaleFactor))
+                coord.finish(.window(windowID: w.id, frame: w.frame, scale: screen.backingScaleFactor, actionOverride: coord.actionMode))
             }
             return
         }
@@ -276,7 +317,7 @@ private final class SelectionCanvasView: NSView {
             width: rect.width,
             height: rect.height
         )
-        coord.finish(.region(displayID: displayID, appKitRect: globalRect, scale: screen.backingScaleFactor))
+        coord.finish(.region(displayID: displayID, appKitRect: globalRect, scale: screen.backingScaleFactor, actionOverride: coord.actionMode))
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -339,14 +380,65 @@ private final class SelectionCanvasView: NSView {
                 ctx.strokePath()
                 ctx.restoreGState()
 
-                drawHintBar(
-                    L("Kéo để chọn vùng · Space: Chọn cửa sổ · Esc: Huỷ", "Drag to select area · Space: Window mode · Esc: Cancel"),
-                    atTopOf: bounds
-                )
+                let regionHint = coord.purpose == .recording
+                    ? L("Kéo chọn vùng để bắt đầu quay · Space: Chọn cửa sổ · Esc: Huỷ", "Drag to select recording area · Space: Window mode · Esc: Cancel")
+                    : L("Kéo để chọn vùng · Space: Chọn cửa sổ · Tab / 1-4: Đổi chế độ · Esc: Huỷ", "Drag to select area · Space: Window mode · Tab / 1-4: Mode · Esc: Cancel")
+                drawHintBar(regionHint, atTopOf: bounds)
             }
             if let cg = snapshot {
                 drawMagnifier(ctx: ctx, localPoint: localMouse, snapshot: cg)
             }
+            if let mode = coord.actionMode {
+                drawModeSwitcherBar(active: mode, in: bounds)
+            }
+        }
+    }
+
+    private func drawModeSwitcherBar(active: OverlayActionMode, in bounds: CGRect) {
+        let modes = OverlayActionMode.allCases
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
+        let labels = modes.map { "\($0.digit) \($0.title)" }
+        let itemPadX: CGFloat = 10
+        let itemGap: CGFloat = 4
+        let pillH: CGFloat = 26
+        let sizes = labels.map { ($0 as NSString).size(withAttributes: [.font: font]) }
+        let widths = sizes.map { ceil($0.width) + itemPadX * 2 }
+        let totalW = widths.reduce(0, +) + itemGap * CGFloat(max(0, modes.count - 1)) + 10
+        let containerH: CGFloat = pillH + 8
+        let containerRect = CGRect(
+            x: (bounds.midX - totalW / 2).rounded(),
+            y: bounds.height - 96,
+            width: totalW,
+            height: containerH
+        )
+
+        let bgPath = NSBezierPath(roundedRect: containerRect, xRadius: containerH / 2, yRadius: containerH / 2)
+        NSColor.black.withAlphaComponent(0.82).setFill()
+        bgPath.fill()
+        NSColor.white.withAlphaComponent(0.2).setStroke()
+        bgPath.lineWidth = 1
+        bgPath.stroke()
+
+        var x = containerRect.minX + 5
+        for (idx, mode) in modes.enumerated() {
+            let w = widths[idx]
+            let itemRect = CGRect(x: x, y: containerRect.minY + 4, width: w, height: pillH)
+            let isSel = mode == active
+            if isSel {
+                let selPath = NSBezierPath(roundedRect: itemRect, xRadius: pillH / 2, yRadius: pillH / 2)
+                NSColor.controlAccentColor.withAlphaComponent(0.92).setFill()
+                selPath.fill()
+            }
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: isSel ? NSColor.white : NSColor.white.withAlphaComponent(0.72)
+            ]
+            let sz = sizes[idx]
+            (labels[idx] as NSString).draw(
+                at: CGPoint(x: itemRect.midX - sz.width / 2, y: itemRect.midY - sz.height / 2),
+                withAttributes: attrs
+            )
+            x += w + itemGap
         }
     }
 
@@ -375,12 +467,22 @@ private final class SelectionCanvasView: NSView {
         }
         ctx.restoreGState()
 
+        let isRec = coord.purpose == .recording
+        let highlightColor = isRec ? NSColor.systemRed : NSColor.systemCyan
+
         if let localFrame, let w = hovered {
+            // QUAN TRỌNG: Luôn tô alpha > 0 bên trong vùng cửa sổ được chọn!
+            // Khi quay màn hình (frozenSnapshots == nil), nếu để alpha = 0 (trong suốt tuyệt đối),
+            // WindowServer sẽ cho chuột bấm xuyên qua lớp phủ xuống cửa sổ bên dưới và mouseDown không bao giờ chạy!
             ctx.saveGState()
-            let strokePath = CGPath(roundedRect: localFrame.insetBy(dx: 1, dy: 1), cornerWidth: 8, cornerHeight: 8, transform: nil)
+            let fillPath = CGPath(roundedRect: localFrame, cornerWidth: 8, cornerHeight: 8, transform: nil)
+            ctx.addPath(fillPath)
+            ctx.setFillColor(highlightColor.withAlphaComponent(0.06).cgColor)
+            ctx.fillPath()
+            let strokePath = CGPath(roundedRect: localFrame.insetBy(dx: 1.5, dy: 1.5), cornerWidth: 8, cornerHeight: 8, transform: nil)
             ctx.addPath(strokePath)
-            ctx.setStrokeColor(NSColor.systemCyan.cgColor)
-            ctx.setLineWidth(3)
+            ctx.setStrokeColor(highlightColor.cgColor)
+            ctx.setLineWidth(isRec ? 3.5 : 3.0)
             ctx.strokePath()
             ctx.restoreGState()
 
@@ -388,15 +490,28 @@ private final class SelectionCanvasView: NSView {
             let pxW = Int((w.frame.width * scale).rounded())
             let pxH = Int((w.frame.height * scale).rounded())
             let name = w.appName.isEmpty ? L("Cửa sổ", "Window") : w.appName
-            let label = w.title.isEmpty ? "\(name) · \(pxW)×\(pxH)" : "\(name) — \(w.title.prefix(32)) · \(pxW)×\(pxH)"
+            let titlePart = w.title.isEmpty ? name : "\(name) — \(w.title.prefix(32))"
+            let label = isRec
+                ? L("● Bấm để quay: \(titlePart) · \(pxW)×\(pxH)", "● Click to record: \(titlePart) · \(pxW)×\(pxH)")
+                : "\(titlePart) · \(pxW)×\(pxH)"
             drawCenteredPill(text: label, center: CGPoint(x: localFrame.midX, y: localFrame.midY))
         }
 
         if screen.frame.contains(coord.globalMouse) {
-            drawHintBar(
-                L("Bấm để chọn cửa sổ · Space: Khoanh vùng · Esc: Huỷ", "Click to capture window · Space: Region mode · Esc: Cancel"),
-                atTopOf: bounds
-            )
+            let winHint: String
+            if coord.windows.isEmpty {
+                winHint = isRec
+                    ? L("Không thấy cửa sổ nào đang mở · Bấm Space để khoanh vùng quay · Esc: Huỷ", "No open windows found · Press Space to record a region · Esc: Cancel")
+                    : L("Không thấy cửa sổ nào đang mở · Bấm Space để khoanh vùng · Esc: Huỷ", "No open windows found · Press Space for Region mode · Esc: Cancel")
+            } else if isRec {
+                winHint = L("Bấm vào cửa sổ đang sáng viền đỏ để bắt đầu quay · Space: Chọn vùng · Esc: Huỷ", "Click the red-highlighted window to start recording · Space: Region · Esc: Cancel")
+            } else {
+                winHint = L("Bấm để chọn cửa sổ · Space: Khoanh vùng · Tab / 1-4: Đổi chế độ · Esc: Huỷ", "Click window · Space: Region · Tab / 1-4: Mode · Esc: Cancel")
+            }
+            drawHintBar(winHint, atTopOf: bounds)
+            if let mode = coord.actionMode {
+                drawModeSwitcherBar(active: mode, in: bounds)
+            }
         }
     }
 

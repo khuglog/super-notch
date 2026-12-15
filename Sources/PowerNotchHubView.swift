@@ -45,38 +45,21 @@ enum NotchChartMode: String, CaseIterable, Identifiable {
     }
 }
 
-struct PowerSystemHubView: View {
-    @StateObject private var mon = SystemMonitor()
+/// Hàng nổi bật của Hệ thống: 3 mục con (Tổng quan / Thiết bị & App / Biểu đồ) và huy hiệu Giữ thức / Tiết kiệm pin.
+struct SystemHeaderAccessory: View {
     @ObservedObject private var power = PowerManager.shared
-    @ObservedObject private var settings = PowerSettings.shared
-    @ObservedObject private var smoothScroll = SmoothScrollSettings.shared
-    @ObservedObject private var smoothScrollManager = SmoothScrollManager.shared
-    @State private var subTab: SystemHubSubTab = .overview
-    @State private var timeframe: HistoryTimeframe = .twentyFourHours
-    @State private var chartMode: NotchChartMode = .level
+    @AppStorage("systemHubSubTab") private var subTabRaw = SystemHubSubTab.overview.rawValue
 
-    var body: some View {
-        VStack(spacing: 8) {
-            subTabBar
-            Group {
-                switch subTab {
-                case .overview: overviewContent
-                case .devices: devicesAndEnergyContent
-                case .history: historyContent
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .top)
-        }
-        .onAppear {
-            mon.start()
-            power.refreshEnergyConsumers()
-        }
-        .onDisappear { mon.stop() }
+    private var subTab: Binding<SystemHubSubTab> {
+        Binding(
+            get: { SystemHubSubTab(rawValue: subTabRaw) ?? .overview },
+            set: { subTabRaw = $0.rawValue }
+        )
     }
 
-    private var subTabBar: some View {
+    var body: some View {
         HStack(spacing: 6) {
-            NotchSubTabBar(items: SystemHubSubTab.allCases, selection: $subTab, tint: NotchPalette.accent)
+            NotchSubTabBar(items: SystemHubSubTab.allCases, selection: subTab, tint: NotchPalette.accent)
             Spacer(minLength: 0)
             if power.isKeepAwakeActive {
                 TimelineView(.periodic(from: .now, by: power.keepAwakeEndsAt != nil ? 1.0 : 3600.0)) { ctx in
@@ -103,6 +86,40 @@ struct PowerSystemHubView: View {
                 .background(Capsule().fill(NotchPalette.warning.opacity(0.18)))
             }
         }
+    }
+}
+
+struct PowerSystemHubView: View {
+    @StateObject private var mon = SystemMonitor()
+    @ObservedObject private var power = PowerManager.shared
+    @ObservedObject private var settings = PowerSettings.shared
+    @ObservedObject private var smoothScroll = SmoothScrollSettings.shared
+    @ObservedObject private var smoothScrollManager = SmoothScrollManager.shared
+    // Mục con dùng chung với hàng nổi bật (SystemHeaderAccessory) nên nằm ở UserDefaults.
+    @AppStorage("systemHubSubTab") private var subTabRaw = SystemHubSubTab.overview.rawValue
+    @State private var timeframe: HistoryTimeframe = .twentyFourHours
+    @State private var chartMode: NotchChartMode = .level
+
+    private var subTab: SystemHubSubTab {
+        SystemHubSubTab(rawValue: subTabRaw) ?? .overview
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Group {
+                switch subTab {
+                case .overview: overviewContent
+                case .devices: devicesAndEnergyContent
+                case .history: historyContent
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .top)
+        }
+        .onAppear {
+            mon.start()
+            power.refreshEnergyConsumers()
+        }
+        .onDisappear { mon.stop() }
     }
 
     // MARK: 1. Tổng quan (Live)

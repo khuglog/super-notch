@@ -91,6 +91,11 @@ final class FileCutMove {
         Diag.log("Cắt \(items.count) file từ Kệ để di chuyển")
     }
 
+    /// Trợ lý nổi vừa mượn bộ nhớ tạm rồi trả lại đúng nội dung cũ: file đang cắt vẫn còn hiệu lực.
+    func clipboardRestored(from old: Int, to new: Int) {
+        if cutChangeCount == old { cutChangeCount = new }
+    }
+
     // MARK: - Event tap
 
     private func installTap() {

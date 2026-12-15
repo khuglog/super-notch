@@ -3,39 +3,23 @@
 import AppKit
 import SwiftUI
 
-struct CleanerHubView: View {
+/// Hàng nổi bật của Dọn dẹp: 4 mục con, dung lượng trống (bỏ nếu hết chỗ), nút Chi tiết và quét lại.
+struct CleanerHeaderAccessory: View {
     @ObservedObject private var cleaner = CleanerManager.shared
-    @ObservedObject private var settings = CleanerSettings.shared
-    @ObservedObject private var perms = PermissionCenter.shared
-
     @AppStorage("cleanerHubSubTab") private var subTabRaw = CleanerSubTab.junk.rawValue
-    @State private var oldFilesOnly = false
 
     private var subTab: CleanerSubTab {
         CleanerSubTab(rawValue: subTabRaw) ?? .junk
     }
 
     var body: some View {
-        VStack(spacing: 7) {
-            subTabBar
-            Group {
-                switch subTab {
-                case .junk: junkContent
-                case .apps: appsContent
-                case .largeFiles: largeFilesContent
-                case .startup: startupContent
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .top)
-        }
-        .onAppear {
-            cleaner.scanAllIfNeeded()
+        ViewThatFits(in: .horizontal) {
+            row(showDisk: true)
+            row(showDisk: false)
         }
     }
 
-    // MARK: - Sub-Tab Bar
-
-    private var subTabBar: some View {
+    private func row(showDisk: Bool) -> some View {
         let tint = Tab.cleaner.tint
         let subTabBinding = Binding<CleanerSubTab>(
             get: { subTab },
@@ -46,7 +30,7 @@ struct CleanerHubView: View {
 
             Spacer(minLength: 4)
 
-            if let disk = cleaner.disk {
+            if showDisk, let disk = cleaner.disk {
                 HStack(spacing: 4) {
                     Image(systemName: "internaldrive.fill")
                         .font(.system(size: 9.5, weight: .semibold))
@@ -81,6 +65,36 @@ struct CleanerHubView: View {
             ) {
                 cleaner.scanAll()
             }
+        }
+    }
+}
+
+struct CleanerHubView: View {
+    @ObservedObject private var cleaner = CleanerManager.shared
+    @ObservedObject private var settings = CleanerSettings.shared
+    @ObservedObject private var perms = PermissionCenter.shared
+
+    @AppStorage("cleanerHubSubTab") private var subTabRaw = CleanerSubTab.junk.rawValue
+    @State private var oldFilesOnly = false
+
+    private var subTab: CleanerSubTab {
+        CleanerSubTab(rawValue: subTabRaw) ?? .junk
+    }
+
+    var body: some View {
+        VStack(spacing: 7) {
+            Group {
+                switch subTab {
+                case .junk: junkContent
+                case .apps: appsContent
+                case .largeFiles: largeFilesContent
+                case .startup: startupContent
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .top)
+        }
+        .onAppear {
+            cleaner.scanAllIfNeeded()
         }
     }
 

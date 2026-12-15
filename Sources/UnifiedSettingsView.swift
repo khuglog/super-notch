@@ -3,51 +3,160 @@ import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Các trang trong Cài đặt, xếp theo nhóm ở thanh bên (raw value cũ giữ nguyên; `tools` cũ nay là `shortcuts`).
 enum SettingsSection: String, CaseIterable, Identifiable {
+    // Chung
     case notch
     case menuBar
-    case battery
     case alerts
+    case shortcuts
+    case permissions
+    // Công cụ
+    case clipboard
+    case capture
+    case planner
+    case translate
+    case music
+    // Máy Mac
+    case battery
     case devices
     case mouse
-    case tools
+    case display
+    case cleaner
+    // Ứng dụng
     case app
 
     var id: String { rawValue }
 
-    var title: String {
+    /// Chỗ gọi cũ vẫn viết `.tools` (mở trang phím tắt): giữ làm tên khác của `.shortcuts`.
+    static var tools: SettingsSection { .shortcuts }
+
+    /// Đọc trang đã lưu / truyền vào dạng chữ; `tools` (bản cũ) đổi sang `shortcuts`.
+    static func resolve(_ raw: String?) -> SettingsSection? {
+        guard let raw else { return nil }
+        return raw == "tools" ? .shortcuts : SettingsSection(rawValue: raw)
+    }
+
+    var group: SettingsGroup {
         switch self {
-        case .notch: return L("Tai thỏ & Giao diện", "Notch & Appearance")
-        case .menuBar: return L("Thanh Menu Pin", "Menu Bar")
-        case .battery: return L("Pin & Sạc", "Battery & Charging")
-        case .alerts: return L("Thông báo & Cảnh báo", "Notifications & Alerts")
-        case .devices: return L("Thiết bị", "Devices")
-        case .mouse: return L("Chuột & Cuộn", "Mouse & Scrolling")
-        case .tools: return L("Tiện ích & Phím tắt", "Utilities & Shortcuts")
-        case .app: return L("Thông tin & Cập nhật", "About & Updates")
+        case .notch, .menuBar, .alerts, .shortcuts, .permissions: return .general
+        case .clipboard, .capture, .planner, .translate, .music: return .tools
+        case .battery, .devices, .mouse, .display, .cleaner: return .mac
+        case .app: return .app
         }
     }
+
+    var titleVI: String {
+        switch self {
+        case .notch: return "Tai thỏ & Giao diện"
+        case .menuBar: return "Thanh Menu"
+        case .alerts: return "Thông báo & Cảnh báo"
+        case .shortcuts: return "Phím tắt"
+        case .permissions: return "Quyền hệ thống"
+        case .clipboard: return "Bộ nhớ tạm & File"
+        case .capture: return "Chụp & Quay"
+        case .planner: return "Ghi chú, Lịch & Tập trung"
+        case .translate: return "Dịch & Tra cứu"
+        case .music: return "Nhạc"
+        case .battery: return "Pin & Sạc"
+        case .devices: return "Thiết bị"
+        case .mouse: return "Chuột & Cuộn"
+        case .display: return "Màn hình"
+        case .cleaner: return "Dọn dẹp"
+        case .app: return "Thông tin & Cập nhật"
+        }
+    }
+
+    var titleEN: String {
+        switch self {
+        case .notch: return "Notch & Appearance"
+        case .menuBar: return "Menu Bar"
+        case .alerts: return "Notifications & Alerts"
+        case .shortcuts: return "Shortcuts"
+        case .permissions: return "Permissions"
+        case .clipboard: return "Clipboard & Files"
+        case .capture: return "Capture"
+        case .planner: return "Notes, Calendar & Focus"
+        case .translate: return "Translate & Look up"
+        case .music: return "Music"
+        case .battery: return "Battery & Charging"
+        case .devices: return "Devices"
+        case .mouse: return "Mouse & Scrolling"
+        case .display: return "Displays"
+        case .cleaner: return "Cleaner"
+        case .app: return "About & Updates"
+        }
+    }
+
+    var title: String { L(titleVI, titleEN) }
 
     var symbol: String {
         switch self {
         case .notch: return "macbook"
         case .menuBar: return "menubar.rectangle"
-        case .battery: return "battery.100.bolt"
         case .alerts: return "bell.badge.fill"
+        case .shortcuts: return "keyboard"
+        case .permissions: return "lock.shield.fill"
+        case .clipboard: return "doc.on.clipboard.fill"
+        case .capture: return "camera.viewfinder"
+        case .planner: return "calendar.badge.clock"
+        case .translate: return "character.bubble.fill"
+        case .music: return "music.note"
+        case .battery: return "battery.100.bolt"
         case .devices: return "airpodspro"
         case .mouse: return "computermouse.fill"
-        case .tools: return "keyboard"
+        case .display: return "display"
+        case .cleaner: return "sparkles"
         case .app: return "info.circle.fill"
         }
     }
 
     var tint: Color { .accentColor }
+
+    /// Trang có tuỳ chọn cần quyền Trợ năng thì hiện thẻ nhắc cấp quyền ở đầu trang.
+    var showsAccessibilityBanner: Bool {
+        switch self {
+        case .notch, .alerts, .shortcuts, .clipboard, .capture, .translate, .display: return true
+        default: return false
+        }
+    }
+}
+
+/// Nhóm trang ở thanh bên.
+enum SettingsGroup: String, CaseIterable, Identifiable {
+    case general, tools, mac, app
+
+    var id: String { rawValue }
+
+    var title: String? {
+        switch self {
+        case .general: return L("Chung", "General")
+        case .tools: return L("Công cụ", "Tools")
+        case .mac: return L("Máy Mac", "This Mac")
+        case .app: return nil
+        }
+    }
+
+    var sections: [SettingsSection] { SettingsSection.allCases.filter { $0.group == self } }
+}
+
+/// Yêu cầu "mở trang rồi cuộn tới thẻ này": `token` đổi mỗi lần để cùng một thẻ vẫn kích hoạt lại.
+struct SettingsFocus: Equatable {
+    let card: SettingsCard
+    let token: UUID
 }
 
 @MainActor
 final class SettingsRouter: ObservableObject {
     static let shared = SettingsRouter()
     @Published var section: SettingsSection = .notch
+    @Published var focus: SettingsFocus?
+
+    /// Mở trang chứa thẻ; `SettingsView` tự cuộn tới thẻ và làm nổi nó một lúc.
+    func open(_ card: SettingsCard) {
+        section = card.page
+        focus = SettingsFocus(card: card, token: UUID())
+    }
 }
 
 struct SettingsView: View {
@@ -61,6 +170,17 @@ struct SettingsView: View {
     @ObservedObject private var displayManager = DisplayManager.shared
     @ObservedObject private var cleanerSettings = CleanerSettings.shared
     @ObservedObject private var handoff = HandoffCenter.shared
+    @ObservedObject private var menuBarHider = MenuBarHiderController.shared
+    @ObservedObject private var presentationMode = PresentationModeController.shared
+    @ObservedObject private var calendarStore = CalendarReminderStore.shared
+    @ObservedObject private var pomodoro = PomodoroEngine.shared
+    @ObservedObject private var eyeBreak = EyeBreakEngine.shared
+    @ObservedObject private var clipBoards = ClipBoardManager.shared
+    @ObservedObject private var selectionAssist = SelectionAssistController.shared
+    @ObservedObject private var exchangeRates = ExchangeRateStore.shared
+    @ObservedObject private var lyricsService = LyricsService.shared
+    @ObservedObject private var mediaExtras = MediaExtrasService.shared
+    @ObservedObject private var floatingPlayer = FloatingPlayerController.shared
 
     @State private var login = SMAppService.mainApp.status == .enabled
     @State private var languageChoice: AppLanguageChoice = {
@@ -74,6 +194,9 @@ struct SettingsView: View {
     // Super Notch AppStorage prefs
     @AppStorage("showMusic") private var showMusic = true
     @AppStorage("showTimer") private var showTimer = true
+    @AppStorage("showCalendarCompact") private var showCalendarCompact = true
+    @AppStorage("showCalendarNotifications") private var showCalendarNotifications = true
+    @AppStorage("showEyeBreakNotifications") private var showEyeBreakNotifications = true
     @AppStorage("showRecording") private var showRecording = true
     @AppStorage("showHeadphones") private var showHeadphones = true
     @AppStorage("showNetwork") private var showNetwork = true
@@ -113,9 +236,14 @@ struct SettingsView: View {
     @AppStorage("islandStyle") private var islandStyle = IslandStyle.pill.rawValue
     @AppStorage("islandSize") private var islandSize = IslandSize.medium.rawValue
     @AppStorage("hideInFullscreen") private var hideInFullscreen = true
+    @AppStorage("notchCaptureVisibility") private var notchCaptureVisibilityRaw = NotchCaptureVisibility.visible.rawValue
+    @AppStorage("hideFloatingFromScreenSharing") private var hideFloatingFromScreenSharing = false
+    @AppStorage("dragToNotchSnap") private var dragToNotchSnap = true
     @AppStorage("defaultTab") private var defaultTab = "last"
     @AppStorage("openMode") private var openMode = OpenMode.both.rawValue
     @AppStorage("clipLimit") private var clipLimit = 50
+    @AppStorage("clipboardDirectPaste") private var clipboardDirectPaste = true
+    @AppStorage("clipboardImageOCR") private var clipboardImageOCR = true
     @AppStorage("linkPreview") private var linkPreview = false
     @AppStorage("updateFrequency") private var updateFreqRaw = UpdateFrequency.daily.rawValue
     @AppStorage("updateMode") private var updateModeRaw = UpdateMode.ask.rawValue
@@ -126,22 +254,52 @@ struct SettingsView: View {
     @State private var showSingleWindowShortcuts = true
     @State private var showMultiWindowShortcuts = true
 
+    // Tìm kiếm trong Cài đặt
+    @State private var query: String
+    @State private var searchSelection = 0
+    @FocusState private var searchFocused: Bool
+    @State private var highlightedCard: SettingsCard?
+
+    init(initialQuery: String = "") {
+        _query = State(initialValue: initialQuery)
+    }
+
+    private var isSearching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
+
     var body: some View {
         HStack(spacing: 0) {
             sidebar
             Divider()
-            ScrollView(.vertical, showsIndicators: true) {
-                VStack(alignment: .leading, spacing: 14) {
-                    sectionHeader
-                    if !perms.accessibilityTrusted && (router.section == .notch || router.section == .alerts || router.section == .tools) {
-                        accessibilityBanner
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: true) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if isSearching {
+                            searchResultsView(proxy)
+                        } else {
+                            sectionHeader.id(Self.pageTopID)
+                            if !perms.accessibilityTrusted && router.section.showsAccessibilityBanner {
+                                accessibilityBanner
+                            }
+                            sectionContent
+                        }
                     }
-                    sectionContent
+                    .padding(.top, 24)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 22)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
-                .padding(.top, 24)
-                .padding(.horizontal, 20)
-                .padding(.bottom, 22)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
+                // Đổi trang là bắt đầu từ đầu trang, không giữ vị trí cuộn của trang trước.
+                .id(isSearching ? "search" : router.section.rawValue)
+                .onChange(of: router.focus) { _, request in
+                    if let request { jump(to: request.card, proxy: proxy) }
+                }
+                // Cửa sổ vừa mở lần đầu mà đã có yêu cầu tới thẻ (bánh răng trên tai thỏ) thì vẫn cuộn tới.
+                .onAppear {
+                    if let request = router.focus { jump(to: request.card, proxy: proxy) }
+                }
+                .onChange(of: query) { searchSelection = 0 }
+                // Mở trang khác từ ngoài (tai thỏ, Thanh Menu) thì bỏ ô tìm kiếm cũ để thấy ngay trang đó.
+                .onChange(of: router.section) { if isSearching { query = "" } }
             }
         }
         .frame(minWidth: 780, maxWidth: .infinity, minHeight: 540, maxHeight: .infinity)
@@ -156,8 +314,11 @@ struct SettingsView: View {
         }
         .onDisappear {
             perms.setInteractiveMonitoring(false)
+            highlightedCard = nil
         }
     }
+
+    private static let pageTopID = "settings.pageTop"
 
     // MARK: - Sidebar
 
@@ -176,34 +337,38 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 8)
             .padding(.top, 40)
-            .padding(.bottom, 10)
+            .padding(.bottom, 6)
 
-            ForEach(SettingsSection.allCases) { item in
-                let selected = router.section == item
-                Button {
-                    router.section = item
-                } label: {
-                    HStack(spacing: 9) {
-                        Image(systemName: item.symbol)
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(selected ? .white : .secondary)
-                            .frame(width: 22, height: 22)
-                            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(selected ? Color.accentColor : Color.primary.opacity(0.08)))
-                        Text(item.title)
-                            .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
+            searchField
+                .padding(.bottom, 4)
+
+            ScrollViewReader { sidebarProxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(SettingsGroup.allCases) { group in
+                        if let heading = group.title {
+                            Text(heading)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 10)
+                                .padding(.top, 9)
+                                .padding(.bottom, 2)
+                        } else {
+                            Color.clear.frame(height: 6)
+                        }
+                        ForEach(group.sections) { item in
+                            sidebarRow(item).id(item)
+                        }
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(selected ? Color.accentColor.opacity(0.18) : Color.clear))
-                    .contentShape(RoundedRectangle(cornerRadius: 9))
                 }
-                .buttonStyle(WindowRowButtonStyle(cornerRadius: 9))
+            }
+            // Trang đang chọn nằm dưới mép cuộn (cửa sổ thấp) thì cuộn thanh bên tới nó.
+            .onChange(of: router.section) { _, new in
+                withAnimation(HoverAnim.layout) { sidebarProxy.scrollTo(new) }
+            }
+            .onAppear { sidebarProxy.scrollTo(router.section) }
             }
 
-            Spacer(minLength: 0)
             Divider().padding(.vertical, 4)
 
             Button {
@@ -218,12 +383,236 @@ struct SettingsView: View {
             }
             .buttonStyle(WindowRowButtonStyle(cornerRadius: 9))
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .padding(.bottom, 12)
-        .frame(width: 224)
+        .frame(width: 228)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Color.primary.opacity(0.035))
         .ignoresSafeArea(.container, edges: .top)
+    }
+
+    private func sidebarRow(_ item: SettingsSection) -> some View {
+        let selected = router.section == item && !isSearching
+        return Button {
+            query = ""
+            router.section = item
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: item.symbol)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(selected ? .white : .secondary)
+                    .frame(width: 22, height: 22)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(selected ? Color.accentColor : Color.primary.opacity(0.08)))
+                Text(item.title)
+                    .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.9)
+                Spacer(minLength: 0)
+                if item == .permissions && hasMissingPermission {
+                    Circle()
+                        .fill(NotchPalette.warning)
+                        .frame(width: 7, height: 7)
+                        .help(L("Còn thiếu quyền cần cho một số tính năng", "A permission some features need is missing"))
+                }
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4.5)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(selected ? Color.accentColor.opacity(0.18) : Color.clear))
+            .contentShape(RoundedRectangle(cornerRadius: 9))
+        }
+        .buttonStyle(WindowRowButtonStyle(cornerRadius: 9))
+    }
+
+    /// Quyền cần mà đang thiếu: Trợ năng và Ghi màn hình luôn cần; Bluetooth / Micro / Camera / Lịch / Tự động hoá
+    /// chỉ tính khi người dùng đã từ chối rõ ràng (chưa hỏi thì chưa tính là thiếu).
+    private var hasMissingPermission: Bool {
+        if !perms.accessibilityTrusted || !perms.screenRecordingGranted { return true }
+        if perms.state(for: .bluetooth) == .denied || perms.state(for: .automation) == .denied { return true }
+        if recordingSettings.captureMicrophone && perms.state(for: .microphone) == .denied { return true }
+        if recordingSettings.showWebcam && perms.state(for: .camera) == .denied { return true }
+        if calendarStore.meetingAlertsEnabled && perms.state(for: .calendar) == .denied { return true }
+        return false
+    }
+
+    // MARK: - Tìm kiếm
+
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+            TextField(L("Tìm trong Cài đặt", "Search settings"), text: $query)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+                .focused($searchFocused)
+                .onSubmit { openSelectedResult() }
+                .onExitCommand { query = "" }
+                .onKeyPress(.downArrow) { moveSearchSelection(1); return .handled }
+                .onKeyPress(.upArrow) { moveSearchSelection(-1); return .handled }
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                }
+                .buttonStyle(WindowIconButtonStyle(size: 18, cornerRadius: 9))
+                .help(L("Xoá ô tìm kiếm (Esc)", "Clear search (Esc)"))
+            } else {
+                Text("⌘F")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.horizontal, 9)
+        .frame(height: 28)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(searchFocused ? 0.09 : 0.06)))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(searchFocused ? Color.accentColor.opacity(0.7) : Color.primary.opacity(0.1), lineWidth: searchFocused ? 1.5 : 1)
+        )
+        .animation(HoverAnim.micro, value: searchFocused)
+        .background {
+            // ⌘F đưa con trỏ vào ô tìm kiếm.
+            Button("") { searchFocused = true }
+                .keyboardShortcut("f", modifiers: .command)
+                .opacity(0)
+                .frame(width: 1, height: 1)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func moveSearchSelection(_ delta: Int) {
+        let count = min(searchResults.count, Self.maxSearchResults)
+        guard count > 0 else { return }
+        searchSelection = max(0, min(count - 1, searchSelection + delta))
+    }
+
+    private func openSelectedResult() {
+        let found = searchResults
+        guard !found.isEmpty else { return }
+        open(found[max(0, min(found.count - 1, searchSelection))])
+    }
+
+    private func open(_ entry: SettingsSearchEntry) {
+        query = ""
+        searchFocused = false
+        router.open(entry.card)
+    }
+
+    private static let maxSearchResults = 40
+
+    private var searchResults: [SettingsSearchEntry] { SettingsSearch.search(query) }
+
+    @ViewBuilder
+    private func searchResultsView(_ proxy: ScrollViewProxy) -> some View {
+        let found = Array(searchResults.prefix(Self.maxSearchResults))
+        HStack(spacing: 10) {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.primary.opacity(0.08))
+                .frame(width: 30, height: 30)
+                .overlay {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 14, weight: .semibold))
+                }
+            Text(L("Kết quả tìm kiếm", "Search results"))
+                .font(.system(size: 18, weight: .bold, design: .rounded))
+            Spacer()
+            if !found.isEmpty {
+                Text("\(found.count)")
+                    .font(.system(size: 12, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.bottom, 2)
+
+        if found.isEmpty {
+            VStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 26, weight: .light))
+                    .foregroundStyle(.tertiary)
+                Text(L("Không thấy mục nào khớp", "No matching setting"))
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Text(L("Thử gõ ngắn hơn, ví dụ \"sạc\", \"phím tắt\" hoặc \"màn hình\".", "Try something shorter, like \"charge\", \"shortcut\" or \"display\"."))
+                    .noteText()
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 40)
+        } else {
+            VStack(spacing: 0) {
+                ForEach(Array(found.enumerated()), id: \.element.id) { index, entry in
+                    searchResultRow(entry, selected: index == searchSelection)
+                        .id(entry.id)
+                    if index < found.count - 1 { Divider().padding(.leading, 46) }
+                }
+            }
+            .padding(4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .softCard(cornerRadius: 14)
+            .onChange(of: searchSelection) { _, newValue in
+                if newValue < found.count { proxy.scrollTo(found[newValue].id) }
+            }
+        }
+    }
+
+    private func searchResultRow(_ entry: SettingsSearchEntry, selected: Bool) -> some View {
+        Button {
+            open(entry)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: entry.page.symbol)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 26, height: 26)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.08)))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(entry.title)
+                        .font(.system(size: 13, weight: entry.isCard ? .semibold : .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(entry.isCard || entry.card.titleVI == entry.page.titleVI ? entry.page.title : "\(entry.page.title) › \(entry.card.title)")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(selected ? Color.accentColor.opacity(0.16) : Color.clear))
+            .contentShape(RoundedRectangle(cornerRadius: 9))
+        }
+        .buttonStyle(WindowRowButtonStyle(cornerRadius: 9))
+    }
+
+    /// Mở thẻ: cuộn tới và làm nổi thẻ một lúc để người dùng thấy ngay.
+    private func jump(to card: SettingsCard, proxy: ScrollViewProxy) {
+        // Thẻ chỉ hiện khi bật chỉ báo pin: nếu đang tắt thì dừng ở thẻ công tắc chính.
+        let target: SettingsCard = (!settings.showMenuBarBattery && [.menuBarStyle, .menuBarPreview, .menuBarPinned].contains(card)) ? .menuBarBattery : card
+        let isFirstOfPage = SettingsCard.cards(on: target.page).first == target
+        let request = router.focus
+        Task { @MainActor in
+            // Đã xử lý yêu cầu này: xoá để lần mở cửa sổ sau không cuộn lại.
+            if router.focus == request { router.focus = nil }
+            // Đợi trang mới dựng xong rồi mới cuộn.
+            try? await Task.sleep(nanoseconds: 90_000_000)
+            withAnimation(HoverAnim.layout) {
+                if isFirstOfPage { proxy.scrollTo(Self.pageTopID, anchor: .top) } else { proxy.scrollTo(target, anchor: .top) }
+            }
+            withAnimation(HoverAnim.micro) { highlightedCard = target }
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            if highlightedCard == target {
+                withAnimation(HoverAnim.micro) { highlightedCard = nil }
+            }
+        }
     }
 
     private var sectionHeader: some View {
@@ -250,11 +639,24 @@ struct SettingsView: View {
         switch router.section {
         case .notch: notchAndUISection
         case .menuBar: menuBarSection
-        case .battery: batterySection
         case .alerts: alertsSection
+        case .shortcuts: shortcutsSection
+        case .permissions: permissionsDashboardCard
+        case .clipboard: clipboardSection
+        case .capture:
+            captureSettingsCard
+            recordingSettingsCard
+        case .planner: calendarAndWellnessSettingsCard
+        case .translate: languageAndCurrencySettingsCard
+        case .music: musicAndLyricsSettingsCard
+        case .battery: batterySection
         case .devices: devicesSection
-        case .mouse: MouseScrollSettingsView()
-        case .tools: toolsAndShortcutsSection
+        case .mouse:
+            MouseScrollSettingsView()
+                .id(SettingsCard.mouse)
+                .overlay { highlightOverlay(.mouse) }
+        case .display: displaySettingsCard
+        case .cleaner: cleanerSettingsCard
         case .app: updatesAndAppSection
         }
     }
@@ -262,7 +664,7 @@ struct SettingsView: View {
     // MARK: Accessibility Helper
 
     private var accessibilityBanner: some View {
-        sectionCard(L("Quyền Trợ năng (⌘X/⌘V, Cửa sổ, Tự đóng cảnh báo pin macOS)", "Accessibility Access (⌘X/⌘V, Windows, Auto-dismiss macOS battery alerts)")) {
+        cardBody(title: L("Quyền Trợ năng (⌘X/⌘V, Cửa sổ, Tự đóng cảnh báo pin macOS)", "Accessibility Access (⌘X/⌘V, Windows, Auto-dismiss macOS battery alerts)")) {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).padding(.top, 2)
                 Text(perms.lastGrantHint ?? L("Đường dẫn: Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Trợ năng → bật Super Notch. Nếu đã có trong danh sách mà chưa chạy, hãy dùng Đặt lại & cấp lại.",
@@ -271,7 +673,7 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 10) {
+            WrapRow(spacing: 10) {
                 Button {
                     Access.grant(collapseNotch: false)
                 } label: {
@@ -301,7 +703,7 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var notchAndUISection: some View {
-        sectionCard(L("Giao diện & Hệ thống", "Appearance & General")) {
+        sectionCard(.appearance) {
             settingControlRow(L("Giao diện ứng dụng", "Appearance")) {
                 Picker("", selection: Binding(
                     get: { settings.appearanceOption },
@@ -313,7 +715,7 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 240)
+                .fixedSize()
             }
 
             Divider()
@@ -362,7 +764,7 @@ struct SettingsView: View {
                 }
         }
 
-        sectionCard(L("Cách mở tai thỏ", "How to open the notch")) {
+        sectionCard(.openMode) {
             Picker("", selection: $openMode) {
                 ForEach(OpenMode.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
             }
@@ -383,10 +785,20 @@ struct SettingsView: View {
             }
         }
 
-        sectionCard(L("Hiện ở hai bên tai thỏ", "Show beside the notch")) {
+        sectionCard(.besideNotch) {
             settingToggleRow(L("Nhạc / video đang phát", "Now playing"), isOn: $showMusic)
             Divider()
-            settingToggleRow(L("Hẹn giờ đang chạy", "Running timer"), isOn: $showTimer)
+            settingToggleRow(L("Hẹn giờ / Pomodoro đang chạy", "Running timer / Pomodoro"), isOn: $showTimer)
+                .onChange(of: showTimer) {
+                    AppDelegate.shared?.model.objectWillChange.send()
+                    AppDelegate.shared?.controller.syncPanelVisibility()
+                }
+            Divider()
+            settingToggleRow(L("Đếm ngược cuộc họp sắp tới (≤ 15 phút)", "Upcoming meeting countdown (≤ 15 min)"), isOn: $showCalendarCompact)
+                .onChange(of: showCalendarCompact) {
+                    AppDelegate.shared?.model.objectWillChange.send()
+                    AppDelegate.shared?.controller.syncPanelVisibility()
+                }
             Divider()
             settingToggleRow(L("App đang ghi âm (sóng âm)", "Apps recording audio"), isOn: $showRecording)
             Divider()
@@ -396,7 +808,7 @@ struct SettingsView: View {
             settingToggleRow(L("Tải xong tự thêm file vào Kệ file", "Add finished downloads to the Shelf"), isOn: $downloadsToShelf, disabled: !showDownloads)
         }
 
-        sectionCard(L("Nhiều màn hình, màn hình không tai thỏ & Toàn màn hình", "Displays & Full Screen")) {
+        sectionCard(.notchScreens) {
             settingToggleRow(L("Đi theo màn hình có chuột", "Follow display with pointer"), isOn: $followMouseScreen)
                 .onChange(of: followMouseScreen) { AppDelegate.shared?.controller.resetScreen() }
             Divider()
@@ -406,7 +818,7 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 240)
+                .fixedSize()
                 .onChange(of: islandStyle) { AppDelegate.shared?.controller.layout() }
             }
             Divider()
@@ -416,11 +828,11 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 240)
+                .fixedSize()
                 .onChange(of: islandSize) { AppDelegate.shared?.controller.layout() }
             }
-            Text(L("Áp dụng cho màn hình rời hoặc Mac không tai thỏ: Viên thuốc nổi (Dynamic Island) hoặc Liền mép trên (giống tai thỏ MacBook).",
-                   "For external displays or non-notch Macs: Floating pill (Dynamic Island) or Attached to top (virtual notch)."))
+            Text(L("Chỉ áp dụng cho màn hình rời hoặc Mac không có tai thỏ: Viên thuốc nổi (giống Dynamic Island trên iPhone) hoặc Liền mép trên (trông như tai thỏ MacBook).",
+                   "Only for external screens or Macs without a notch: Floating pill (like the iPhone's Dynamic Island) or Attached to top (looks like a MacBook notch)."))
                 .noteText()
             Divider()
             settingToggleRow(L("Hiện lúc rảnh", "Show when idle"), isOn: $showIdlePill)
@@ -429,22 +841,123 @@ struct SettingsView: View {
             settingToggleRow(L("Tự ẩn tai thỏ khi app toàn màn hình", "Hide notch in full screen apps"), isOn: $hideInFullscreen)
                 .onChange(of: hideInFullscreen) { AppDelegate.shared?.controller.layout() }
         }
+
+        sectionCard(.sharing) {
+            settingToggleRow(
+                L("Kéo cửa sổ lên tai thỏ để chia bố cục", "Drag windows to the notch to arrange them"),
+                subtitle: L("Kéo thanh tiêu đề cửa sổ bất kỳ lên vùng tai thỏ để thả vào các ô chia nửa / chia ba / toàn màn hình (cần quyền Trợ năng).",
+                            "Drag any window title bar up to the notch to drop into halves, thirds, or full screen (requires Accessibility)."),
+                isOn: $dragToNotchSnap
+            )
+            Divider()
+            settingControlRow(L("Ẩn tai thỏ khi quay / chụp", "Hide notch in capture")) {
+                Picker("", selection: $notchCaptureVisibilityRaw) {
+                    ForEach(NotchCaptureVisibility.allCases) { mode in
+                        Text(mode.title).tag(mode.rawValue)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 210)
+                .onChange(of: notchCaptureVisibilityRaw) {
+                    AppDelegate.shared?.controller.syncSharingType()
+                }
+            }
+            Divider()
+            settingToggleRow(
+                L("Ẩn Bảng lớn & Ảnh ghim khi chụp cửa sổ", "Hide Big Board & Pinned Shots from capture"),
+                isOn: $hideFloatingFromScreenSharing
+            )
+            .onChange(of: hideFloatingFromScreenSharing) {
+                AppDelegate.shared?.controller.syncSharingType()
+            }
+            Divider()
+            settingControlRow(
+                L("Chế độ Thuyết trình", "Presentation Mode"),
+                subtitle: L("Ẩn hoàn toàn tai thỏ, tắt thông báo và giữ máy thức khi bạn chia sẻ toàn màn hình trên Zoom / Meet. Từ macOS 15, phải ẩn hẳn cửa sổ thì nó mới không lọt vào hình chia sẻ.",
+                            "Hides the notch completely, silences alerts and keeps the Mac awake while you share your whole screen on Zoom / Meet. From macOS 15 the window has to be fully hidden, or it shows up in the shared picture.")
+            ) {
+                Button(presentationMode.isActive ? L("Đang bật — Tắt", "Active — Turn Off") : L("Bật ngay", "Turn On")) {
+                    if let m = AppDelegate.shared?.model {
+                        presentationMode.toggle(model: m)
+                    }
+                }
+                .glassButton(prominent: presentationMode.isActive)
+            }
+        }
     }
 
-    // MARK: 2. Thanh Menu Pin (Powerman Menu Bar Battery Indicator)
+    // MARK: 2. Thanh Menu (Ẩn icon & Chỉ báo pin)
 
     @ViewBuilder
     private var menuBarSection: some View {
-        sectionCard(L("Hiển thị pin trên Thanh Menu", "Menu Bar Battery Indicator")) {
+        sectionCard(.menuBarHider) {
+            settingToggleRow(
+                L("Bật dấu phân cách thu gọn icon thanh menu", "Enable menu bar collapse separator"),
+                subtitle: L("Thêm nút thu gọn và vạch phân cách | lên thanh menu. Giữ ⌘ kéo các icon ít dùng sang bên trái vạch | để ẩn gọn.",
+                            "Adds a toggle button and | divider to the menu bar. Hold ⌘ and drag icons to the left of | to collapse them."),
+                isOn: $menuBarHider.enabled
+            )
+            if menuBarHider.enabled {
+                if menuBarHider.orderWarning {
+                    Divider()
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(NotchPalette.warning)
+                        Text(L("Vạch phân cách | đang nằm bên phải nút thu gọn. Hãy giữ ⌘ và kéo vạch | sang bên trái nút thu gọn.",
+                               "The | divider is to the right of the toggle button. Hold ⌘ and drag | to the left of the toggle."))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Divider()
+                settingControlRow(L("Kiểu biểu tượng", "Toggle icon style")) {
+                    Picker("", selection: $menuBarHider.iconStyle) {
+                        ForEach(MenuBarHiderIconStyle.allCases) { style in
+                            Text(style.title).tag(style)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                Divider()
+                settingToggleRow(
+                    L("Rê chuột vào nút để tự bung icon ẩn", "Expand hidden icons on hover"),
+                    isOn: $menuBarHider.hoverToExpand
+                )
+                Divider()
+                settingToggleRow(
+                    L("Tự động thu gọn lại sau một lúc", "Auto-collapse after delay"),
+                    isOn: $menuBarHider.autoHideEnabled
+                )
+                if menuBarHider.autoHideEnabled {
+                    Divider()
+                    settingControlRow(L("Thời gian tự thu gọn", "Auto-collapse delay")) {
+                        Picker("", selection: $menuBarHider.autoHideSeconds) {
+                            Text(L("5 giây", "5 sec")).tag(5.0)
+                            Text(L("8 giây", "8 sec")).tag(8.0)
+                            Text(L("15 giây", "15 sec")).tag(15.0)
+                            Text(L("30 giây", "30 sec")).tag(30.0)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+                }
+            }
+        }
+
+        sectionCard(.menuBarBattery) {
             settingToggleRow(
                 L("Hiện chỉ báo pin trên thanh menu", "Show battery indicator in the menu bar"),
-                subtitle: L("Bấm vào biểu tượng pin để mở bảng điều khiển nhanh Pin, Keep Awake & Thiết bị.", "Click the battery item to open the live Power & Keep Awake popover."),
+                subtitle: L("Bấm vào biểu tượng pin để mở bảng nhanh: pin, Giữ máy thức và các thiết bị.", "Click the battery icon to open a quick panel with battery, Keep Awake and your devices."),
                 isOn: $settings.showMenuBarBattery
             )
         }
 
         if settings.showMenuBarBattery {
-            sectionCard(L("Kiểu & Chế độ hiển thị", "Icon Style & Display")) {
+            sectionCard(.menuBarStyle) {
                 ForEach(MenuBarIconStyle.allCases) { style in
                     let selected = settings.menuBarIconStyle == style
                     Button {
@@ -513,7 +1026,7 @@ struct SettingsView: View {
 
     private var menuBarPreviewCard: some View {
         let previewIsLightBar = (settings.menuBarColorMode == .black)
-        return sectionCard(L("Xem trước trên Thanh Menu", "Menu Bar Preview")) {
+        return sectionCard(.menuBarPreview) {
             ZStack {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(
@@ -574,7 +1087,7 @@ struct SettingsView: View {
         let pinned = settings.orderedPinnedDevices(from: power.bluetoothDevices)
         let availableToPin = power.bluetoothDevices.filter { !settings.preference(for: $0.id).isPinnedToMenuBar }
 
-        return sectionCard(L("Thiết bị ghim lên Thanh Menu", "Pinned Devices in Menu Bar")) {
+        return sectionCard(.menuBarPinned) {
             settingControlRow(
                 L("Hiện % pin thiết bị cạnh pin Mac", "Show device battery beside Mac battery"),
                 subtitle: L("Hỗ trợ AirPods, chuột, bàn phím, trackpad đang kết nối.", "Supports connected AirPods, mouse, keyboard & trackpad.")
@@ -635,10 +1148,12 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var batterySection: some View {
-        sectionCard(L("Giới hạn sạc phần cứng (macOS PowerUI)", "Hardware Charge Limit (macOS PowerUI)")) {
+        sectionCard(.chargeLimit) {
             if power.chargeLimitStatus.isSupported {
                 settingToggleRow(
                     L("Bật giới hạn mức sạc tối đa", "Enable charge limit"),
+                    subtitle: L("Mac ngừng sạc khi pin chạm mức bạn chọn, giúp pin chai chậm hơn khi cắm sạc lâu.",
+                                "Your Mac stops charging at the level you pick, so the battery wears more slowly when it stays plugged in."),
                     isOn: Binding(
                         get: { power.chargeLimitStatus.isEnabled },
                         set: { power.setChargeLimitEnabled($0) }
@@ -665,7 +1180,8 @@ struct SettingsView: View {
 
                 Divider()
 
-                settingControlRow(L("Kết thúc vượt giới hạn tạm thời", "End temporary 100% override")) {
+                settingControlRow(L("Khi nào quay lại mức giới hạn", "When to go back to the limit"),
+                    subtitle: L("Sau khi bạn chọn sạc đầy 100% một lần.", "After you choose to charge to 100% once.")) {
                     Picker("", selection: $settings.chargeLimitOverrideEndCondition) {
                         ForEach(ChargeLimitOverrideEndCondition.allCases) { cond in
                             Text(cond.title).tag(cond)
@@ -701,17 +1217,17 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
                 } else {
                     Text(L("Bật/tắt nhanh Sạc 100% lần này, Chế độ nguồn điện thấp và xem pin trực tiếp ở biểu tượng pin Thanh Menu hoặc Tai thỏ → Hệ thống.",
-                           "Quick toggles for 100% Top Up, Low Power Mode, and live battery status live in the Menu Bar battery popover and Notch → System."))
+                           "Charge to 100% once, switch Low Power Mode and see live battery status from the menu bar battery icon or Notch → System."))
                         .noteText()
                 }
             } else {
-                Text(L("Máy Mac hoặc phiên bản macOS hiện tại chưa hỗ trợ API giới hạn sạc của PowerUI. Bạn vẫn có thể đặt cảnh báo mức pin 80% / 100% ở mục Cảnh báo.",
-                       "This Mac or macOS version does not expose the PowerUI hardware charge limit API. You can still use custom 80% / 100% charge alerts in Alerts."))
+                Text(L("Máy Mac hoặc bản macOS này chưa hỗ trợ giới hạn mức sạc. Bạn vẫn có thể đặt cảnh báo khi pin đạt 80% / 100% ở trang Thông báo & Cảnh báo.",
+                       "This Mac or macOS version does not support a charge limit. You can still set an alert for when the battery reaches 80% / 100% on the Notifications & Alerts page."))
                     .noteText()
             }
         }
 
-        sectionCard(L("Tùy chọn nguồn & hiển thị", "Power & Display Preferences")) {
+        sectionCard(.powerPrefs) {
             settingToggleRow(L("Khôi phục độ sáng màn hình khi tắt Nguồn điện thấp", "Restore display brightness when disabling Low Power Mode"), isOn: $settings.restoreBrightnessOnLowPowerDisable)
             Divider()
             settingToggleRow(L("Hiển thị nhiệt độ theo độ °F (Fahrenheit)", "Show temperature in Fahrenheit (°F)"), isOn: $settings.useFahrenheit)
@@ -734,7 +1250,7 @@ struct SettingsView: View {
             }
         }
 
-        sectionCard(L("Bảo vệ an toàn · Giữ máy thức (Keep Awake)", "Keep Awake Preferences")) {
+        sectionCard(.keepAwake) {
             let presets: [Int] = [15, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 0]
             settingControlRow(L("Thời lượng mặc định", "Default duration"), subtitle: L("Áp dụng khi bấm Bắt đầu ở Tai thỏ hoặc Thanh Menu.", "Used when starting Keep Awake from the Notch or Menu Bar.")) {
                 Picker("", selection: Binding(
@@ -764,8 +1280,8 @@ struct SettingsView: View {
                 .onChange(of: settings.keepAwakeAllowScreenSaver) {
                     power.restartKeepAwakeAssertionIfActive()
                 }
-            Text(L("Bật/tắt nhanh Giữ máy thức ở tab Hẹn giờ trên Tai thỏ hoặc biểu tượng pin trên Thanh Menu.",
-                   "Start or stop Keep Awake quickly from Notch → Timer or the Menu Bar battery icon."))
+            Text(L("Bật/tắt nhanh Giữ máy thức ở mục \(Tab.timer.title) trên Tai thỏ hoặc biểu tượng pin trên Thanh Menu.",
+                   "Start or stop Keep Awake quickly from Notch → \(Tab.timer.title) or the Menu Bar battery icon."))
                 .noteText()
         }
     }
@@ -774,7 +1290,7 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var alertsSection: some View {
-        sectionCard(L("Hiển thị & Thời gian thông báo trên Tai thỏ", "Notch Notification Behavior & Timing")) {
+        sectionCard(.alertBehavior) {
             settingToggleRow(
                 L("Bật thông báo trên Tai thỏ", "Enable Notch notifications"),
                 subtitle: L("Tắt tuỳ chọn này sẽ tạm ẩn toàn bộ banner thông báo thả xuống từ Tai thỏ.",
@@ -813,8 +1329,8 @@ struct SettingsView: View {
 
             settingToggleRow(
                 L("Giữ thông báo cần thao tác cho đến khi bấm hoặc đóng", "Keep actionable notifications until clicked or dismissed"),
-                subtitle: L("Ảnh vừa chụp, video vừa quay, tệp thừa sau khi xoá app, Handoff, nhắc cấp quyền và bản cập nhật mới.",
-                          "Screenshots, recordings, app leftovers, Handoff activity, permission prompts, and app updates."),
+                subtitle: L("Ảnh vừa chụp, video vừa quay, tệp thừa sau khi xoá app, việc đang làm dở trên iPhone / iPad, nhắc cấp quyền và bản cập nhật mới.",
+                          "Screenshots, recordings, app leftovers, what you were doing on your iPhone / iPad, permission prompts, and app updates."),
                 isOn: $keepActionableNotifications,
                 disabled: !notchNotificationsEnabled
             )
@@ -859,7 +1375,7 @@ struct SettingsView: View {
 
             Divider()
 
-            HStack(spacing: 8) {
+            WrapRow(spacing: 8) {
                 Button {
                     AppDelegate.shared?.model.showTransient(
                         .message(
@@ -895,12 +1411,10 @@ struct SettingsView: View {
                     Label(L("Thử Copy", "Test Copy"), systemImage: "doc.on.clipboard.fill")
                 }
                 .glassButton()
-
-                Spacer(minLength: 0)
             }
         }
 
-        sectionCard(L("Bật / Tắt & Kiểu hiển thị từng loại thông báo", "Notification Categories & Display Style")) {
+        sectionCard(.alertCategories) {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L("Kiểu hiển thị nhanh", "Quick display preset"))
@@ -967,14 +1481,14 @@ struct SettingsView: View {
             )
             Divider()
             notificationCategoryRow(
-                L("Thanh độ sáng / loa màn hình rời (OSD)", "External display brightness / volume OSD"),
+                L("Thanh độ sáng / âm lượng khi chỉnh màn hình rời", "Brightness / volume bar when adjusting an external display"),
                 isOn: $showDisplayOSDNotifications,
                 compactStyle: $compactNotifDisplayOSD,
                 disabled: !notchNotificationsEnabled
             )
             Divider()
             notificationCategoryRow(
-                L("Lấy mã màu (Color Picker)", "Color Picker code copied"),
+                L("Đã lấy mã màu", "Color code copied"),
                 isOn: $showColorNotifications,
                 compactStyle: $compactNotifColor,
                 disabled: !notchNotificationsEnabled
@@ -988,22 +1502,22 @@ struct SettingsView: View {
             )
             Divider()
             notificationCategoryRow(
-                L("Thông báo Handoff trên Tai thỏ", "Handoff notifications on Notch"),
+                L("Thông báo từ iPhone / iPad (Handoff)", "Notifications from iPhone / iPad (Handoff)"),
                 isOn: $handoffNotifications,
                 compactStyle: $compactNotifHandoff,
                 disabled: !notchNotificationsEnabled
             )
             Divider()
-            settingToggleRow(L("Handoff & Bộ nhớ tạm chung (copy từ iPhone / iPad)", "Handoff & Universal Clipboard (copy from iPhone / iPad)"), isOn: $handoffClipboard, disabled: !notchNotificationsEnabled)
+            settingToggleRow(L("Báo khi bạn copy trên iPhone / iPad (Bộ nhớ tạm chung)", "Alert when you copy on iPhone / iPad (Universal Clipboard)"), isOn: $handoffClipboard, disabled: !notchNotificationsEnabled)
             Divider()
             settingToggleRow(
-                L("Thiết bị Continuity (Camera iPhone, Sidecar, Phản chiếu)", "Continuity devices (iPhone Camera, Sidecar, Mirroring)"),
+                L("iPhone / iPad làm camera, màn hình phụ hoặc phản chiếu", "iPhone / iPad used as a camera, second display or mirror"),
                 isOn: $handoffDeviceAlerts,
                 disabled: !notchNotificationsEnabled || !handoffNotifications
             )
             Divider()
             settingToggleRow(
-                L("Ứng dụng Handoff đang mở trên iPhone / iPad (cần Trợ năng)", "Active Handoff app on iPhone / iPad (needs Accessibility)"),
+                L("App đang mở dở trên iPhone / iPad để làm tiếp trên Mac (cần Trợ năng)", "App open on your iPhone / iPad that you can continue on this Mac (needs Accessibility)"),
                 isOn: $handoffAppActivity,
                 disabled: !notchNotificationsEnabled || !handoffNotifications
             )
@@ -1018,11 +1532,15 @@ struct SettingsView: View {
             )
             Divider()
             notificationCategoryRow(
-                L("Tiện ích khác (Tải về, Copy liên tục, Di chuyển file, Dọn dẹp)", "Utilities (Downloads, Paste Stack, File Move, Cleaner)"),
+                L("Tiện ích khác (Tải về, Copy liên tục, Di chuyển file, Dọn dẹp)", "Other tools (Downloads, Paste Stack, moving files, Cleaner)"),
                 isOn: $showUtilityNotifications,
                 compactStyle: $compactNotifUtility,
                 disabled: !notchNotificationsEnabled
             )
+            Divider()
+            settingToggleRow(L("Nhắc cuộc họp sắp bắt đầu", "Upcoming meeting alerts"), isOn: $showCalendarNotifications, disabled: !notchNotificationsEnabled)
+            Divider()
+            settingToggleRow(L("Nhắc nghỉ mắt 20-20-20", "Eye break 20-20-20 alerts"), isOn: $showEyeBreakNotifications, disabled: !notchNotificationsEnabled)
             Divider()
             settingToggleRow(L("Bản cập nhật phần mềm mới", "New software update available"), isOn: $showUpdateNotifications, disabled: !notchNotificationsEnabled)
             Divider()
@@ -1033,7 +1551,7 @@ struct SettingsView: View {
             settingToggleRow(L("Nhắc cấp quyền hệ thống khi thiếu", "Missing system permission prompts"), isOn: $showPermissionNotifications, disabled: !notchNotificationsEnabled)
         }
 
-        sectionCard(L("Cảnh báo Pin & Nguồn (hiển thị trên Tai thỏ)", "Battery & Power Alerts (Notch Banner)")) {
+        sectionCard(.batteryAlerts) {
             settingToggleRow(L("Bật hệ thống cảnh báo pin & nguồn", "Enable battery & power alerts"), isOn: $settings.alertsEnabled)
             Divider()
             settingControlRow(L("Cường độ viền sáng cạnh màn hình", "Screen border glow intensity")) {
@@ -1042,7 +1560,7 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 220)
+                .fixedSize()
             }
             Divider()
             settingToggleRow(L("Cảnh báo khi thiết bị Bluetooth sắp hết pin", "Alert when Bluetooth accessory battery is low"), isOn: $settings.showBluetoothAlertNotifications)
@@ -1057,16 +1575,16 @@ struct SettingsView: View {
             )
         }
 
-        sectionCard(L("Cắm sạc & Rút sạc", "Plugged In & Unplugged")) {
+        sectionCard(.powerSource) {
             powerSourceRow(title: L("Khi cắm sạc", "When charger plugged in"), config: $settings.pluggedInAlertConfig)
             Divider()
             powerSourceRow(title: L("Khi rút sạc", "When charger unplugged"), config: $settings.unpluggedAlertConfig)
         }
 
-        sectionCard(L("Quy tắc cảnh báo mức Pin (%)", "Battery Level Alert Rules")) {
+        sectionCard(.alertRules) {
             ForEach($settings.alertRules) { $rule in
                 VStack(alignment: .leading, spacing: 10) {
-                    // Row 1: Enable + Name + Kind + Threshold + Test + Delete
+                    // Row 1: Enable + Name + Kind + Threshold
                     HStack(spacing: 8) {
                         Toggle("", isOn: $rule.isEnabled)
                             .labelsHidden()
@@ -1075,24 +1593,17 @@ struct SettingsView: View {
 
                         TextField(L("Tên quy tắc", "Rule name"), text: $rule.name)
                             .textFieldStyle(.roundedBorder)
-                            .frame(minWidth: 115, maxWidth: 165)
+                            .frame(minWidth: 100)
 
                         Picker("", selection: $rule.kind) {
                             ForEach(AlertKind.allCases) { k in Text(k.title).tag(k) }
                         }
                         .labelsHidden()
-                        .frame(width: 138)
+                        .frame(width: 144)
 
                         Stepper("\(rule.threshold)%", value: $rule.threshold, in: 5...100, step: 5)
                             .monospacedDigit()
                             .fixedSize()
-
-                        Spacer(minLength: 4)
-
-                        Button(L("Thử", "Test")) {
-                            power.testAlertRule(rule)
-                        }
-                        .glassButton()
 
                         Button(role: .destructive) {
                             let id = rule.id
@@ -1105,9 +1616,9 @@ struct SettingsView: View {
                     }
 
                     // Row 2: Color presets + Sound picker + Sound preview
-                    HStack(spacing: 10) {
-                        Text(L("Màu:", "Color:")).font(.system(size: 11.5)).foregroundStyle(.secondary)
-                        HStack(spacing: 5) {
+                    HStack(spacing: 8) {
+                        Text(L("Màu:", "Color:")).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                        HStack(spacing: 4) {
                             ForEach(AlertColorPreset.allCases) { preset in
                                 Button {
                                     rule.colorPreset = preset
@@ -1123,12 +1634,12 @@ struct SettingsView: View {
 
                         Spacer()
 
-                        Text(L("Âm thanh:", "Sound:")).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                        Text(L("Âm thanh:", "Sound:")).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1).fixedSize()
                         Picker("", selection: $rule.sound) {
                             ForEach(AlertSoundOption.allCases) { s in Text(s.title).tag(s) }
                         }
                         .labelsHidden()
-                        .frame(width: 165)
+                        .frame(width: 150)
 
                         Button {
                             power.previewSound(rule.sound)
@@ -1140,11 +1651,16 @@ struct SettingsView: View {
                     }
 
                     // Row 3: 3 cleanly spaced behavior checkboxes
-                    HStack(spacing: 18) {
+                    HStack(spacing: 12) {
                         Toggle(L("Banner Tai thỏ", "Notch Banner"), isOn: $rule.showNotchAlert).toggleStyle(.checkbox)
-                        Toggle(L("Viền sáng màn hình", "Edge Glow"), isOn: $rule.showScreenGlow).toggleStyle(.checkbox)
-                        Toggle(L("Giữ tới khi đóng", "Persistent"), isOn: $rule.isPersistent).toggleStyle(.checkbox)
-                        Spacer()
+                        Toggle(L("Viền sáng màn hình", "Screen glow"), isOn: $rule.showScreenGlow).toggleStyle(.checkbox)
+                        Toggle(L("Giữ tới khi đóng", "Stay until closed"), isOn: $rule.isPersistent).toggleStyle(.checkbox).lineLimit(1).fixedSize()
+                        Spacer(minLength: 4)
+
+                        Button(L("Thử", "Test")) {
+                            power.testAlertRule(rule)
+                        }
+                        .glassButton()
                     }
                     .font(.system(size: 12))
                 }
@@ -1204,9 +1720,9 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var devicesSection: some View {
-        sectionCard(L("Thiết bị Bluetooth & Phụ kiện", "Bluetooth Devices & Accessories")) {
+        sectionCard(.bluetoothDevices) {
             settingToggleRow(
-                L("Hiện thiết bị Bluetooth trong Popover Thanh Menu", "Show Bluetooth devices in Menu Bar Popover"),
+                L("Hiện thiết bị Bluetooth trong bảng pin ở Thanh Menu", "Show Bluetooth devices in the menu bar battery panel"),
                 isOn: $settings.showBluetoothInPopover
             )
             Divider()
@@ -1294,10 +1810,10 @@ struct SettingsView: View {
             }
         }
 
-        sectionCard(L("Thiết bị Handoff & Continuity (iCloud)", "Handoff & Continuity Devices (iCloud)")) {
+        sectionCard(.continuity) {
             HStack(spacing: 8) {
-                Text(L("Tự nhận iPhone / iPad cùng tài khoản iCloud khi copy (Universal Clipboard), dùng Camera Continuity, Sidecar hoặc Phản chiếu iPhone.",
-                       "Detects iPhone / iPad on the same iCloud account for Universal Clipboard, Continuity Camera, Sidecar, and iPhone Mirroring."))
+                Text(L("Tự nhận iPhone / iPad dùng chung tài khoản iCloud khi bạn copy bên đó, hoặc khi dùng iPhone làm camera, iPad làm màn hình phụ, hay phản chiếu iPhone.",
+                       "Detects an iPhone / iPad on the same iCloud account when you copy there, or when you use an iPhone as a camera, an iPad as a second display, or mirror an iPhone."))
                     .noteText()
                 Spacer(minLength: 8)
                 Button {
@@ -1316,11 +1832,11 @@ struct SettingsView: View {
 
             if handoff.nearbyDevices.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(L("Chưa phát hiện thiết bị Continuity Camera / Sidecar đang hoạt động.", "No active Continuity Camera / Sidecar devices detected right now."))
+                    Text(L("Chưa thấy iPhone / iPad nào đang làm camera hoặc màn hình phụ.", "No iPhone / iPad is acting as a camera or second display right now."))
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(.secondary)
-                    Text(L("Universal Clipboard (copy từ iPhone / iPad) vẫn tự động hoạt động miễn hai máy dùng chung iCloud, bật Wi-Fi và Bluetooth.",
-                           "Universal Clipboard (copy from iPhone / iPad) still works automatically whenever devices share the same iCloud account with Wi-Fi and Bluetooth on."))
+                    Text(L("Copy trên iPhone / iPad rồi dán trên Mac vẫn tự hoạt động, miễn hai máy dùng chung iCloud và bật Wi-Fi, Bluetooth.",
+                           "Copying on your iPhone / iPad and pasting on this Mac still works on its own, as long as both share the same iCloud account and have Wi-Fi and Bluetooth on."))
                         .noteText()
                 }
                 .padding(.vertical, 8)
@@ -1345,7 +1861,7 @@ struct SettingsView: View {
                             HStack(spacing: 6) {
                                 if dev.hasCamera { handoffBadge(L("Camera", "Camera"), active: dev.isCameraInUse) }
                                 if dev.hasMicrophone { handoffBadge(L("Micro", "Mic"), active: false) }
-                                if dev.isSidecar { handoffBadge("Sidecar", active: true) }
+                                if dev.isSidecar { handoffBadge(L("Màn hình phụ", "Second display"), active: true) }
                                 if dev.isWired { handoffBadge(L("Có dây", "Wired"), active: false) }
                             }
                         }
@@ -1378,12 +1894,31 @@ struct SettingsView: View {
             .foregroundStyle(active ? HandoffCenter.accentColor : .secondary)
     }
 
-    // MARK: 7. Công cụ & Phím tắt
+    // MARK: 7. Bộ nhớ tạm & File
 
     @ViewBuilder
-    private var toolsAndShortcutsSection: some View {
-        sectionCard(L("Bộ nhớ tạm", "Clipboard")) {
-            settingToggleRow(L("Nhấn ⌃ hai lần để bật / tắt Copy liên tục", "Press ⌃ twice to toggle Paste Stack"), isOn: $stackDoubleControl)
+    private var clipboardSection: some View {
+        sectionCard(.clipboard) {
+            settingToggleRow(
+                L("Dán thẳng vào app khi bấm một mục", "Paste straight into the app when you click an item"),
+                subtitle: L("Bấm thẻ trên Tai thỏ hoặc nhấn Return ở bảng nổi sẽ dán thẳng vào app đang dùng (cần quyền Trợ năng; nếu chưa cấp sẽ chỉ sao chép).",
+                            "Clicking a clip or pressing Return in the floating panel pastes straight into your active app (requires Accessibility; falls back to copy)."),
+                isOn: $clipboardDirectPaste
+            )
+            Divider()
+            settingToggleRow(
+                L("Tự đọc chữ trong ảnh đã copy", "Read the text inside copied images"),
+                subtitle: L("Cho phép tìm kiếm theo chữ nằm bên trong ảnh chụp màn hình trong Bộ nhớ tạm.",
+                            "Lets you search for text inside copied screenshots directly from Clipboard search."),
+                isOn: $clipboardImageOCR
+            )
+            Divider()
+            settingToggleRow(
+                L("Nhấn ⌃ hai lần để bật / tắt Copy liên tục", "Press ⌃ twice to turn Paste Stack on / off"),
+                subtitle: L("Copy liên tục cho bạn copy nhiều thứ liền nhau rồi dán lần lượt, đúng thứ tự đã copy.",
+                            "Paste Stack lets you copy several things in a row, then paste them one by one in the same order."),
+                isOn: $stackDoubleControl
+            )
                 .onChange(of: stackDoubleControl) { PasteStack.shared.refresh() }
             Divider()
             settingControlRow(L("Giữ lại", "Keep")) {
@@ -1399,6 +1934,50 @@ struct SettingsView: View {
             }
             Divider()
             settingToggleRow(L("Xem trước tên trang của liên kết", "Show link titles"), isOn: $linkPreview)
+            Divider()
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(L("Các bảng ghim", "Pin boards"))
+                    Spacer()
+                    Button(L("Tạo bảng…", "New Board…")) {
+                        if let name = Prompt.text(
+                            title: L("Tạo bảng ghim mới", "Create Pin Board"),
+                            message: L("Đặt tên cho bảng ghim mới.", "Name your new pin board."),
+                            value: "",
+                            ok: L("Tạo", "Create")
+                        ) {
+                            clipBoards.addBoard(name: name)
+                        }
+                    }
+                    .glassButton()
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(clipBoards.boards) { board in
+                            HStack(spacing: 5) {
+                                Image(systemName: board.symbol).font(.system(size: 10.5))
+                                Text(board.name).font(.system(size: 11.5, weight: .semibold))
+                                if board.id != ClipBoard.defaultID {
+                                    Button {
+                                        if let m = AppDelegate.shared?.model {
+                                            clipBoards.deleteBoard(id: board.id, model: m)
+                                        }
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 8.5, weight: .bold))
+                                    }
+                                    .buttonStyle(WindowIconButtonStyle(size: 16, cornerRadius: 4, destructive: true))
+                                    .help(L("Xoá bảng (mục bên trong chuyển về Ghim)", "Delete board (items move back to Pinned)"))
+                                }
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(Color.primary.opacity(0.07)))
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
             Divider()
 
             VStack(alignment: .leading, spacing: 8) {
@@ -1440,7 +2019,7 @@ struct SettingsView: View {
             }
         }
 
-        sectionCard(L("Di chuyển file (⌘X → ⌘V)", "Move files (⌘X → ⌘V)")) {
+        sectionCard(.moveFiles) {
             settingToggleRow(
                 L("Bật ⌘X rồi ⌘V để di chuyển file trong Finder", "Use ⌘X then ⌘V to move files in Finder"),
                 subtitle: L("Chọn file trong Finder rồi bấm ⌘X để cắt, sang thư mục khác bấm ⌘V để di chuyển.", "Select files in Finder, press ⌘X to cut, then ⌘V in another folder to move."),
@@ -1449,15 +2028,13 @@ struct SettingsView: View {
             .onChange(of: finderCutMove) { FileCutMove.shared.refresh() }
         }
 
-        captureSettingsCard
+    }
 
-        recordingSettingsCard
+    // MARK: Phím tắt
 
-        displaySettingsCard
-
-        cleanerSettingsCard
-
-        sectionCard(L("Phím tắt chung & Chụp / Quay", "General & Capture Shortcuts")) {
+    @ViewBuilder
+    private var shortcutsSection: some View {
+        sectionCard(.shortcutsGeneral) {
             ForEach(HotAction.generalActions) { a in
                 HStack(alignment: .center) {
                     Text(a.title).font(.system(size: 13))
@@ -1470,7 +2047,7 @@ struct SettingsView: View {
                 .noteText()
         }
 
-        sectionCard(L("Phím tắt sắp xếp cửa sổ", "Window Management Shortcuts")) {
+        sectionCard(.shortcutsWindows) {
             HStack(spacing: 10) {
                 Toggle(isOn: $windowHotkeysEnabled) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -1535,13 +2112,11 @@ struct SettingsView: View {
                     .monospacedDigit()
             }
         }
-
-        permissionsDashboardCard
     }
 
     @ViewBuilder
     private var captureSettingsCard: some View {
-        sectionCard(L("Chụp màn hình", "Screenshot Capture")) {
+        sectionCard(.screenshots) {
             settingToggleRow(
                 L("Đồng bộ với Chụp màn hình hệ thống (⌘⇧3 / ⌘⇧4 / ⌘⇧5)", "Sync with macOS System Screenshots (⌘⇧3 / ⌘⇧4 / ⌘⇧5)"),
                 subtitle: L("Tự nhận ảnh chụp macOS lên thanh công cụ Tai thỏ (Sửa / Ghim / Kệ) và đồng bộ thư mục lưu, định dạng, bóng đổ.",
@@ -1618,7 +2193,7 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var recordingSettingsCard: some View {
-        sectionCard(L("Quay màn hình", "Screen Recording")) {
+        sectionCard(.recording) {
             settingControlRow(
                 L("Thư mục lưu video", "Save location"),
                 subtitle: recordingSettings.saveDirectoryURL.path
@@ -1645,7 +2220,11 @@ struct SettingsView: View {
 
             Divider()
 
-            settingControlRow(L("Bộ mã hoá phần cứng", "Hardware codec")) {
+            settingControlRow(
+                L("Kiểu nén video", "Video compression"),
+                subtitle: L("H.264 mở được ở mọi nơi. HEVC cho file nhỏ hơn nhưng một số app và máy cũ không mở được.",
+                            "H.264 plays everywhere. HEVC makes smaller files, but some apps and older devices can't open them.")
+            ) {
                 Picker("", selection: $recordingSettings.codec) {
                     ForEach(RecordingCodec.allCases) { c in Text(c.title).tag(c) }
                 }
@@ -1656,7 +2235,7 @@ struct SettingsView: View {
 
             Divider()
 
-            settingControlRow(L("Tần số khung hình", "Frame rate")) {
+            settingControlRow(L("Số khung hình mỗi giây", "Frames per second")) {
                 Picker("", selection: $recordingSettings.fps) {
                     ForEach(RecordingFPS.allCases) { f in Text(f.title).tag(f) }
                 }
@@ -1680,13 +2259,13 @@ struct SettingsView: View {
 
             Divider()
 
-            settingToggleRow(L("Thu âm thanh hệ thống (ScreenCaptureKit)", "Capture system audio (ScreenCaptureKit)"), isOn: $recordingSettings.captureSystemAudio)
+            settingToggleRow(L("Thu cả âm thanh phát ra từ máy", "Record the sound your Mac plays"), isOn: $recordingSettings.captureSystemAudio)
             Divider()
             settingToggleRow(L("Thu âm từ Micro", "Capture microphone"), isOn: $recordingSettings.captureMicrophone)
             Divider()
             settingToggleRow(L("Hiển thị con trỏ chuột", "Show mouse cursor"), isOn: $recordingSettings.showCursor)
             Divider()
-            settingToggleRow(L("Hiện khung Webcam nổi khi quay", "Show floating Webcam overlay"), isOn: $recordingSettings.showWebcam)
+            settingToggleRow(L("Hiện khung Webcam nổi khi quay", "Show a floating webcam while recording"), isOn: $recordingSettings.showWebcam)
 
             if recordingSettings.showWebcam {
                 Divider()
@@ -1708,11 +2287,11 @@ struct SettingsView: View {
             }
 
             Divider()
-            settingToggleRow(L("Hiệu ứng vòng tròn khi click chuột", "Click ripple highlight"), isOn: $recordingSettings.showClickHighlight)
+            settingToggleRow(L("Hiện vòng tròn tại chỗ bạn click chuột", "Show a circle where you click"), isOn: $recordingSettings.showClickHighlight)
             Divider()
             settingToggleRow(
-                L("Hiển thị phím tắt đang bấm (Keystroke HUD)", "Keystroke HUD overlay"),
-                subtitle: L("Chỉ hiện các tổ hợp phím & phím chức năng, cần quyền Trợ năng.", "Displays modifier shortcuts & special keys only; needs Accessibility."),
+                L("Hiện phím bạn đang bấm", "Show the keys you press"),
+                subtitle: L("Chỉ hiện các tổ hợp phím (như ⌘C) & phím chức năng, cần quyền Trợ năng.", "Only shows shortcuts (like ⌘C) and special keys; needs Accessibility."),
                 isOn: $recordingSettings.showKeystrokes
             )
             Divider()
@@ -1724,18 +2303,18 @@ struct SettingsView: View {
 
     @ViewBuilder
     var displaySettingsCard: some View {
-        sectionCard(L("Màn hình & Hiển thị (BetterDisplay)", "Displays & BetterDisplay Controls")) {
+        sectionCard(.displays) {
             settingToggleRow(
-                L("Điều khiển phần cứng màn hình rời qua DDC/CI", "Hardware DDC/CI control for external monitors"),
-                subtitle: L("Cho phép chỉnh độ sáng, loa, độ tương phản và ngõ vào qua cáp USB-C / HDMI / DisplayPort.",
-                          "Enables brightness, volume, contrast and input switching over USB-C / HDMI / DisplayPort."),
+                L("Chỉnh độ sáng & loa màn hình rời ngay từ Mac", "Adjust an external display's brightness & speaker from your Mac"),
+                subtitle: L("Đổi độ sáng, âm lượng, độ tương phản và cổng nhập qua cáp USB-C / HDMI / DisplayPort. Màn hình cần hỗ trợ tính năng này (thường ghi là DDC⁠/⁠CI).",
+                          "Change brightness, volume, contrast and input over the USB-C / HDMI / DisplayPort cable. The display has to support it (usually listed as DDC⁠/⁠CI)."),
                 isOn: $displaySettings.enableDDC
             )
 
             Divider()
 
             settingToggleRow(
-                L("Đồng bộ phím sáng bàn phím cho màn hình rời dưới con trỏ", "Sync brightness keys to external display under pointer"),
+                L("Phím sáng bàn phím chỉnh màn hình rời đang có chuột", "Keyboard brightness keys adjust the external display under the pointer"),
                 subtitle: perms.accessibilityTrusted
                     ? L("Khi con trỏ chuột đang ở màn hình rời, phím sáng F1/F2 chỉnh trực tiếp màn hình đó.",
                         "When the cursor is on an external monitor, brightness keys adjust that display.")
@@ -1747,16 +2326,18 @@ struct SettingsView: View {
             Divider()
 
             settingToggleRow(
-                L("Mặc định chỉ hiển thị độ phân giải HiDPI", "Filter to HiDPI resolutions by default"),
+                L("Chỉ hiện độ phân giải sắc nét (HiDPI)", "Show only sharp resolutions (HiDPI) by default"),
+                subtitle: L("Độ phân giải sắc nét vẽ chữ và hình mịn hơn trên màn hình có mật độ điểm ảnh cao (Retina).",
+                            "Sharp resolutions draw text and images more smoothly on high-density (Retina) displays."),
                 isOn: $displaySettings.preferHiDPIOnly
             )
 
             Divider()
 
             settingControlRow(
-                L("Giới hạn Giảm sáng sâu tối đa", "Max Extra Dim depth"),
-                subtitle: L("Lớp phủ chỉ làm tối hiển thị, tự loại khỏi ảnh chụp & video.",
-                          "Software dim overlay is automatically excluded from captures & recordings.")
+                L("Mức tối đa của Giảm sáng thêm", "Maximum extra dimming"),
+                subtitle: L("Làm màn hình tối hơn cả mức sáng thấp nhất của phần cứng. Lớp làm tối này không lọt vào ảnh chụp & video quay màn hình.",
+                          "Makes the screen darker than its lowest hardware brightness. The dimming never appears in screenshots or screen recordings.")
             ) {
                 Picker("", selection: $displaySettings.maxExtraDim) {
                     Text("60%").tag(0.60)
@@ -1774,7 +2355,7 @@ struct SettingsView: View {
 
             Divider()
 
-            HStack(spacing: 8) {
+            WrapRow(spacing: 8) {
                 Button {
                     displayManager.refreshDisplays(probeDDC: true)
                 } label: {
@@ -1795,7 +2376,7 @@ struct SettingsView: View {
                         VirtualDisplayManager.shared.destroyAll()
                         displayManager.refreshDisplays()
                     } label: {
-                        Text(L("Đóng PiP & Màn hình ảo", "Close PiP & Virtual"))
+                        Text(L("Đóng cửa sổ màn hình nổi & màn hình ảo", "Close floating screens & virtual displays"))
                     }
                     .glassButton()
                 }
@@ -1805,7 +2386,7 @@ struct SettingsView: View {
 
     @ViewBuilder
     var cleanerSettingsCard: some View {
-        sectionCard(L("Dọn dẹp & Gỡ ứng dụng (CleanMyMac)", "Cleaner & Uninstaller (CleanMyMac)")) {
+        sectionCard(.cleaner) {
             settingToggleRow(
                 L("Chuyển tệp dọn dẹp vào Thùng rác (Khuyên dùng)", "Move cleaned files to Trash by default (Recommended)"),
                 subtitle: L("Khi tắt tuỳ chọn này, hệ thống sẽ xoá trực tiếp tệp rác sau khi hỏi xác nhận.",
@@ -1816,9 +2397,9 @@ struct SettingsView: View {
             Divider()
 
             settingToggleRow(
-                L("Quét cả bộ nhớ đệm Xcode & công cụ lập trình", "Include Xcode & developer tool caches"),
-                subtitle: L("DerivedData, Simulator, SwiftPM, Homebrew, npm/pnpm/yarn, CocoaPods, pip, Cargo, Gradle.",
-                          "DerivedData, Simulator, SwiftPM, Homebrew, npm/pnpm/yarn, CocoaPods, pip, Cargo, Gradle."),
+                L("Quét cả bộ nhớ đệm của công cụ lập trình", "Include programming tool caches"),
+                subtitle: L("Dành cho người lập trình: Xcode, Homebrew, npm, CocoaPods, pip, Cargo, Gradle…",
+                          "For developers: Xcode, Homebrew, npm, CocoaPods, pip, Cargo, Gradle…"),
                 isOn: $cleanerSettings.includeDeveloperCaches
             )
             .onChange(of: cleanerSettings.includeDeveloperCaches) { _, newValue in
@@ -1836,8 +2417,8 @@ struct SettingsView: View {
 
             settingToggleRow(
                 L("Cảnh báo tệp thừa khi xoá ứng dụng ngoài app", "Alert for leftovers when an app is moved to Trash"),
-                subtitle: L("Theo dõi /Applications và ~/Applications, gợi ý dọn file thừa trong ~/Library.",
-                          "Watches Applications folders and offers one-click cleanup for orphaned ~/Library files."),
+                subtitle: L("Khi bạn kéo một app vào Thùng rác, Super Notch gợi ý xoá luôn các file thừa mà app đó để lại.",
+                          "When you drag an app to the Trash, Super Notch offers to delete the leftover files it left behind."),
                 isOn: $cleanerSettings.watchAppTrashLeftovers
             )
 
@@ -1854,7 +2435,7 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 240)
+                .fixedSize()
                 .onChange(of: cleanerSettings.largeFileMinMB) { _, _ in
                     CleanerManager.shared.handleLargeFileSettingsChanged()
                 }
@@ -1873,7 +2454,7 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 240)
+                .fixedSize()
                 .onChange(of: cleanerSettings.oldFileDays) { _, _ in
                     CleanerManager.shared.handleLargeFileSettingsChanged()
                 }
@@ -1892,7 +2473,7 @@ struct SettingsView: View {
                 Button {
                     CleanerManager.shared.openFullDiskAccessSettings()
                 } label: {
-                    Label(L("Quyền Toàn ổ đĩa…", "Full Disk Access…"), systemImage: "lock.shield")
+                    Label(L("Quyền truy cập ổ đĩa đầy đủ…", "Full Disk Access…"), systemImage: "lock.shield")
                 }
                 .glassButton()
             }
@@ -1901,10 +2482,10 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var permissionsDashboardCard: some View {
-        sectionCard(L("Quyền hệ thống", "System Permissions")) {
+        sectionCard(.permissions) {
             HStack {
                 Text(L("Kiểm tra trạng thái quyền thực tế từ macOS và mở đúng mục Cài đặt khi cần.",
-                       "Live macOS TCC permission status and direct links to each System Settings pane."))
+                       "See which permissions macOS has really granted, and jump straight to the right System Settings page."))
                     .noteText()
                 Spacer()
                 Button {
@@ -1918,8 +2499,8 @@ struct SettingsView: View {
             if perms.isAdHocSigned {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "signature").foregroundStyle(.orange).padding(.top, 2)
-                    Text(L("Bản hiện tại đang ký ad-hoc: mỗi lần build lại, macOS xem như chữ ký mới nên công tắc Trợ năng/Ghi màn hình cũ có thể hiển thị bật nhưng không còn hiệu lực. Chạy scripts/setup_dev_cert.sh một lần để giữ quyền ổn định qua các lần build.",
-                           "Current build is ad-hoc signed: each rebuild changes the signature, so previously enabled toggles may look on while macOS rejects them. Run scripts/setup_dev_cert.sh once to keep permissions across rebuilds."))
+                    Text(L("Bản này chưa có chữ ký nhà phát triển, nên mỗi lần cài lại macOS có thể coi là app mới: công tắc Trợ năng / Ghi màn hình vẫn bật nhưng không còn tác dụng. Nếu gặp vậy, bấm Đặt lại rồi cấp quyền lại. Dành cho người lập trình: chạy scripts/setup_dev_cert.sh một lần.",
+                           "This copy has no developer signature, so each reinstall may look like a new app to macOS: the Accessibility / Screen Recording switches stay on but stop working. If that happens, press Reset and grant the permission again. For developers: run scripts/setup_dev_cert.sh once."))
                         .font(.system(size: 11))
                         .foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
@@ -2010,7 +2591,7 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var updatesAndAppSection: some View {
-        sectionCard(L("Thông tin ứng dụng & Tác giả", "App & Author Information")) {
+        sectionCard(.appInfo) {
             HStack(spacing: 14) {
                 AppIconView(size: 52)
                 VStack(alignment: .leading, spacing: 3) {
@@ -2080,7 +2661,7 @@ struct SettingsView: View {
             )
         }
 
-        sectionCard(L("Cập nhật phần mềm", "Software Updates")) {
+        sectionCard(.updates) {
             settingControlRow(L("Tần suất tự kiểm tra", "Check automatically")) {
                 Picker("", selection: $updateFreqRaw) {
                     ForEach(UpdateFrequency.allCases, id: \.rawValue) { f in Text(f.title).tag(f.rawValue) }
@@ -2122,7 +2703,7 @@ struct SettingsView: View {
             }
         }
 
-        sectionCard(L("Hỗ trợ & Chẩn đoán", "Support & Diagnostics")) {
+        sectionCard(.support) {
             HStack(spacing: 8) {
                 Button { AppDelegate.shared?.showTips(.start) } label: {
                     Label(L("Mẹo dùng", "Tips"), systemImage: "questionmark.circle")
@@ -2197,18 +2778,197 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: Reusable Layout Helpers
+    // MARK: Lịch, Lời nhắc, Pomodoro & Nghỉ mắt
 
     @ViewBuilder
-    private func sectionCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+    private var calendarAndWellnessSettingsCard: some View {
+        sectionCard(.calendar) {
+            settingToggleRow(
+                L("Bật nhắc lịch họp trước khi bắt đầu", "Alert before meetings start"),
+                subtitle: L("Hiện thẻ Tham gia nhanh cho Google Meet, Zoom, Teams, Webex, Whereby và Jitsi.",
+                            "Shows a quick Join banner for Google Meet, Zoom, Teams, Webex, Whereby, and Jitsi."),
+                isOn: $calendarStore.meetingAlertsEnabled
+            )
+            if calendarStore.meetingAlertsEnabled {
+                Divider()
+                settingControlRow(L("Nhắc trước", "Alert lead time")) {
+                    Picker("", selection: $calendarStore.meetingAlertLeadMinutes) {
+                        Text(L("1 phút", "1 min")).tag(1)
+                        Text(L("3 phút", "3 min")).tag(3)
+                        Text(L("5 phút", "5 min")).tag(5)
+                        Text(L("10 phút", "10 min")).tag(10)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+            }
+            Divider()
+            settingToggleRow(L("Ẩn sự kiện cả ngày", "Hide all-day events"), isOn: $calendarStore.hideAllDayEvents)
+            let eventCalendars = calendarStore.calendars.filter { !$0.isReminderList }
+            if !eventCalendars.isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(L("Chọn lịch hiển thị", "Visible calendars"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(eventCalendars) { cal in
+                                let included = !calendarStore.excludedCalendarIDs.contains(cal.id)
+                                Button(cal.title) {
+                                    calendarStore.toggleCalendarExcluded(cal.id)
+                                }
+                                .buttonStyle(WindowChipStyle(selected: included, compact: true))
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+        }
+
+        sectionCard(.focus) {
+            settingToggleRow(
+                L("Bật nhắc Nghỉ mắt 20-20-20", "Enable 20-20-20 Eye Break"),
+                subtitle: L("Cứ 20 phút nhìn vật cách xa 6 m trong 20 giây cho đỡ mỏi mắt. Chỉ tính lúc bạn dùng máy thật; tự hoãn khi gọi điện, mở camera / mic, toàn màn hình hoặc đang gõ.",
+                            "Every 20 minutes, look at something 20 feet (6 m) away for 20 seconds to rest your eyes. Only counts time you actually use the Mac; waits during calls, active mic / camera, full screen or typing."),
+                isOn: $eyeBreak.enabled
+            )
+            if eyeBreak.enabled {
+                Divider()
+                settingControlRow(L("Chu kỳ nhắc nghỉ mắt", "Eye break interval")) {
+                    Picker("", selection: $eyeBreak.workIntervalMinutes) {
+                        Text(L("15 phút", "15m")).tag(15)
+                        Text(L("20 phút", "20m")).tag(20)
+                        Text(L("30 phút", "30m")).tag(30)
+                        Text(L("45 phút", "45m")).tag(45)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                Divider()
+                settingToggleRow(L("Hoãn khi đang họp / dùng mic & camera", "Wait during calls (mic / camera in use)"), isOn: $eyeBreak.pauseDuringCalls)
+                Divider()
+                settingToggleRow(L("Hoãn khi toàn màn hình / xem video / quay màn hình", "Wait during full screen / video / screen recording"), isOn: $eyeBreak.pauseDuringFullscreen)
+                Divider()
+                settingToggleRow(L("Hoãn nhẹ khi đang gõ phím", "Wait for a short pause while you type"), isOn: $eyeBreak.pauseWhileTyping)
+                Divider()
+                settingToggleRow(L("Làm dịu màn hình trong 20 giây nghỉ", "Gently dim the screen during the 20-second break"), isOn: $eyeBreak.showDimOverlay)
+            }
+            Divider()
+            settingToggleRow(L("Pomodoro: Tự chạy phiên tiếp theo", "Pomodoro: Auto-start next phase"), isOn: $pomodoro.autoStartNext)
+            Divider()
+            settingToggleRow(L("Pomodoro: Báo nhẹ trước 2 phút", "Pomodoro: 2-minute remaining heads-up"), isOn: $pomodoro.warnTwoMinutesBefore)
+        }
+    }
+
+    @ViewBuilder
+    private var languageAndCurrencySettingsCard: some View {
+        sectionCard(.translate) {
+            settingToggleRow(
+                L("Hiện nút trợ lý nổi cạnh chữ vừa bôi đen", "Show floating assist pill near selected text"),
+                subtitle: L("Tự hiện nút Dịch / Từ điển / Đọc khi bôi đen chữ trên trình duyệt, Notes, PDF, trình soạn thảo… hoặc quy đổi VNĐ ngay khi bôi đen giá tiền ($19.99, ¥3,500…). Tự bỏ qua Terminal & trình quản lý mật khẩu.",
+                            "Shows a compact Translate / Define / Speak pill on selection across browsers, Notes, PDFs & editors, or instant currency conversion for highlighted prices. Skips Terminals & password managers."),
+                isOn: $selectionAssist.enabled
+            )
+            if selectionAssist.enabled && !perms.accessibilityTrusted {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text(L("Cần quyền Trợ năng để nhận chữ vừa bôi đen.", "Needs Accessibility permission to detect selected text."))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.orange)
+                    Spacer()
+                    Button(L("Cấp quyền", "Grant")) { Access.grant() }
+                        .glassButton(prominent: true)
+                }
+                .padding(.top, 2)
+            }
+            Divider()
+            settingControlRow(L("Đơn vị tiền tệ đích mặc định", "Default target currency")) {
+                Picker("", selection: $exchangeRates.targetCurrency) {
+                    ForEach(CurrencyFormat.supportedQuickTargets, id: \.self) { code in
+                        Text(code).tag(code)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 110)
+            }
+            Divider()
+            settingToggleRow(
+                L("Tự cập nhật tỷ giá mỗi ngày", "Update exchange rates every day"),
+                subtitle: L("Chỉ tải tối đa 1 lần mỗi ngày và nhớ lại để dùng khi không có mạng. Tắt đi thì dùng tỷ giá tham khảo có sẵn trong app và không cần mạng.",
+                            "Downloads at most once a day and remembers the rates for when you're offline. Turn off to use the built-in reference rates and never go online."),
+                isOn: $exchangeRates.onlineRatesEnabled
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var musicAndLyricsSettingsCard: some View {
+        sectionCard(.music) {
+            settingToggleRow(
+                L("Tìm lời bài hát chạy theo nhạc trên mạng", "Look up synced lyrics online"),
+                subtitle: L("Chỉ gửi tên bài, ca sĩ, album và thời lượng tới trang lrclib.net, rồi nhớ lại trên máy để dùng khi không có mạng. Khi tắt chỉ dùng lời có sẵn trong Apple Music.",
+                            "Only the song title, artist, album and length are sent to lrclib.net, then remembered on this Mac for offline use. When off, only the lyrics already inside Apple Music are used."),
+                isOn: $lyricsService.onlineLookupEnabled
+            )
+            Divider()
+            settingToggleRow(
+                L("Hiện trước tên bài kế tiếp", "Show the next song coming up"),
+                subtitle: L("Hiện tên bài sắp phát trong 10 giây cuối khi nghe Apple Music.",
+                            "Shows the name of the next song during the last 10 seconds in Apple Music."),
+                isOn: $mediaExtras.showUpNextPreview
+            )
+            Divider()
+            settingControlRow(
+                L("Trình phát nhạc nổi", "Floating music player"),
+                subtitle: L("Cửa sổ nhỏ kéo đặt ở góc nào cũng được, lời bài hát tự cuộn theo nhạc và có danh sách bài kế tiếp.",
+                            "A small window you can drag anywhere, with lyrics that scroll along with the music and the list of what plays next.")
+            ) {
+                Button(floatingPlayer.isOpen ? L("Đóng trình phát", "Close Player") : L("Mở trình phát nổi", "Open Floating Player")) {
+                    if let m = AppDelegate.shared?.model {
+                        FloatingPlayerController.shared.toggle(model: m)
+                    }
+                }
+                .glassButton()
+            }
+        }
+    }
+
+    // MARK: Reusable Layout Helpers
+
+    /// Thẻ có id cố định: tìm kiếm cuộn tới đúng thẻ và làm nổi nó. Trang chỉ có một thẻ trùng tên trang thì bỏ tiêu đề thẻ.
+    @ViewBuilder
+    private func sectionCard<Content: View>(_ card: SettingsCard, @ViewBuilder content: () -> Content) -> some View {
+        cardBody(title: card.titleVI == card.page.titleVI ? nil : card.title, content: content)
+            .overlay { highlightOverlay(card) }
+            .id(card)
+    }
+
+    @ViewBuilder
+    private func cardBody<Content: View>(title: String?, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.system(size: 12.5, weight: .semibold))
+            if let title {
+                Text(title).font(.system(size: 12.5, weight: .semibold))
+            }
             content()
         }
         .font(.system(size: 13))
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .softCard(cornerRadius: 14)
+    }
+
+    /// Viền + nền nhấn nhẹ quanh thẻ vừa được tìm thấy.
+    private func highlightOverlay(_ card: SettingsCard) -> some View {
+        let on = highlightedCard == card
+        return RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .strokeBorder(Color.accentColor.opacity(on ? 0.85 : 0), lineWidth: 2)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.accentColor.opacity(on ? 0.07 : 0)))
+            .allowsHitTesting(false)
     }
 
     private func applyCompactPreset(all: Bool) {
@@ -2347,5 +3107,42 @@ struct SettingsView: View {
 
     private func relaunchApp() {
         PermissionCenter.relaunchApp()
+    }
+}
+
+/// Hàng nút tự xuống dòng khi hết chỗ, để một hàng nút dài không làm cả trang rộng hơn cửa sổ Cài đặt.
+private struct WrapRow: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, usedWidth: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > maxWidth {
+                y += rowHeight + spacing
+                x = 0
+                rowHeight = 0
+            }
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+            usedWidth = max(usedWidth, x - spacing)
+        }
+        return CGSize(width: usedWidth, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, rowHeight: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                y += rowHeight + spacing
+                x = bounds.minX
+                rowHeight = 0
+            }
+            view.place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
     }
 }
