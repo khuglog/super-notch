@@ -322,9 +322,27 @@ enum HotkeyCenter {
     }
 
     static func isEnabled(_ a: HotAction) -> Bool {
-        guard featureAllows(a, enabled: FeatureCenter.shared.enabled) else { return false }
-        if a.isWindowAction { return Prefs.windowHotkeysEnabled }
-        return !(a.opensNotch && Prefs.openMode == .hover)
+        offReason(a, enabled: FeatureCenter.shared.enabled, windowHotkeys: Prefs.windowHotkeysEnabled, openMode: Prefs.openMode) == nil
+    }
+
+    /// Vì sao một phím đang không chạy (`nil` = đang chạy). Thứ tự ưu tiên: khối tắt, rồi công tắc phím cửa sổ, rồi Cách mở tai thỏ.
+    enum OffReason: Equatable {
+        /// Khối chức năng của phím đang tắt.
+        case blockOff(Feature)
+        /// ⌃⇧L: cả bốn khối của Bảng lớn đều tắt.
+        case libraryEmpty
+        case windowShortcutsOff
+        case hoverMode
+    }
+
+    /// Luật thuần cho `isEnabled` và nhãn trong Cài đặt: không đọc UserDefaults hay `FeatureCenter`, nên kiểm thử được.
+    static func offReason(_ a: HotAction, enabled: Set<Feature>, windowHotkeys: Bool, openMode: OpenMode) -> OffReason? {
+        if !featureAllows(a, enabled: enabled) {
+            if let f = a.feature { return .blockOff(f) }
+            return .libraryEmpty
+        }
+        if a.isWindowAction { return windowHotkeys ? nil : .windowShortcutsOff }
+        return (a.opensNotch && openMode == .hover) ? .hoverMode : nil
     }
 
     /// Luật thuần: khối của phím còn bật không. Phím không thuộc khối nào thì luôn được,
@@ -413,6 +431,8 @@ enum HotkeyCenter {
 /// Ô ghi phím tắt trong Cài đặt: bấm vào rồi nhấn tổ hợp mới. Esc để huỷ, ⌫ để tắt phím này.
 struct KeyRecorder: View {
     let action: HotAction
+    /// Theo dõi để nhãn "Đang tắt" tự đổi khi bật / tắt khối chức năng.
+    @ObservedObject private var features = FeatureCenter.shared
     @State private var recording = false
     @State private var monitor: Any?
     @State private var combo: KeyCombo?
@@ -445,11 +465,11 @@ struct KeyRecorder: View {
             } else if failed && combo != nil {
                 Text(L("Đang bị app khác giữ, chọn phím khác", "Taken by another app, pick another"))
                     .font(.system(size: 10)).foregroundStyle(.orange)
-            } else if !HotkeyCenter.isEnabled(action) {
-                Text(action.isWindowAction
-                     ? L("Đang tắt phím tắt cửa sổ", "Window shortcuts are off")
-                     : L("Đang tắt vì Cách mở tai thỏ là Rê chuột", "Off: open mode is Hover"))
+            } else if let reason = HotkeyCenter.offReason(action, enabled: features.enabled,
+                                                          windowHotkeys: Prefs.windowHotkeysEnabled, openMode: Prefs.openMode) {
+                Text(Self.offText(reason))
                     .font(.system(size: 10)).foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
         }
         .onAppear { refresh() }
@@ -461,6 +481,16 @@ struct KeyRecorder: View {
             if (note.object as? String) != action.rawValue { stop() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .rinHotkeysChanged)) { _ in refresh() }
+    }
+
+    /// Dòng giải thích vì sao phím không chạy, đúng với nguyên nhân thật.
+    static func offText(_ reason: HotkeyCenter.OffReason) -> String {
+        switch reason {
+        case .blockOff(let f): return L("Đang tắt vì chức năng \(f.title) đang tắt", "Off: \(f.title) is turned off")
+        case .libraryEmpty: return L("Đang tắt vì các chức năng của Bảng lớn đang tắt", "Off: the Big Board features are turned off")
+        case .windowShortcutsOff: return L("Đang tắt phím tắt cửa sổ", "Window shortcuts are off")
+        case .hoverMode: return L("Đang tắt vì Cách mở tai thỏ là Rê chuột", "Off: open mode is Hover")
+        }
     }
 
     private func refresh() {
