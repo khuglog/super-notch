@@ -146,10 +146,10 @@ final class PermissionCenter: ObservableObject {
     private var observers: [NSObjectProtocol] = []
     private var distObservers: [NSObjectProtocol] = []
     private var pollTimer: Timer?
-    private var monitoringCount = 0
     private var awaitingDeadline: Date?
     private var awaitingKind: PermissionKind?
     private var automationCheckGen = 0
+    private var lastAutomationCheck: Date?
     private var verifiedScreenRecordingThisSession = false
 
     private init() {
@@ -253,10 +253,11 @@ final class PermissionCenter: ObservableObject {
 
     // MARK: - Theo dõi thông minh
 
+    /// Cửa sổ có danh sách quyền đang mở: làm mới một lần lúc mở. Không dò liên tục nữa — quay lại app
+    /// (sau khi bật quyền trong Cài đặt hệ thống) đã tự làm mới qua thông báo kích hoạt app, còn lúc vừa
+    /// bấm "Mở Cài đặt" thì beginAwaitingGrant dò mỗi giây trong tối đa 90 giây.
     func setInteractiveMonitoring(_ active: Bool) {
-        monitoringCount = max(0, monitoringCount + (active ? 1 : -1))
-        if active { refresh() }
-        syncTimer()
+        if active { refresh(forceAutomation: true) }
     }
 
     func beginAwaitingGrant(kind: PermissionKind? = nil, seconds: TimeInterval = 90) {
@@ -272,7 +273,7 @@ final class PermissionCenter: ObservableObject {
             awaitingDeadline = nil
             awaitingKind = nil
         }
-        let needsTimer = monitoringCount > 0 || awaiting
+        let needsTimer = awaiting
 
         if needsTimer {
             if pollTimer == nil {
@@ -295,7 +296,7 @@ final class PermissionCenter: ObservableObject {
 
     // MARK: - Làm mới trạng thái
 
-    func refresh() {
+    func refresh(forceAutomation: Bool = false) {
         let newAX = AXIsProcessTrusted()
         let newMic = AVCaptureDevice.authorizationStatus(for: .audio)
         let newCam = AVCaptureDevice.authorizationStatus(for: .video)
@@ -336,7 +337,7 @@ final class PermissionCenter: ObservableObject {
             AppDelegate.shared?.model.micDenied = false
             AppDelegate.shared?.recording?.refreshMicPermission()
         }
-        refreshAutomationStateAsync()
+        refreshAutomationStateAsync(force: forceAutomation || awaitingKind == .automation)
 
         let awaitedGranted: Bool = {
             switch awaitingKind {
@@ -351,7 +352,7 @@ final class PermissionCenter: ObservableObject {
             case .automation: return cachedAutomationState == .granted
             }
         }()
-        if awaitedGranted && awaitingDeadline != nil && monitoringCount == 0 {
+        if awaitedGranted && awaitingDeadline != nil {
             awaitingDeadline = nil
             awaitingKind = nil
             syncTimer()
@@ -406,7 +407,12 @@ final class PermissionCenter: ObservableObject {
         }
     }
 
-    private func refreshAutomationStateAsync() {
+    /// Hỏi quyền Automation phải nhờ tiến trình hệ thống trả lời, khá tốn: mỗi lần gọi cách nhau ít nhất 10 giây,
+    /// trừ khi đang chờ người dùng cấp đúng quyền này hoặc vừa mở danh sách quyền.
+    private func refreshAutomationStateAsync(force: Bool = false) {
+        let now = Date()
+        if !force, let last = lastAutomationCheck, now.timeIntervalSince(last) < 10 { return }
+        lastAutomationCheck = now
         let targets: [(String, String)] = [
             ("Notes", "com.apple.Notes"),
             ("Music", "com.apple.Music"),

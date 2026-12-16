@@ -783,6 +783,10 @@ struct PowerMenuBarPopoverView: View {
         }
         .background(cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        // Đo CPU từng app định kỳ chỉ khi danh sách đang mở và popover đang hiện.
+        .onAppear { if isEnergyAppsExpanded { power.setEnergyConsumersVisible(true) } }
+        .onDisappear { if isEnergyAppsExpanded { power.setEnergyConsumersVisible(false) } }
+        .onChange(of: isEnergyAppsExpanded) { _, expanded in power.setEnergyConsumersVisible(expanded) }
     }
 
     private var connectedDevicesCard: some View {

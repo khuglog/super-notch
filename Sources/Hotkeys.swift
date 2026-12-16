@@ -103,6 +103,8 @@ enum HotAction: String, CaseIterable, Identifiable {
     case winLeftThird, winCenterThird, winRightThird, winLeftTwoThirds, winRightTwoThirds, winMaximize, winCenter, winNextScreen
     case winRestore, winMinimize
     case winMultiTwoSide, winMultiTwoStack, winMultiThreeMain, winMultiThreeColumns, winMultiThreeRows, winMultiFourGrid, winMultiAll
+    // Thêm mới luôn ở cuối: thứ tự là số id đăng ký với hệ thống.
+    case winMultiCascade
 
     var id: String { rawValue }
 
@@ -139,6 +141,7 @@ enum HotAction: String, CaseIterable, Identifiable {
         case .winMultiThreeRows: return .threeRows
         case .winMultiFourGrid: return .fourGrid
         case .winMultiAll: return .all
+        case .winMultiCascade: return .cascade
         default: return nil
         }
     }
@@ -163,7 +166,7 @@ enum HotAction: String, CaseIterable, Identifiable {
     static var multiWindowActions: [HotAction] {
         [
             .winMultiTwoSide, .winMultiTwoStack, .winMultiThreeMain,
-            .winMultiThreeColumns, .winMultiThreeRows, .winMultiFourGrid, .winMultiAll
+            .winMultiThreeColumns, .winMultiThreeRows, .winMultiFourGrid, .winMultiAll, .winMultiCascade
         ]
     }
 
@@ -244,6 +247,7 @@ enum HotAction: String, CaseIterable, Identifiable {
         case .winMultiThreeRows: return KeyCombo(keyCode: UInt32(kVK_ANSI_5), mods: co, label: "5")
         case .winMultiFourGrid: return KeyCombo(keyCode: UInt32(kVK_ANSI_6), mods: co, label: "6")
         case .winMultiAll: return KeyCombo(keyCode: UInt32(kVK_ANSI_7), mods: co, label: "7")
+        case .winMultiCascade: return KeyCombo(keyCode: UInt32(kVK_ANSI_8), mods: co, label: "8")
         default:
             guard let t = tab, let i = Tab.permanentTabs.firstIndex(of: t), i < Self.digitCodes.count else { return nil }
             let label = (i == 9) ? "0" : "\(i + 1)"

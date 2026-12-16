@@ -715,24 +715,45 @@ final class BluetoothBatteryService: NSObject {
     private var blePeripherals: [UUID: CBPeripheral] = [:]
     private var bleBatteryLevels: [String: BluetoothDeviceBattery] = [:]
     private var isRefreshing = false
+    private var pendingFullRefresh = false
+    /// Kết quả system_profiler lần gần nhất: lệnh này chạy cả một tiến trình riêng nên chỉ gọi khi mở bảng pin,
+    /// khi thiết bị kết nối / ngắt, hoặc khi kết quả đã cũ quá 10 phút. Các lần quét định kỳ dùng lại bản này.
+    private var profilerCache: [BluetoothDeviceBattery] = []
+    private var profilerCacheDate: Date?
+    private static let profilerMaxAge: TimeInterval = 10 * 60
+    /// Quét định kỳ thưa: kết nối / ngắt đã có thông báo riêng, phần trăm pin thiết bị đổi chậm.
+    private static let routineInterval: TimeInterval = 120
+    private var connectNotification: IOBluetoothUserNotification?
+    private var disconnectNotifications: [IOBluetoothUserNotification] = []
+    private var eventRefreshWork: DispatchWorkItem?
 
     func startMonitoring(onUpdate: @escaping @MainActor ([BluetoothDeviceBattery]) -> Void) {
         updateHandler = onUpdate
         stopMonitoring()
 
         centralManager = CBCentralManager(delegate: self, queue: nil, options: [CBCentralManagerOptionShowPowerAlertKey: false])
+        connectNotification = IOBluetoothDevice.register(forConnectNotifications: self, selector: #selector(deviceConnected(_:device:)))
 
-        timer = Timer.scheduledTimer(withTimeInterval: 30.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.refreshNow()
-            }
+        let t = Timer(timeInterval: Self.routineInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshNow(full: false) }
         }
+        t.tolerance = Self.routineInterval * 0.25
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
         refreshNow()
     }
 
     func stopMonitoring() {
         timer?.invalidate()
         timer = nil
+        connectNotification?.unregister()
+        connectNotification = nil
+        disconnectNotifications.forEach { $0.unregister() }
+        disconnectNotifications.removeAll()
+        eventRefreshWork?.cancel()
+        eventRefreshWork = nil
+        profilerCache = []
+        profilerCacheDate = nil
         centralManager?.delegate = nil
         centralManager = nil
         for p in blePeripherals.values {
@@ -743,30 +764,70 @@ final class BluetoothBatteryService: NSObject {
         hasCompletedInitialFullScan = false
     }
 
-    func refreshNow() {
-        guard !isRefreshing else { return }
+    /// full = true (mặc định, dùng khi người dùng mở bảng pin hay bấm làm mới): chạy cả system_profiler.
+    /// full = false: chỉ đọc IORegistry / IOPS / IOBluetooth, dùng lại kết quả system_profiler đã lưu nếu còn mới.
+    func refreshNow(full: Bool = true) {
+        guard !isRefreshing else {
+            if full { pendingFullRefresh = true }
+            return
+        }
         isRefreshing = true
 
         queryConnectedBLEBatteries()
         let ble = Array(bleBatteryLevels.values)
+        let cacheStale = profilerCacheDate.map { Date().timeIntervalSince($0) > Self.profilerMaxAge } ?? true
+        let runProfiler = full || cacheStale
+        let cached = profilerCache
 
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let ioReg = Self.readIORegistryHIDDevices()
             let iops = Self.readIOPSAccessoryDevices()
             let ioBt = Self.readIOBluetoothPairedDevices()
-            let sp = Self.runSystemProfilerBluetooth()
+            let sp = runProfiler ? Self.runSystemProfilerBluetooth() : cached
             let sorted = BluetoothBatteryParser.mergeAndSort(sp + ioReg + iops + ioBt, bleDevices: ble)
 
             DispatchQueue.main.async { [weak self] in
                 MainActor.assumeIsolated {
                     guard let self else { return }
+                    if runProfiler {
+                        self.profilerCache = sp
+                        self.profilerCacheDate = Date()
+                    }
                     self.devices = sorted
                     self.hasCompletedInitialFullScan = true
                     self.isRefreshing = false
                     self.updateHandler?(sorted)
+                    if self.pendingFullRefresh {
+                        self.pendingFullRefresh = false
+                        self.refreshNow()
+                    }
                 }
             }
         }
+    }
+
+    @objc private func deviceConnected(_ note: IOBluetoothUserNotification, device: IOBluetoothDevice) {
+        if let n = device.register(forDisconnectNotification: self, selector: #selector(deviceDisconnected(_:device:))) {
+            disconnectNotifications.append(n)
+        }
+        scheduleEventRefresh()
+    }
+
+    @objc private func deviceDisconnected(_ note: IOBluetoothUserNotification, device: IOBluetoothDevice) {
+        note.unregister()
+        disconnectNotifications.removeAll { $0 === note }
+        scheduleEventRefresh()
+    }
+
+    /// Thiết bị vừa kết nối thường chưa kịp báo phần trăm pin: đợi một chút rồi quét đầy đủ một lần,
+    /// gộp nhiều sự kiện liền nhau (AirPods bật cả hai bên) thành một lần quét.
+    private func scheduleEventRefresh() {
+        eventRefreshWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.refreshNow() }
+        }
+        eventRefreshWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
     }
 
     private func queryConnectedBLEBatteries() {

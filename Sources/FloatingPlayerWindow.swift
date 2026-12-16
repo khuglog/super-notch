@@ -332,7 +332,8 @@ private struct FloatingPlayerRootView: View {
             }
 
             if np.duration > 0 {
-                TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
+                // Nhạc tạm dừng thì vị trí đứng yên: chỉ vẽ lại khi đang phát.
+                TimelineView(.periodic(from: .now, by: np.playing ? 0.5 : 3600)) { ctx in
                     let pos = np.position(at: ctx.date)
                     VStack(spacing: 3) {
                         GeometryReader { g in
@@ -373,7 +374,7 @@ private struct FloatingPlayerRootView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let payload = lyrics.payload, payload.hasSynced {
-            TimelineView(.periodic(from: .now, by: 0.25)) { ctx in
+            TimelineView(.periodic(from: .now, by: np.playing ? 0.25 : 3600)) { ctx in
                 let pos = np.position(at: ctx.date)
                 let activeIdx = LRCParser.activeLineIndex(in: payload.synced, at: pos)
                 SyncedLyricsScrollView(lines: payload.synced, activeIndex: activeIdx) { line in

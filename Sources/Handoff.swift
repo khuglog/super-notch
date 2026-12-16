@@ -5,6 +5,7 @@ import AVFoundation
 import CoreAudio
 import ApplicationServices
 import SwiftUI
+import Combine
 
 enum HandoffDeviceKind: String, Codable, Equatable, Sendable {
     case iphone
@@ -108,6 +109,7 @@ final class HandoffCenter: ObservableObject {
 
     private var outboundActivity: NSUserActivity?
     private var outboundExpireTimer: Timer?
+    private var screenSub: AnyCancellable?
 
     private init() {}
 
@@ -124,6 +126,10 @@ final class HandoffCenter: ObservableObject {
         }
         started = true
         knownScreenNames = Set(NSScreen.screens.map(\.localizedName))
+        screenSub = ScreenActivity.shared.$isAwake.dropFirst().removeDuplicates().sink { [weak self] _ in
+            // $isAwake báo trước khi giá trị đổi: đợi một nhịp để refreshObservers đọc giá trị mới.
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.refreshObservers() } }
+        }
         registerObservers()
         refreshDevices()
         didFinishInitialScan = true
@@ -132,6 +138,7 @@ final class HandoffCenter: ObservableObject {
 
     func stop() {
         started = false
+        screenSub = nil
         didFinishInitialScan = false
         dockTimer?.invalidate()
         dockTimer = nil
@@ -154,7 +161,9 @@ final class HandoffCenter: ObservableObject {
 
     func refreshObservers() {
         guard started else { return }
+        // Màn hình tắt / khoá máy thì không ai thấy thông báo Handoff: thôi hỏi Dock qua Accessibility mỗi 2,5 giây.
         let wantsDock = Prefs.handoffNotifications && Prefs.handoffAppActivity && PermissionCenter.shared.accessibilityTrusted
+            && ScreenActivity.shared.isAwake
         if wantsDock {
             if dockTimer == nil {
                 let t = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { [weak self] _ in

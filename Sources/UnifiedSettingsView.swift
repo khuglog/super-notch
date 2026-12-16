@@ -2489,7 +2489,7 @@ struct SettingsView: View {
                     .noteText()
                 Spacer()
                 Button {
-                    perms.refresh()
+                    perms.refresh(forceAutomation: true)
                 } label: {
                     Label(L("Kiểm tra lại", "Refresh"), systemImage: "arrow.clockwise")
                 }

@@ -6,6 +6,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import LinkPresentation
 import ImageIO
+import Combine
 
 // MARK: - Dữ liệu
 
@@ -653,6 +654,7 @@ final class ClipboardWatcher {
     private var ignored = -1
     private var pausedUntil: Date?
     private var timer: Timer?
+    private var cancellables: Set<AnyCancellable> = []
 
     private static let remoteClipboardType = "com.apple.is-remote-clipboard"
     private let remoteQueue = DispatchQueue(label: "com.hungnguyen719.supernotch.handoff-pasteboard", qos: .userInitiated)
@@ -678,11 +680,30 @@ final class ClipboardWatcher {
         m = model
         ClipImage.clearCache()
         m.pins = ClipStore.loadPins()
-        // Bộ nhớ tạm không có thông báo khi đổi, phải hỏi số đếm (rất nhẹ). Cho phép lệch để macOS gom việc.
-        timer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: true) { [weak self] _ in
+        // Bộ nhớ tạm không có thông báo khi đổi, phải hỏi số đếm (rất nhẹ). Nhịp đổi theo nguồn điện,
+        // còn lúc tắt màn hình / khoá máy thì nghỉ hẳn và hỏi bù một lần khi mở lại.
+        Publishers.CombineLatest(
+            ScreenActivity.shared.$isAwake,
+            PowerManager.shared.$battery.map(\.isPluggedIn).removeDuplicates()
+        )
+        .sink { [weak self] awake, plugged in
+            MainActor.assumeIsolated { self?.schedulePolling(awake: awake, plugged: plugged) }
+        }
+        .store(in: &cancellables)
+    }
+
+    private func schedulePolling(awake: Bool, plugged: Bool) {
+        timer?.invalidate()
+        timer = nil
+        guard awake else { return }
+        poll()
+        let interval: TimeInterval = plugged ? 0.6 : 1.0
+        let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.poll() }
         }
-        timer?.tolerance = 0.2
+        t.tolerance = interval / 3
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
     }
 
     func ignore(_ count: Int) {

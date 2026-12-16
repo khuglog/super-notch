@@ -3041,7 +3041,7 @@ struct MediaView: View {
                         Text(np.artist.isEmpty ? np.album : np.artist)
                             .font(.system(size: 12)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
                         if np.duration > 0 {
-                            TimelineView(.periodic(from: .now, by: showInlineLyrics ? 0.25 : 0.5)) { ctx in
+                            TimelineView(.periodic(from: .now, by: np.playing ? (showInlineLyrics ? 0.25 : 0.5) : 3600)) { ctx in
                                 let pos = np.position(at: ctx.date)
                                 let remaining = max(0, np.duration - pos)
                                 VStack(spacing: 4) {
@@ -3268,7 +3268,8 @@ struct TimerView: View {
                         .foregroundStyle(m.timer.running ? Color.orange : Color.white)
                     }
                 } else {
-                    TimelineView(.periodic(from: .now, by: 0.25)) { ctx in
+                    // Đếm ngược đang dừng thì số không đổi: khỏi vẽ lại 4 lần mỗi giây.
+                    TimelineView(.periodic(from: .now, by: m.timer.running ? 0.25 : 3600)) { ctx in
                         Text(formatClock(m.timer.display(at: ctx.date), alwaysHours: true))
                             .font(.system(size: 36, weight: .semibold, design: .rounded))
                             .monospacedDigit()
@@ -4233,12 +4234,11 @@ final class RecordingWatcher {
     private var lastPush = Date.distantPast
     private var requesting = false
 
-    /// macOS báo khi có micro bắt đầu / thôi được dùng. Micro rảnh thì chỉ hỏi lại mỗi 5 giây (phòng khi không nhận được báo),
-    /// thay vì hỏi danh sách tiến trình âm thanh mỗi 0,5 giây suốt ngày.
+    /// macOS báo khi có micro bắt đầu / thôi được dùng. Micro rảnh thì không liệt kê tiến trình âm thanh nào,
+    /// chỉ xem lại trạng thái thiết bị thu mỗi 30 giây (phòng khi không nhận được báo).
     private var micActive = false
     private var inputs: [AudioObjectID] = []
     private var interval: TimeInterval = 0
-    private var tickCount = 0
     private lazy var runningListener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
         MainActor.assumeIsolated { self?.inputsChanged() }
     }
@@ -4263,19 +4263,11 @@ final class RecordingWatcher {
     }
 
     private func inputsChanged() {
-        guard Prefs.showRecording else {
-            micActive = false
-            tick()
-            return
-        }
-        let active = inputs.contains { CA.isRunningSomewhere($0) }
-        guard active != micActive else { return }
-        micActive = active
+        // tick() tự đọc lại trạng thái micro; ở đây chỉ cần đánh thức nó ngay khi có thay đổi.
         tick()
     }
 
     private func tick() {
-        tickCount += 1
         guard Prefs.showRecording else {
             stopMeter()
             session = nil
@@ -4293,11 +4285,15 @@ final class RecordingWatcher {
             }
             return
         }
+        // Hỏi trạng thái chạy của vài thiết bị thu rất rẻ, còn liệt kê mọi tiến trình âm thanh thì tốn. Đọc lại ở mỗi
+        // nhịp để không phụ thuộc hoàn toàn vào thông báo; micro không chạy ở đâu thì chắc chắn không app nào đang ghi.
+        micActive = inputs.contains { CA.isRunningSomewhere($0) }
         let recording = session.map { !$0.paused } ?? false
-        // Micro rảnh và đang có phiên tạm dừng: không cần hỏi mỗi giây, chỉ cần đếm giờ ẩn / hết phiên.
-        let query = micActive || recording || session == nil || tickCount % 5 == 0
+        // recording mà micro đã tắt: hỏi thêm một lần để ghi nhận app vừa nhả micro.
+        let query = micActive || recording
         check(query: query)
-        let next: TimeInterval = micActive ? 0.5 : (session != nil ? 1 : 5)
+        // Micro rảnh và không có phiên: thông báo của CoreAudio lo việc đánh thức, nhịp 30 giây chỉ để phòng hờ.
+        let next: TimeInterval = micActive ? 0.5 : (session != nil ? 1 : 30)
         guard next != interval || timer == nil else { return }
         interval = next
         timer?.invalidate()
@@ -6113,6 +6109,7 @@ struct AppIconView: View {
 final class Panel {
     private var window: NSWindow?
     private var resignObserver: NSObjectProtocol?
+    private var closeObserver: NSObjectProtocol?
     private let title: String
     private let resizable: Bool
     private let minSize: NSSize?
@@ -6142,6 +6139,23 @@ final class Panel {
 
     func close() {
         window?.close()
+    }
+
+    private func teardownAfterClose() {
+        guard let w = window else { return }
+        [resignObserver, closeObserver].compactMap { $0 }.forEach(NotificationCenter.default.removeObserver)
+        resignObserver = nil
+        closeObserver = nil
+        window = nil
+        // Lưu vị trí trước khi nhả tên tự lưu, để cửa sổ dựng lại nhận đúng tên đó và mở về chỗ cũ.
+        if autosaveName != nil {
+            w.saveFrame(usingName: w.frameAutosaveName)
+            w.setFrameAutosaveName("")
+        }
+        // Gỡ giao diện sau khi AppKit đóng xong, để onDisappear của SwiftUI chạy và mọi theo dõi được tắt.
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { w.contentViewController = nil }
+        }
     }
 
     /// attention = app tự mở (có bản mới, vừa cập nhật, mẹo lần đầu): từ macOS 14, app trên thanh menu
@@ -6175,6 +6189,12 @@ final class Panel {
             resignObserver = NotificationCenter.default.addObserver(
                 forName: NSWindow.didResignKeyNotification, object: w, queue: .main) { [weak w] _ in
                 MainActor.assumeIsolated { w?.level = .normal }
+            }
+            // Đóng cửa sổ là bỏ hẳn giao diện bên trong: cửa sổ chỉ ẩn thì SwiftUI vẫn vẽ lại theo mọi thay đổi
+            // (pin, Bluetooth, quyền…) và việc dò quyền vẫn chạy, hao pin dù không ai nhìn. Mở lại sẽ dựng mới.
+            closeObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification, object: w, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.teardownAfterClose() }
             }
             window = w
         }

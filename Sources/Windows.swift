@@ -110,9 +110,25 @@ enum WindowLayout: String, CaseIterable, Identifiable {
     }
 }
 
+/// Xếp chồng (cascade): mọi cửa sổ cùng cỡ với "Ở giữa" (⌘⌥C), dịch đều nhau từ góc trên-trái tới góc dưới-phải
+/// để trải hết khoảng trống của màn hình. Ô 0 (cửa sổ dùng gần nhất) nằm dưới-phải, trên cùng, hiện trọn;
+/// các cửa sổ cũ hơn ló thanh tiêu đề ở phía trên-trái để bấm chọn.
+enum CascadeMath {
+    static func slots(_ n: Int, size: CGSize) -> [CGRect] {
+        guard n > 0 else { return [] }
+        let freeX = max(0, 1 - size.width), freeY = max(0, 1 - size.height)
+        guard n > 1 else { return [CGRect(x: freeX / 2, y: freeY / 2, width: size.width, height: size.height)] }
+        let sx = freeX / CGFloat(n - 1), sy = freeY / CGFloat(n - 1)
+        return (0..<n).map { k in
+            let p = CGFloat(n - 1 - k)
+            return CGRect(x: p * sx, y: p * sy, width: size.width, height: size.height)
+        }
+    }
+}
+
 /// Xếp nhiều cửa sổ cùng lúc (tính theo cửa sổ, 2 cửa sổ Finder là 2). Cửa sổ dùng gần nhất vào ô đầu (trái / trên).
 enum MultiLayout: String, CaseIterable, Identifiable {
-    case twoSide, twoStack, threeMain, threeColumns, threeRows, fourGrid, all
+    case twoSide, twoStack, threeMain, threeColumns, threeRows, fourGrid, all, cascade
     var id: String { rawValue }
 
     var title: String {
@@ -124,6 +140,7 @@ enum MultiLayout: String, CaseIterable, Identifiable {
         case .threeRows: return L("3 hàng ngang", "3 rows")
         case .fourGrid: return L("4 góc", "4 corners")
         case .all: return L("Xếp hết", "Tile all")
+        case .cascade: return L("Xếp chồng", "Cascade")
         }
     }
 
@@ -133,9 +150,12 @@ enum MultiLayout: String, CaseIterable, Identifiable {
         case .twoSide, .twoStack: return 2
         case .threeMain, .threeColumns, .threeRows: return 3
         case .fourGrid: return 4
-        case .all: return nil
+        case .all, .cascade: return nil
         }
     }
+
+    /// Kiểu đè lên nhau (chỉ Xếp chồng): hình minh hoạ cần viền để tách từng cửa sổ.
+    var overlaps: Bool { self == .cascade }
 
     func slots(_ n: Int) -> [CGRect] {
         let t: CGFloat = 1.0 / 3
@@ -151,6 +171,7 @@ enum MultiLayout: String, CaseIterable, Identifiable {
         case .fourGrid: return [CGRect(x: 0, y: 0, width: 0.5, height: 0.5), CGRect(x: 0.5, y: 0, width: 0.5, height: 0.5),
                                 CGRect(x: 0, y: 0.5, width: 0.5, height: 0.5), CGRect(x: 0.5, y: 0.5, width: 0.5, height: 0.5)]
         case .all: return Self.grid(n)
+        case .cascade: return CascadeMath.slots(n, size: WindowLayout.center.unit?.size ?? CGSize(width: 0.7, height: 0.8))
         }
     }
 
@@ -170,8 +191,14 @@ enum MultiLayout: String, CaseIterable, Identifiable {
         return out
     }
 
-    /// Hình minh hoạ (Xếp hết vẽ 6 ô).
-    var glyphSlots: [CGRect] { slots(self == .all ? 6 : (count ?? 6)) }
+    /// Hình minh hoạ (Xếp hết vẽ 6 ô, Xếp chồng vẽ 3 cửa sổ).
+    var glyphSlots: [CGRect] {
+        switch self {
+        case .all: return slots(6)
+        case .cascade: return slots(3)
+        default: return slots(count ?? 6)
+        }
+    }
 
     var hotAction: HotAction {
         switch self {
@@ -182,6 +209,7 @@ enum MultiLayout: String, CaseIterable, Identifiable {
         case .threeRows: return .winMultiThreeRows
         case .fourGrid: return .winMultiFourGrid
         case .all: return .winMultiAll
+        case .cascade: return .winMultiCascade
         }
     }
 }
@@ -368,7 +396,7 @@ enum WindowSnap {
             reportStatus(L("Cần \(need) cửa sổ đang mở trên màn hình này, đang thấy \(picked.count)", "Needs \(need) open windows on this display, found \(picked.count)"), model: m)
             return
         }
-        guard picked.count >= (layout == .all ? 2 : 1) else {
+        guard picked.count >= (layout.count == nil ? 2 : 1) else {
             reportStatus(L("Cần ít nhất 2 cửa sổ đang mở", "Needs at least 2 open windows"), model: m)
             return
         }
@@ -609,13 +637,20 @@ struct TilesGlyph: View {
     var width: CGFloat = 22
     var height: CGFloat = 15
     var tint: Color = .white
+    var outlined = false
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: 3).strokeBorder(Color.white.opacity(0.5), lineWidth: 1.2)
-            ForEach(Array(slots.enumerated()), id: \.offset) { i, u in
+            // Vẽ ô 0 (cửa sổ chính) sau cùng để nó nằm trên khi các ô đè nhau (Xếp chồng).
+            ForEach(Array(slots.enumerated()).reversed(), id: \.offset) { i, u in
                 RoundedRectangle(cornerRadius: 1.5)
-                    .fill(tint.opacity(i == 0 ? 0.95 : 0.5))
+                    .fill(tint.opacity(i == 0 ? 0.95 : (outlined ? 0.7 : 0.5)))
+                    .overlay {
+                        if outlined {
+                            RoundedRectangle(cornerRadius: 1.5).strokeBorder(Color.black.opacity(0.55), lineWidth: 0.8)
+                        }
+                    }
                     .frame(width: max(u.width * (width - 4) - 1, 2), height: max(u.height * (height - 4) - 1, 2))
                     .offset(x: 2 + u.minX * (width - 4) + 0.5, y: 2 + u.minY * (height - 4) + 0.5)
             }
@@ -787,7 +822,7 @@ struct WindowsView: View {
                                 let align: Alignment = (col == row.count - 1 && row.count >= 4) ? .topTrailing : .top
                                 SnapTile(name: tileTag(l.title, action: l.hotAction), width: 76, tagAlignment: align, action: { WindowSnap.arrange(l, model: m) }) {
                                     VStack(spacing: 3) {
-                                        TilesGlyph(slots: l.glyphSlots, width: 26, height: 17, tint: Tab.windows.tint)
+                                        TilesGlyph(slots: l.glyphSlots, width: 26, height: 17, tint: Tab.windows.tint, outlined: l.overlaps)
                                         Text(l.title).font(.system(size: 9.5, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
                                             .foregroundStyle(.white.opacity(0.8))
                                     }

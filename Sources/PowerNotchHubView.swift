@@ -431,6 +431,9 @@ struct PowerSystemHubView: View {
             .padding(10)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.07)))
+            // Chỉ đo CPU từng app khi danh sách này đang hiện trên màn hình.
+            .onAppear { power.setEnergyConsumersVisible(true) }
+            .onDisappear { power.setEnergyConsumersVisible(false) }
         }
         .fixedSize(horizontal: false, vertical: true)
     }

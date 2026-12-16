@@ -55,6 +55,8 @@ final class PowerManager: ObservableObject {
     private var lastDefaultAudioDevice: AudioDeviceID = 0
     private var audioListenerBlock: AudioObjectPropertyListenerBlock?
     private var started = false
+    private var energyViewers = 0
+    private var energyMonitoring = false
 
     private let chargeOverrideDefaultsKey = "pm.chargeOverrideState"
 
@@ -94,11 +96,7 @@ final class PowerManager: ObservableObject {
             self?.handleBluetoothUpdate(devices)
         }
 
-        if settings.showEnergyConsumers {
-            energyService.startMonitoring { [weak self] apps in
-                self?.topEnergyApps = apps
-            }
-        }
+        syncEnergyMonitoring()
 
         systemService.startLowPowerObserver { [weak self] enabled in
             self?.isLowPowerModeEnabled = enabled
@@ -117,6 +115,7 @@ final class PowerManager: ObservableObject {
         batteryService.stopMonitoring()
         bluetoothService.stopMonitoring()
         energyService.stopMonitoring()
+        energyMonitoring = false
         systemService.stopLowPowerObserver()
         systemService.stopNotificationDismisser()
         SystemSoundPlayer.shared.stop()
@@ -214,13 +213,27 @@ final class PowerManager: ObservableObject {
 
     func setEnergyConsumersEnabled(_ enabled: Bool) {
         settings.showEnergyConsumers = enabled
-        if enabled {
+        if !enabled { topEnergyApps = [] }
+        syncEnergyMonitoring()
+    }
+
+    /// Danh sách app tiêu tốn năng lượng hiện / ẩn (popover Thanh Menu, thẻ Pin trên tai thỏ).
+    /// Quét toàn bộ tiến trình mỗi 10 giây chỉ chạy khi có ít nhất một danh sách đang hiện.
+    func setEnergyConsumersVisible(_ visible: Bool) {
+        energyViewers = max(0, energyViewers + (visible ? 1 : -1))
+        syncEnergyMonitoring()
+    }
+
+    private func syncEnergyMonitoring() {
+        let wanted = started && settings.showEnergyConsumers && energyViewers > 0
+        guard wanted != energyMonitoring else { return }
+        energyMonitoring = wanted
+        if wanted {
             energyService.startMonitoring { [weak self] apps in
                 self?.topEnergyApps = apps
             }
         } else {
             energyService.stopMonitoring()
-            topEnergyApps = []
         }
     }
 
