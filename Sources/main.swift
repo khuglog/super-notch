@@ -7614,6 +7614,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Phím tắt toàn hệ thống vừa được bấm.
     func perform(_ a: HotAction) {
+        // Phím của khối đã tắt đã bị bỏ đăng ký; kiểm lại phòng khi phím bấm tới đúng lúc khối vừa tắt.
+        guard HotkeyCenter.isEnabled(a) else { return }
         if let layout = a.windowLayout {
             WindowSnap.apply(layout, model: model)
             return
@@ -7762,6 +7764,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Bảng lớn: cửa sổ chứa hết Bộ nhớ tạm và Kệ file.
     func showLibrary(_ tab: LibraryTab) {
+        // Chỉ mở ở thẻ của khối đang bật; không còn khối nào thì không mở.
+        guard let tab = LibraryTab.resolve(tab, enabled: FeatureCenter.shared.enabled) else { return }
         controller.collapse(restoreFocus: false)
         model.libraryTab = tab
         LibraryWindow.shared.show(model)

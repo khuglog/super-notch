@@ -241,6 +241,27 @@ enum LibraryTab: String, CaseIterable {
         case .translate: return Tab.translate.symbol
         }
     }
+
+    /// Khối chức năng của thẻ (raw value trùng nhau).
+    var feature: Feature {
+        switch self {
+        case .clipboard: return .clipboard
+        case .shelf: return .shelf
+        case .notes: return .notes
+        case .translate: return .translate
+        }
+    }
+
+    /// Các thẻ Bảng lớn mà khối đang bật, giữ thứ tự gốc. Rỗng = không có gì để hiện, Bảng lớn không mở.
+    static func available(enabled: Set<Feature>) -> [LibraryTab] {
+        allCases.filter { enabled.contains($0.feature) }
+    }
+
+    /// Thẻ sẽ hiện khi muốn mở `preferred`: chính nó nếu khối còn bật, không thì thẻ bật đầu tiên; `nil` nếu không còn thẻ nào.
+    static func resolve(_ preferred: LibraryTab, enabled: Set<Feature>) -> LibraryTab? {
+        let tabs = available(enabled: enabled)
+        return tabs.contains(preferred) ? preferred : tabs.first
+    }
 }
 
 /// Nền kính: Liquid Glass của hệ thống trên macOS 26 trở lên, kính mờ ở bản cũ hơn.
@@ -294,6 +315,8 @@ struct GlassCapsule: ViewModifier {
 
 struct LibraryView: View {
     @ObservedObject var m: NotchModel
+    /// Bảng lớn chỉ hiện thẻ của khối đang bật; khối tắt khi đang mở thì thẻ biến mất và nhảy sang thẻ còn bật.
+    @ObservedObject private var features = FeatureCenter.shared
     @State private var shelfSearch = ""
     // Giữ khung chọn mà không theo dõi nó: kéo khung chỉ vẽ lại phần khung, không vẽ lại cả hàng thẻ.
     @State private var bigMarquee = MarqueeState()
@@ -305,7 +328,7 @@ struct LibraryView: View {
     var body: some View {
         VStack(spacing: 12) {
             HStack(spacing: 8) {
-                ForEach(LibraryTab.allCases, id: \.self) { t in
+                ForEach(LibraryTab.available(enabled: features.enabled), id: \.self) { t in
                     Button {
                         withAnimation(HoverAnim.layout) { m.libraryTab = t }
                     } label: {
@@ -391,6 +414,16 @@ struct LibraryView: View {
             appeared = false
             withAnimation(.spring(response: 0.42, dampingFraction: 0.78)) { appeared = true }
         }
+        .onChange(of: features.enabled) { _, enabled in keepTabAvailable(enabled) }
+    }
+
+    /// Thẻ đang xem vừa bị tắt khối: nhảy sang thẻ còn bật. Không còn thẻ nào thì đóng Bảng lớn.
+    private func keepTabAvailable(_ enabled: Set<Feature>) {
+        guard let t = LibraryTab.resolve(m.libraryTab, enabled: enabled) else {
+            LibraryWindow.shared.close()
+            return
+        }
+        if t != m.libraryTab { withAnimation(HoverAnim.layout) { m.libraryTab = t } }
     }
 
     private func badge(_ n: Int) -> some View {

@@ -4,6 +4,7 @@
 // Finder dùng ⌃⌘ + số (nhóm theo); macOS dùng ⇧⌘3/4/5 và ⌃ + số.
 
 import AppKit
+import Combine
 import SwiftUI
 import Carbon.HIToolbox
 
@@ -257,6 +258,22 @@ enum HotAction: String, CaseIterable, Identifiable {
 
     /// Phím mở mục chỉ chạy khi Cách mở tai thỏ có Phím tắt. Ẩn / hiện và Dịch nhanh luôn chạy.
     var opensNotch: Bool { tab != nil && self != .translate }
+
+    /// Khối chức năng mà phím này thuộc về: khối tắt thì phím bị bỏ đăng ký. `nil` = phím lõi, không khối nào tắt được
+    /// (`library` là ngoại lệ có luật riêng, xem `HotkeyCenter.featureAllows`).
+    var feature: Feature? {
+        if isWindowAction { return .windows }
+        if let t = tab { return Feature(tab: t) }
+        switch self {
+        case .captureRegion, .captureScroll, .captureWindow, .captureOCR, .captureMeasure, .recordToggle: return .capture
+        case .floatingClipboard: return .clipboard
+        case .calendarSchedule: return .notes
+        case .togglePomodoro, .eyeBreakNow: return .timer
+        case .toggleFloatingPlayer: return .media
+        case .toggleHidden, .togglePresentationMode, .library, .toggleMenuBarHider: return nil
+        default: return nil
+        }
+    }
 }
 
 extension Notification.Name {
@@ -272,6 +289,11 @@ enum HotkeyCenter {
     private static var activeRecorderAction: HotAction?
     /// Phím đăng ký không được (đang bị app khác giữ bằng phím tắt toàn hệ thống).
     static private(set) var failed: Set<HotAction> = []
+    /// Theo dõi bật / tắt khối chức năng để đăng ký lại phím. Chỉ đăng ký một lần, trong `install()`.
+    private static var featureSub: AnyCancellable?
+
+    /// Các phím đã được đăng ký ở lần `registerAll()` gần nhất (kể cả phím bị app khác giữ, vì đã được thử).
+    static var registered: Set<HotAction> { Set(refs.keys).union(failed) }
 
     private static func key(_ a: HotAction) -> String { "hotkey.\(a.rawValue)" }
 
@@ -300,8 +322,17 @@ enum HotkeyCenter {
     }
 
     static func isEnabled(_ a: HotAction) -> Bool {
+        guard featureAllows(a, enabled: FeatureCenter.shared.enabled) else { return false }
         if a.isWindowAction { return Prefs.windowHotkeysEnabled }
         return !(a.opensNotch && Prefs.openMode == .hover)
+    }
+
+    /// Luật thuần: khối của phím còn bật không. Phím không thuộc khối nào thì luôn được,
+    /// trừ `library` (⌃⇧L) chỉ chạy khi còn ít nhất một thẻ Bảng lớn (Kệ file / Bộ nhớ tạm / Ghi chú / Dịch) bật.
+    static func featureAllows(_ a: HotAction, enabled: Set<Feature>) -> Bool {
+        if a == .library { return !LibraryTab.available(enabled: enabled).isEmpty }
+        guard let f = a.feature else { return true }
+        return enabled.contains(f)
     }
 
     /// Hành động khác đang dùng đúng tổ hợp này (để không cho gán trùng).
@@ -312,6 +343,15 @@ enum HotkeyCenter {
     private static func install() {
         guard !installed else { return }
         installed = true
+        // Đổi trạng thái khối là đăng ký lại phím. Publisher của @Published phát TRƯỚC khi gán `enabled`,
+        // nên hoãn sang vòng lặp main kế tiếp để `isEnabled` đọc được giá trị mới.
+        featureSub = FeatureCenter.shared.$enabled
+            .dropFirst()
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { _ in
+                MainActor.assumeIsolated { HotkeyCenter.registerAll() }
+            }
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
             var hk = EventHotKeyID()

@@ -291,7 +291,8 @@ struct WelcomeView: View {
     @MainActor
     static func openShortcuts() -> [String] {
         Tab.permanentTabs.compactMap { tab in
-            guard let action = HotAction(rawValue: tab.rawValue), HotkeyCenter.isEnabled(action) else { return nil }
+            guard FeatureCenter.shared.isEnabled(tab: tab),
+                  let action = HotAction(rawValue: tab.rawValue), HotkeyCenter.isEnabled(action) else { return nil }
             return HotkeyCenter.combo(action)?.display
         }
     }
