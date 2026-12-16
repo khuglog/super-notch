@@ -85,9 +85,12 @@ struct NotchWingLayout: Equatable {
     static func split(_ tabs: [Tab], musicSlot: Bool) -> (left: [Tab], right: [Tab]) {
         let n = tabs.count
         let music = musicSlot ? 1 : 0
-        var best = max(0, n - rightTabs)
+        // Hơn 10 mục (không xảy ra với các mục hiện có) thì cận dưới vượt cận trên: kẹp lại để khoảng chạy luôn hợp lệ.
+        let lo = max(0, n - rightTabs)
+        let hi = max(lo, min(leftTabs, n))
+        var best = lo
         var bestDiff = Int.max
-        for k in max(0, n - rightTabs)...min(leftTabs, n) {
+        for k in lo...hi {
             let diff = abs((k + music) - ((n - k) + rightExtras))
             if diff < bestDiff || (diff == bestDiff && k > best) {
                 best = k
@@ -199,8 +202,9 @@ struct NotchHeader: View {
             // Cánh phải dồn về mép phải, như icon trạng thái trên thanh menu.
             HStack(spacing: 0) {
                 ForEach(right) { slotButton($0, lay) }
+                // Cánh phải không còn mục nào thì vạch ngăn thừa: ẩn đi nhưng giữ khe để ⚙ ⋯ không xê dịch.
                 Rectangle()
-                    .fill(Color.white.opacity(0.14))
+                    .fill(Color.white.opacity(right.isEmpty ? 0 : 0.14))
                     .frame(width: 1, height: 14)
                     .frame(width: NotchWingLayout.utilityGap)
                 utilityButtons(lay)
@@ -209,6 +213,8 @@ struct NotchHeader: View {
         }
         .frame(height: lay.stripHeight)
         .animation(reduceMotion ? HoverAnim.micro : HoverAnim.layout, value: tabs)
+        // Bật / tắt Nhạc lúc không phát: danh sách mục không đổi nhưng cách chia hai cánh đổi.
+        .animation(reduceMotion ? HoverAnim.micro : HoverAnim.layout, value: lay.left)
     }
 
     private func slotButton(_ t: Tab, _ lay: NotchWingLayout) -> some View {
@@ -345,6 +351,7 @@ struct NotchHeader: View {
             ForEach(tabs) { glyph($0, lay) }
         }
         .animation(reduceMotion ? HoverAnim.micro : HoverAnim.layout, value: tabs)
+        .animation(reduceMotion ? HoverAnim.micro : HoverAnim.layout, value: lay.left)
         .allowsHitTesting(false)
     }
 
@@ -460,6 +467,26 @@ struct NotchHeader: View {
 
     // MARK: Menu ⋯
 
+    /// Các khối có thẻ trong Bảng lớn (trùng raw value với `LibraryTab`).
+    private static let libraryFeatures: Set<Feature> = [.clipboard, .shelf, .notes, .translate]
+
+    /// Nhãn mục menu dẫn tới một khối: khối đang tắt thì thêm "· Đang tắt".
+    private static func blockLabel(_ vi: String, _ en: String, on: Bool) -> String {
+        on ? L(vi, en) : L("\(vi) · Đang tắt", "\(en) · Off")
+    }
+
+    /// Mở Bảng lớn ở thẻ còn bật: thẻ đang chọn nếu khối của nó bật, không thì thẻ bật đầu tiên.
+    /// Không còn thẻ nào bật thì bật khối của thẻ đang chọn rồi mở.
+    private static func openLibrary(preferred: LibraryTab) {
+        let center = FeatureCenter.shared
+        let on: (LibraryTab) -> Bool = { t in Feature(rawValue: t.rawValue).map { center.isEnabled($0) } ?? false }
+        if !LibraryTab.allCases.contains(where: on), let f = Feature(rawValue: preferred.rawValue) {
+            center.set(f, enabled: true)
+        }
+        let tab = on(preferred) ? preferred : (LibraryTab.allCases.first(where: on) ?? preferred)
+        AppDelegate.shared?.showLibrary(tab)
+    }
+
     @ViewBuilder
     private var appMenuItems: some View {
         Button(L("Mẹo dùng mục này", "Tips for this tab")) {
@@ -489,10 +516,13 @@ struct NotchHeader: View {
             }
             Divider()
         }
-        Button(L("Mở Bảng lớn…", "Open Big Board…")) {
-            AppDelegate.shared?.showLibrary(m.libraryTab)
+        // Lối vào khối đang tắt vẫn hiện, kèm "· Đang tắt": bấm vào thì bật khối đó rồi mở (spec §6.3).
+        let libraryOn = !features.enabled.isDisjoint(with: Self.libraryFeatures)
+        Button(Self.blockLabel("Mở Bảng lớn…", "Open Big Board…", on: libraryOn)) {
+            Self.openLibrary(preferred: m.libraryTab)
         }
-        Button(L("Dọn dẹp & Gỡ ứng dụng…", "Cleaner & Uninstaller…")) {
+        Button(Self.blockLabel("Dọn dẹp & Gỡ ứng dụng…", "Cleaner & Uninstaller…", on: features.isEnabled(.cleaner))) {
+            FeatureCenter.shared.set(.cleaner, enabled: true)
             AppDelegate.shared?.controller.collapse(restoreFocus: false)
             CleanerDetailWindow.shared.show()
         }
@@ -500,8 +530,11 @@ struct NotchHeader: View {
             AppDelegate.shared?.controller.collapse(restoreFocus: false)
             BatteryHistoryWindow.shared.show()
         }
-        Button(L("Khoá Bộ nhớ tạm riêng tư", "Lock Private Clipboard")) {
-            PrivateVault.shared.lock()
+        // Bộ nhớ tạm tắt thì két riêng tư đã khoá sẵn: bỏ mục này.
+        if features.isEnabled(.clipboard) {
+            Button(L("Khoá Bộ nhớ tạm riêng tư", "Lock Private Clipboard")) {
+                PrivateVault.shared.lock()
+            }
         }
         Button(PresentationModeController.shared.isActive
                ? L("Tắt Chế độ Thuyết trình", "Exit Presentation Mode")

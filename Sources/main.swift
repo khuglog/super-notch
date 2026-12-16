@@ -280,6 +280,51 @@ enum Transient: Equatable {
             return false
         }
     }
+
+    /// Khối sinh ra thông báo này: khối đang tắt thì không hiện. nil = lõi (pin, mạng, quyền, cập nhật, Handoff…).
+    var feature: Feature? {
+        switch self {
+        case .copied: return .clipboard
+        case .fileCut: return .shelf
+        case .screenshot, .recording, .colorPicked: return .capture
+        case .appLeftovers: return .cleaner
+        case .timerDone, .eyeBreak: return .timer
+        case .meetingAlert: return .notes
+        case .displayOSD: return .display
+        case .bluetooth, .charging, .unplugged, .powerAlert, .handoffSyncing, .handoffDevice, .handoffActivity,
+             .permissionRequired, .offline, .online, .updateAvailable, .message:
+            return nil
+        }
+    }
+}
+
+/// Thứ hiện ở dạng gọn hai bên tai thỏ, theo đúng thứ tự ưu tiên (thứ đứng trước thắng).
+/// Một nguồn duy nhất cho `IslandView.phase`, hai cánh dạng gọn, `NotchController.compactShowing` và thứ tự mở của `expand()`.
+enum CompactItem: CaseIterable {
+    case scrollCapture, captureCountdown, recordCountdown, screenRecording, pasteStack, micRecording,
+         timer, eyeBreak, pomodoro, meeting, downloads, music, keepAwake
+
+    /// Khối cần bật để hiện. nil = lõi (chấm ghi âm micro không thuộc khối nào).
+    var feature: Feature? {
+        switch self {
+        case .scrollCapture, .captureCountdown, .recordCountdown, .screenRecording: return .capture
+        case .pasteStack: return .clipboard
+        case .micRecording: return nil
+        case .timer, .eyeBreak, .pomodoro, .keepAwake: return .timer
+        case .meeting: return .notes
+        case .downloads: return .shelf
+        case .music: return .media
+        }
+    }
+
+    /// Hàm thuần: giữ các thứ đang chạy mà khối của chúng đang bật, theo thứ tự ưu tiên.
+    static func resolve(active: Set<CompactItem>, features: Set<Feature>) -> [CompactItem] {
+        allCases.filter { item in
+            guard active.contains(item) else { return false }
+            guard let f = item.feature else { return true }
+            return features.contains(f)
+        }
+    }
 }
 
 struct NowPlaying: Equatable {
@@ -527,9 +572,71 @@ final class NotchModel: ObservableObject {
     var hasPlayingMedia: Bool { nowPlaying?.playing == true && !(nowPlaying?.title.isEmpty ?? true) }
     /// Tab Nhạc chỉ hiện khi đang phát, hoặc người dùng đang mở tab Nhạc và vừa tạm dừng (chưa đóng/chuyển tab).
     var showsMediaTab: Bool { hasPlayingMedia || (expanded && tab == .media && !(nowPlaying?.title.isEmpty ?? true)) }
-    var visibleTabs: [Tab] { showsMediaTab ? [.media] + Tab.permanentTabs : Tab.permanentTabs }
     var timerCompact: Bool { Prefs.showTimer && timer.running }
     var keepAwakeCompact: Bool { keepAwakeActive }
+
+    /// Các thứ đang chạy cần dạng gọn (chưa lọc theo khối bật).
+    var activeCompactItems: Set<CompactItem> {
+        var s: Set<CompactItem> = []
+        if ScrollingCaptureController.shared.isActive { s.insert(.scrollCapture) }
+        if CaptureEngine.shared.countdownRemaining > 0 { s.insert(.captureCountdown) }
+        let recorder = ScreenRecorderEngine.shared
+        if recorder.countdownRemaining > 0 { s.insert(.recordCountdown) }
+        if recorder.isActive { s.insert(.screenRecording) }
+        if stack != nil { s.insert(.pasteStack) }
+        if recording != nil { s.insert(.micRecording) }
+        if timerCompact { s.insert(.timer) }
+        if EyeBreakEngine.shared.isBreakActive { s.insert(.eyeBreak) }
+        if Prefs.showTimer && PomodoroEngine.shared.isCompactVisible { s.insert(.pomodoro) }
+        if Prefs.showCalendarCompact && CalendarReminderStore.shared.compactMeetingEvent != nil { s.insert(.meeting) }
+        if downloads != nil { s.insert(.downloads) }
+        if musicCompact { s.insert(.music) }
+        if keepAwakeCompact { s.insert(.keepAwake) }
+        return s
+    }
+
+    /// Các thứ dạng gọn được hiện với bộ khối `features`, theo thứ tự ưu tiên.
+    func compactItems(features: Set<Feature>) -> [CompactItem] {
+        CompactItem.resolve(active: activeCompactItems, features: features)
+    }
+
+    /// Thứ đang chiếm dạng gọn (nil = không có gì, tai thỏ rảnh).
+    func compactItem(features: Set<Feature>) -> CompactItem? { compactItems(features: features).first }
+
+    /// Mở tai thỏ khi đang có dạng gọn: vào thẳng mục của thứ đó. Đang tải file thì Kệ file đi trước,
+    /// còn lại theo thứ tự ưu tiên của dạng gọn. Trả về false nếu không có thứ nào có mục để mở.
+    @discardableResult
+    func applyCompactPriority(features: Set<Feature>) -> Bool {
+        let items = compactItems(features: features)
+        if items.contains(.downloads) { tab = .shelf; return true }
+        for item in items {
+            switch item {
+            case .timer: timerSubTab = .timer; tab = .timer
+            case .eyeBreak: timerSubTab = .eyeBreak; tab = .timer
+            case .pomodoro: timerSubTab = .pomodoro; tab = .timer
+            case .meeting: notesSubTab = .schedule; tab = .notes
+            case .music: tab = .media
+            case .keepAwake: timerSubTab = .keepAwake; tab = .timer
+            default: continue
+            }
+            return true
+        }
+        return false
+    }
+
+    /// Mục dự phòng khi mục mong muốn không mở được (khối tắt, hoặc Nhạc không còn phát).
+    func fallbackTab(preferred: Tab? = nil, enabled: Set<Feature>) -> Tab {
+        FeatureRules.fallbackTab(preferred: preferred, last: lastPermanentTab, enabled: enabled)
+    }
+
+    /// Mục đang mở thuộc khối vừa tắt: chuyển ngay sang mục dự phòng, không để thân tai thỏ trống.
+    func ensureVisibleTab() { ensureVisibleTab(enabled: FeatureCenter.shared.enabled) }
+
+    /// Bản nhận bộ khối trực tiếp: dùng trong `sink` của `$enabled` (phát trước khi gán) và trong kiểm thử.
+    func ensureVisibleTab(enabled: Set<Feature>) {
+        guard !enabled.contains(Feature(tab: tab)) else { return }
+        tab = fallbackTab(enabled: enabled)
+    }
 
     var draggingOut = false
     private var transientTimer: Timer?
@@ -961,6 +1068,8 @@ struct IslandView: View {
     @ObservedObject private var pomodoro = PomodoroEngine.shared
     @ObservedObject private var eyeBreak = EyeBreakEngine.shared
     @ObservedObject private var calendarStore = CalendarReminderStore.shared
+    /// Khối tắt thì dạng gọn của nó biến mất ngay.
+    @ObservedObject private var features = FeatureCenter.shared
 
     enum Phase: Equatable { case idle, compact, banner, expanded }
 
@@ -979,7 +1088,7 @@ struct IslandView: View {
         if let t = m.transient {
             return m.showsTransientAsCompact(t) ? .compact : .banner
         }
-        if scroller.isActive || capture.countdownRemaining > 0 || recorder.isActive || recorder.countdownRemaining > 0 || m.stack != nil || m.recording != nil || m.timerCompact || (Prefs.showTimer && pomodoro.isCompactVisible) || eyeBreak.isBreakActive || (Prefs.showCalendarCompact && calendarStore.compactMeetingEvent != nil) || m.downloads != nil || m.musicCompact || m.keepAwakeCompact { return .compact }
+        if m.compactItem(features: features.enabled) != nil { return .compact }
         return .idle
     }
 
@@ -1228,6 +1337,8 @@ struct CompactView: View {
     @ObservedObject private var pomodoro = PomodoroEngine.shared
     @ObservedObject private var eyeBreak = EyeBreakEngine.shared
     @ObservedObject private var calendarStore = CalendarReminderStore.shared
+    /// Chọn thứ hiện ở hai cánh cùng một nguồn với `IslandView.phase` (bỏ qua khối đang tắt).
+    @ObservedObject private var features = FeatureCenter.shared
     @State private var leadingW: CGFloat = 24
     @State private var trailingW: CGFloat = 24
 
@@ -1267,30 +1378,31 @@ struct CompactView: View {
     }
 
     @ViewBuilder var leading: some View {
+        let item = m.compactItem(features: features.enabled)
         if let t = m.transient, m.showsTransientAsCompact(t) {
             compactTransientLeading(t)
-        } else if scroller.isActive {
+        } else if item == .scrollCapture {
             HStack(spacing: 5) {
                 Image(systemName: "arrow.up.and.down.text.horizontal")
                 Text(L("Chụp cuộn", "Scrolling"))
             }
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(NotchPalette.textPrimary)
-        } else if capture.countdownRemaining > 0 {
+        } else if item == .captureCountdown {
             HStack(spacing: 5) {
                 Image(systemName: "camera.viewfinder")
                 Text(L("Chụp ảnh", "Capture"))
             }
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(NotchPalette.textPrimary)
-        } else if recorder.countdownRemaining > 0 {
+        } else if item == .recordCountdown {
             HStack(spacing: 5) {
                 Image(systemName: "record.circle")
                 Text(L("Quay hình", "Record"))
             }
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(NotchPalette.destructive)
-        } else if recorder.isActive {
+        } else if item == .screenRecording {
             HStack(spacing: 6) {
                 Image(systemName: recorder.isPaused ? "pause.circle.fill" : "record.circle.fill")
                     .font(.system(size: 11, weight: .bold))
@@ -1300,16 +1412,16 @@ struct CompactView: View {
                     .monospacedDigit()
                     .foregroundStyle(recorder.isPaused ? NotchPalette.warning : NotchPalette.textPrimary)
             }
-        } else if m.stack != nil {
+        } else if item == .pasteStack {
             HStack(spacing: 5) {
                 Image(systemName: "square.stack.3d.up.fill")
                 Text(L("Copy liên tục", "Paste Stack"))
             }
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(NotchPalette.warning)
-        } else if let r = m.recording {
+        } else if item == .micRecording, let r = m.recording {
             RecordingBadge(info: r)
-        } else if m.timerCompact {
+        } else if item == .timer {
             HStack(spacing: 5) {
                 Image(systemName: m.timer.mode == .countdown ? "timer" : "stopwatch")
                     .foregroundStyle(NotchPalette.warning)
@@ -1320,7 +1432,7 @@ struct CompactView: View {
                 }
             }
             .font(.system(size: 12, weight: .semibold))
-        } else if eyeBreak.isBreakActive {
+        } else if item == .eyeBreak {
             HStack(spacing: 5) {
                 Image(systemName: "eye.fill")
                     .foregroundStyle(NotchPalette.positive)
@@ -1328,7 +1440,7 @@ struct CompactView: View {
                     .foregroundStyle(NotchPalette.positive)
             }
             .font(.system(size: 12, weight: .semibold))
-        } else if Prefs.showTimer && pomodoro.isCompactVisible {
+        } else if item == .pomodoro {
             HStack(spacing: 5) {
                 Image(systemName: pomodoro.phase.symbol)
                     .foregroundStyle(pomodoro.phase.tint)
@@ -1339,7 +1451,7 @@ struct CompactView: View {
                 }
             }
             .font(.system(size: 12, weight: .semibold))
-        } else if Prefs.showCalendarCompact, let ev = calendarStore.compactMeetingEvent {
+        } else if item == .meeting, let ev = calendarStore.compactMeetingEvent {
             HStack(spacing: 5) {
                 Image(systemName: ev.meetingURL != nil ? "video.fill" : "calendar")
                     .foregroundStyle(NotchPalette.accent)
@@ -1348,7 +1460,7 @@ struct CompactView: View {
                     .lineLimit(1)
             }
             .font(.system(size: 11.5, weight: .semibold))
-        } else if let d = m.downloads {
+        } else if item == .downloads, let d = m.downloads {
             HStack(spacing: 5) {
                 Image(systemName: d.copying ? "doc.on.doc.fill" : "arrow.down.circle.fill")
                     .foregroundStyle(NotchPalette.info)
@@ -1362,9 +1474,9 @@ struct CompactView: View {
             }
             .font(.system(size: 12, weight: .semibold))
             .help(d.name)
-        } else if m.musicCompact {
+        } else if item == .music {
             ArtworkView(image: m.artwork, size: 20, radius: 5)
-        } else if m.keepAwakeCompact {
+        } else if item == .keepAwake {
             HStack(spacing: 5) {
                 Image(systemName: "cup.and.saucer.fill")
                     .foregroundStyle(NotchPalette.warning)
@@ -1376,26 +1488,27 @@ struct CompactView: View {
     }
 
     @ViewBuilder var trailing: some View {
+        let item = m.compactItem(features: features.enabled)
         if let t = m.transient, m.showsTransientAsCompact(t) {
             compactTransientTrailing(t)
-        } else if scroller.isActive {
+        } else if item == .scrollCapture {
             NumericReadout(text: "\(scroller.stitchedHeightPx)px", template: "88888px")
                 .font(.system(size: 12, weight: .bold, design: .rounded))
                 .foregroundStyle(NotchPalette.textPrimary)
                 .contentTransition(.numericText())
-        } else if capture.countdownRemaining > 0 {
+        } else if item == .captureCountdown {
             Text("\(capture.countdownRemaining)s")
                 .font(.system(size: 13, weight: .bold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(NotchPalette.textPrimary)
                 .contentTransition(.numericText())
-        } else if recorder.countdownRemaining > 0 {
+        } else if item == .recordCountdown {
             Text("\(recorder.countdownRemaining)s")
                 .font(.system(size: 13, weight: .bold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(NotchPalette.destructive)
                 .contentTransition(.numericText())
-        } else if recorder.isActive {
+        } else if item == .screenRecording {
             HStack(spacing: 5) {
                 NotchMiniIconButton(
                     symbol: recorder.isPaused ? "play.fill" : "pause.fill",
@@ -1421,7 +1534,7 @@ struct CompactView: View {
                     recorder.stopRecording()
                 }
             }
-        } else if let s = m.stack {
+        } else if item == .pasteStack, let s = m.stack {
             Text(s.isEmpty ? "0" : "\(m.stackPasted)/\(s.count)")
                 .font(.system(size: 12, weight: .semibold))
                 .monospacedDigit()
@@ -1429,9 +1542,9 @@ struct CompactView: View {
                 .contentTransition(.numericText())
                 .animation(.spring(response: 0.3), value: m.stackPasted)
                 .animation(.spring(response: 0.3), value: s.count)
-        } else if m.recording != nil {
+        } else if item == .micRecording {
             LiveWaveform()
-        } else if m.timerCompact {
+        } else if item == .timer {
             if m.timer.mode == .countdown {
                 TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
                     let total = max(m.timer.countdownTotal, 1)
@@ -1447,12 +1560,12 @@ struct CompactView: View {
             } else {
                 Text(L("Bấm giờ", "Stopwatch")).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.6))
             }
-        } else if eyeBreak.isBreakActive {
+        } else if item == .eyeBreak {
             Text("\(eyeBreak.breakRemainingSeconds)s")
                 .font(.system(size: 12, weight: .bold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(NotchPalette.positive)
-        } else if Prefs.showTimer && pomodoro.isCompactVisible {
+        } else if item == .pomodoro {
             TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
                 ZStack {
                     Circle().stroke(Color.white.opacity(0.18), lineWidth: 2.5)
@@ -1463,7 +1576,7 @@ struct CompactView: View {
                 }
                 .frame(width: 16, height: 16)
             }
-        } else if Prefs.showCalendarCompact, let ev = calendarStore.compactMeetingEvent {
+        } else if item == .meeting, let ev = calendarStore.compactMeetingEvent {
             TimelineView(.periodic(from: .now, by: 15)) { ctx in
                 let mins = ev.minutesUntilStart(from: ctx.date)
                 Text(mins <= 0 ? L("Ngay bây giờ", "Now") : L("\(mins)p", "\(mins)m"))
@@ -1471,7 +1584,7 @@ struct CompactView: View {
                     .monospacedDigit()
                     .foregroundStyle(NotchPalette.accent)
             }
-        } else if let d = m.downloads {
+        } else if item == .downloads, let d = m.downloads {
             HStack(spacing: 6) {
                 // Luôn giữ chỗ cho tốc độ (kể cả lúc chưa đo / tạm đứng) để tai thỏ không co giãn theo từng chữ số.
                 NumericReadout(
@@ -1482,16 +1595,16 @@ struct CompactView: View {
                 .foregroundStyle(.white.opacity(d.bytesPerSecond > 0 ? 0.6 : 0.35))
                 ProgressRing(fraction: d.fraction)
             }
-        } else if m.musicCompact {
+        } else if item == .music {
             HStack(spacing: 6) {
-                if m.keepAwakeCompact {
+                if m.keepAwakeCompact && features.enabled.contains(.timer) {
                     Image(systemName: "cup.and.saucer.fill")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(NotchPalette.warning)
                 }
                 MusicBars().frame(width: 18, height: 18)
             }
-        } else if m.keepAwakeCompact {
+        } else if item == .keepAwake {
             if let endsAt = m.keepAwakeEndsAt {
                 TimelineView(.periodic(from: .now, by: 1)) { ctx in
                     Text(formatClock(endsAt.timeIntervalSince(ctx.date)))
@@ -2920,6 +3033,8 @@ struct Waveform: View {
 
 struct ExpandedView: View {
     @ObservedObject var m: NotchModel
+    /// Kệ file tắt thì tai thỏ không nhận file thả vào.
+    @ObservedObject private var features = FeatureCenter.shared
 
     var body: some View {
         VStack(spacing: 8) {
@@ -2948,7 +3063,8 @@ struct ExpandedView: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 14)
         .foregroundStyle(.white)
-        .onDrop(of: [UTType.fileURL], isTargeted: $m.dropTargeted) { providers in
+        .onDrop(of: features.isEnabled(.shelf) ? [UTType.fileURL] : [], isTargeted: $m.dropTargeted) { providers in
+            guard FeatureCenter.shared.isEnabled(.shelf) else { return false }
             m.tab = .shelf
             for p in providers {
                 _ = p.loadObject(ofClass: URL.self) { url, _ in
@@ -4689,7 +4805,7 @@ final class MediaHub {
         if m.nowPlaying != np && !Self.sameMoment(m.nowPlaying, np) { m.nowPlaying = np }
         if m.artwork !== art { m.artwork = art }
         MediaExtrasService.shared.onTrackChanged(np)
-        if !m.showsMediaTab && m.tab == .media { m.tab = m.lastPermanentTab }
+        if !m.showsMediaTab && m.tab == .media { m.tab = m.fallbackTab(enabled: FeatureCenter.shared.enabled) }
     }
 
     /// Cùng bài, cùng trạng thái, vị trí đang phát lệch dưới 1,5 giây: chỉ khác mốc thời gian (trình đọc hỏi lại
@@ -5204,6 +5320,25 @@ final class NotchController {
             .receive(on: DispatchQueue.main)
             .sink { _ in scheduleSync() }
             .store(in: &visibilityCancellables)
+        // Bật / tắt khối: áp dụng ngay, không cần mở lại app. `$enabled` phát TRƯỚC khi gán nên dùng giá trị nhận được.
+        FeatureCenter.shared.$enabled
+            .dropFirst()
+            .sink { [weak self] enabled in
+                MainActor.assumeIsolated { self?.featuresChanged(enabled) }
+            }
+            .store(in: &visibilityCancellables)
+    }
+
+    /// Mục đang mở thuộc khối vừa tắt thì chuyển ngay sang mục dự phòng (không để thân trống), thông báo đang hiện
+    /// của khối đó tắt đi, khoá bàn phím (thuộc Dọn dẹp) được mở. Dạng gọn và cửa sổ tai thỏ cập nhật ở nhịp sau,
+    /// khi `FeatureCenter.enabled` đã mang giá trị mới.
+    private func featuresChanged(_ enabled: Set<Feature>) {
+        model.ensureVisibleTab(enabled: enabled)
+        if let f = model.transient?.feature, !enabled.contains(f) { model.dismissTransient() }
+        if !enabled.contains(.cleaner), model.keyboardLockUntil != nil { KeyboardLock.shared.unlock() }
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.transientChanged() }
+        }
     }
 
     func ensurePanelVisible() {
@@ -5372,18 +5507,7 @@ final class NotchController {
     /// Đang hiện dạng gọn hai bên (nhạc, hẹn giờ, ghi âm, giữ thức, hoặc thông báo dạng gọn…): giống điều kiện phase .compact của IslandView.
     private var compactShowing: Bool {
         if let t = model.transient, model.showsTransientAsCompact(t) { return true }
-        if ScrollingCaptureController.shared.isActive { return true }
-        if CaptureEngine.shared.countdownRemaining > 0 { return true }
-        if ScreenRecorderEngine.shared.isActive || ScreenRecorderEngine.shared.countdownRemaining > 0 { return true }
-        if model.stack != nil { return true }
-        if model.recording != nil { return true }
-        if model.downloads != nil { return true }
-        if model.timerCompact { return true }
-        if EyeBreakEngine.shared.isBreakActive { return true }
-        if Prefs.showTimer && PomodoroEngine.shared.isCompactVisible { return true }
-        if Prefs.showCalendarCompact && CalendarReminderStore.shared.compactMeetingEvent != nil { return true }
-        if model.keepAwakeCompact { return true }
-        return model.musicCompact
+        return model.compactItem(features: FeatureCenter.shared.enabled) != nil
     }
 
     private var compactRect: CGRect {
@@ -5475,12 +5599,15 @@ final class NotchController {
         guard mods.isEmpty else { return false }
         // Đang gõ chữ (ghi chú, ô tìm, ô dịch) thì số để tới ô chữ; riêng ô tìm của Bộ nhớ tạm vẫn dùng được ↑ ↓ ↩.
         if !typing, let ch = e.charactersIgnoringModifiers {
+            // Số theo vị trí cố định của mục (1–9, 0 = mục thứ 10); mục của khối đang tắt thì nuốt phím, không làm gì.
             if ch == "0", Tab.permanentTabs.count >= 10 {
-                model.tab = Tab.permanentTabs[9]
+                let t = Tab.permanentTabs[9]
+                if FeatureCenter.shared.isEnabled(tab: t) { model.tab = t }
                 return true
             }
             if let n = Int(ch), n >= 1, n <= min(9, Tab.permanentTabs.count) {
-                model.tab = Tab.permanentTabs[n - 1]
+                let t = Tab.permanentTabs[n - 1]
+                if FeatureCenter.shared.isEnabled(tab: t) { model.tab = t }
                 return true
             }
         }
@@ -5609,7 +5736,10 @@ final class NotchController {
         if NSEvent.pressedMouseButtons & 1 != 0 {
             dwellWork?.cancel()
             dwellWork = nil
-            if NSPasteboard(name: .drag).changeCount != dragCountAtDown { expand(tab: .shelf) }
+            // Kệ file tắt: kéo file lên tai thỏ không tự mở gì cả.
+            if NSPasteboard(name: .drag).changeCount != dragCountAtDown, FeatureCenter.shared.isEnabled(.shelf) {
+                expand(tab: .shelf)
+            }
             return
         }
         if dwellSuppressed { return }
@@ -5671,26 +5801,26 @@ final class NotchController {
         ensurePanelVisible()
         PermissionCenter.shared.refresh()
         collapseWork?.cancel()
+        // Mục của khối đang tắt không bao giờ được mở: thay bằng mục dự phòng (mục lần trước → mục bật đầu tiên).
+        let enabled = FeatureCenter.shared.enabled
         if let tab {
-            model.tab = (tab == .media && !model.showsMediaTab) ? model.lastPermanentTab : tab
+            let blocked = (tab == .media && !model.showsMediaTab) || !enabled.contains(Feature(tab: tab))
+            model.tab = blocked ? model.fallbackTab(enabled: enabled) : tab
         } else if !model.expanded && model.transient == nil && model.recording == nil {
-            // Đang hiện dạng gọn của hẹn giờ hoặc nhạc thì mở thẳng mục đó, không thì theo Cài đặt.
-            // Đang tải file: mở thẳng Kệ file để thấy thẻ đang tải (huỷ, mở trình duyệt…).
-            if model.downloads != nil { model.tab = .shelf }
-            else if model.timerCompact { model.timerSubTab = .timer; model.tab = .timer }
-            else if EyeBreakEngine.shared.isBreakActive { model.timerSubTab = .eyeBreak; model.tab = .timer }
-            else if Prefs.showTimer && PomodoroEngine.shared.isCompactVisible { model.timerSubTab = .pomodoro; model.tab = .timer }
-            else if Prefs.showCalendarCompact && CalendarReminderStore.shared.compactMeetingEvent != nil { model.notesSubTab = .schedule; model.tab = .notes }
-            else if model.musicCompact { model.tab = .media }
-            else if model.keepAwakeCompact { model.timerSubTab = .keepAwake; model.tab = .timer }
-            else if let t = Tab.migrated(rawValue: Prefs.defaultTab) {
-                model.tab = (t == .media && !model.hasPlayingMedia) ? model.lastPermanentTab : t
-            } else if model.tab == .media && !model.hasPlayingMedia {
-                model.tab = model.lastPermanentTab
+            // Đang hiện dạng gọn (tải file, hẹn giờ, nhạc…) thì mở thẳng mục đó, không thì theo Cài đặt.
+            if !model.applyCompactPriority(features: enabled) {
+                if let t = Tab.migrated(rawValue: Prefs.defaultTab) {
+                    model.tab = (t == .media && !model.hasPlayingMedia)
+                        ? model.fallbackTab(enabled: enabled)
+                        : model.fallbackTab(preferred: t, enabled: enabled)
+                } else if model.tab == .media && !model.hasPlayingMedia {
+                    model.tab = model.fallbackTab(enabled: enabled)
+                }
             }
         } else if !model.expanded && model.tab == .media && !model.hasPlayingMedia {
-            model.tab = model.lastPermanentTab
+            model.tab = model.fallbackTab(enabled: enabled)
         }
+        model.ensureVisibleTab(enabled: enabled)
         if byKeyboard {
             if !model.expanded || !keyboardOpen { mouseVisited = expandedRect.contains(NSEvent.mouseLocation) }
             keyboardOpen = true
@@ -5755,8 +5885,9 @@ final class NotchController {
         guard model.expanded else { return }
         model.expanded = false
         if !model.hasPlayingMedia && model.tab == .media {
-            model.tab = model.lastPermanentTab
+            model.tab = model.fallbackTab(enabled: FeatureCenter.shared.enabled)
         }
+        model.ensureVisibleTab()
         model.dropTargeted = false
         model.clipSelection = nil
         model.clipMulti = []
@@ -5911,6 +6042,16 @@ enum Prefs {
     @MainActor
     static func isNotificationAllowed(for t: Transient) -> Bool {
         guard notchNotificationsEnabled else { return false }
+        // Khối đang tắt thì thôi mọi thông báo của nó.
+        if let f = t.feature, !FeatureCenter.shared.isEnabled(f) { return false }
+        // Handoff tắt (công tắc tổng) thì thôi mọi thông báo đến từ máy khác.
+        switch t {
+        case .handoffSyncing, .handoffDevice, .handoffActivity:
+            if !handoffEnabled { return false }
+        case .copied(let item, _) where item.isHandoff:
+            if !handoffEnabled { return false }
+        default: break
+        }
         switch t {
         case .bluetooth: return showHeadphones
         case .offline, .online: return showNetwork
