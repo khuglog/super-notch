@@ -5935,6 +5935,8 @@ enum Prefs {
 
     static var showNetwork: Bool { bool("showNetwork") }
     static var showCopyToast: Bool { bool("showCopyToast") }
+    /// Công tắc tổng của Handoff (mặc định bật): tắt thì dừng hẳn việc theo dõi các máy khác; 4 khoá `handoff*` bên dưới giữ nguyên.
+    static var handoffEnabled: Bool { bool("handoffEnabled") }
     static var handoffClipboard: Bool { bool("handoffClipboard") }
     static var handoffNotifications: Bool { bool("handoffNotifications") }
     static var handoffDeviceAlerts: Bool { bool("handoffDeviceAlerts") }
