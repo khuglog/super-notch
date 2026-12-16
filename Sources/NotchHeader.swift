@@ -3,9 +3,11 @@ import SwiftUI
 // MARK: - Hình học hai cánh tai thỏ (hàm thuần, có kiểm thử)
 
 /// Hàng 1 của header: dải đen hai bên tai thỏ chứa các mục, xếp như thanh menu của macOS:
-/// cánh trái đi từ mép trái vào (mục 1–6, rồi Nhạc khi đang phát), cánh phải dồn về mép phải (mục 7–0 | ⚙ ⋯).
-/// Mỗi bên 6 thứ nên hai cánh cân nhau; khoảng trống (nếu có) nằm sát tai thỏ.
+/// cánh trái đi từ mép trái vào (các mục đầu, rồi Nhạc khi đang phát), cánh phải dồn về mép phải (các mục cuối | ⚙ ⋯).
+/// Đủ 10 mục thì mỗi bên 6 thứ (6 mục | 4 mục + ⚙ ⋯) nên hai cánh cân nhau; ít mục hơn thì `split` chia lại cho cân.
+/// Khoảng trống (nếu có) nằm sát tai thỏ.
 /// Mọi con số nằm ở đây để tính một lần: ô mục rộng đều nhau, vừa khít từ tai thỏ 126 đến 230 pt.
+/// Bề ngang ô luôn tính theo trường hợp đủ mục (7 ô trái, 4 ô phải) nên bớt mục không làm ô to ra hay nhảy.
 struct NotchWingLayout: Equatable {
     static let sidePadding: CGFloat = 16
     static let notchGap: CGFloat = 8
@@ -23,16 +25,36 @@ struct NotchWingLayout: Equatable {
     static let pillHeight: CGFloat = 28
     /// Lề trái của dòng tiêu đề mục ở hàng 2 (icon thẳng hàng với nội dung bên dưới).
     static let headingLead: CGFloat = 2
-    /// Số mục cố định ở cánh trái (1–6) và cánh phải (7–0). Cánh trái có thêm một ô cho Nhạc.
+    /// Số mục cố định tối đa ở cánh trái (1–6) và cánh phải (7–0). Cánh trái có thêm một ô cho Nhạc.
     static let leftTabs = 6
     static let rightTabs = 4
     static let leftSlots = leftTabs + 1
+    /// Cánh phải luôn thêm ⚙ ⋯ (2 ô) khi cân hai cánh.
+    private static let rightExtras = 2
 
     let expandedWidth: CGFloat
     /// Bề ngang tai thỏ thật (bỏ qua khi không có tai thỏ).
     let notchWidth: CGFloat
     let physical: Bool
     let stripHeight: CGFloat
+    /// Có chừa ô Nhạc ở cuối cánh trái không (khối Nhạc đang bật).
+    let musicSlot: Bool
+    /// Các mục cố định đứng ở cánh trái / cánh phải, đúng thứ tự hiển thị (không gồm Nhạc).
+    let left: [Tab]
+    let right: [Tab]
+
+    /// `tabs`: các mục cố định đang hiển thị, theo thứ tự gốc. Mặc định đủ 10 mục + ô Nhạc, cho bố cục như trước đây.
+    init(expandedWidth: CGFloat, notchWidth: CGFloat, physical: Bool, stripHeight: CGFloat,
+         tabs: [Tab] = Tab.permanentTabs, musicSlot: Bool = true) {
+        self.expandedWidth = expandedWidth
+        self.notchWidth = notchWidth
+        self.physical = physical
+        self.stripHeight = stripHeight
+        self.musicSlot = musicSlot
+        let s = Self.split(tabs, musicSlot: musicSlot)
+        self.left = s.left
+        self.right = s.right
+    }
 
     private var gap: CGFloat { physical ? Self.notchGap : 0 }
     private var cut: CGFloat { physical ? notchWidth : 0 }
@@ -57,26 +79,33 @@ struct NotchWingLayout: Equatable {
             && 2 * wing + centerGap <= contentWidth + 0.001
     }
 
-    static func isLeft(_ t: Tab) -> Bool {
-        t == .media || (Tab.permanentTabs.firstIndex(of: t) ?? 0) < leftTabs
-    }
-
-    /// Thứ tự trên cánh trái: các mục cố định rồi mới tới Nhạc (Nhạc hiện ra ở phía tai thỏ nên không mục nào dịch chỗ).
-    static func leftOrder(_ tabs: [Tab]) -> [Tab] {
-        tabs.filter { isLeft($0) && $0 != .media } + tabs.filter { $0 == .media }
-    }
-
-    static func rightOrder(_ tabs: [Tab]) -> [Tab] {
-        tabs.filter { !isLeft($0) }
+    /// Chia các mục cố định ra hai cánh sao cho cân nhau.
+    /// Cánh trái có `k` mục (+1 ô Nhạc nếu có), cánh phải có `n − k` mục + ⚙ ⋯. Chọn `k` trong `max(0, n−4)…min(6, n)`
+    /// sao cho hai bên lệch nhau ít nhất; hoà thì lấy `k` lớn hơn. Đủ 10 mục thì ra đúng 6 | 4 như trước.
+    static func split(_ tabs: [Tab], musicSlot: Bool) -> (left: [Tab], right: [Tab]) {
+        let n = tabs.count
+        let music = musicSlot ? 1 : 0
+        var best = max(0, n - rightTabs)
+        var bestDiff = Int.max
+        for k in max(0, n - rightTabs)...min(leftTabs, n) {
+            let diff = abs((k + music) - ((n - k) + rightExtras))
+            if diff < bestDiff || (diff == bestDiff && k > best) {
+                best = k
+                bestDiff = diff
+            }
+        }
+        return (Array(tabs.prefix(best)), Array(tabs.dropFirst(best)))
     }
 
     /// Mép trái của ô mục, đo từ mép trái vùng nội dung.
+    /// Mục cánh trái xếp liền từ mép trái, Nhạc ngay sau mục cuối của cánh trái (Nhạc hiện ra không làm mục nào dịch chỗ),
+    /// mục cánh phải dồn sát khối ⚙ ⋯ ở mép phải. Mục không có trong bố cục (đang tắt) trả về mép trái.
     func slotLeft(_ t: Tab) -> CGFloat {
-        if t == .media { return CGFloat(Self.leftTabs) * slot }
-        let p = Tab.permanentTabs.firstIndex(of: t) ?? 0
-        if p < Self.leftTabs { return CGFloat(p) * slot }
-        let rightStart = contentWidth - utilityBlock - CGFloat(Self.rightTabs) * slot
-        return rightStart + CGFloat(p - Self.leftTabs) * slot
+        if t == .media { return CGFloat(left.count) * slot }
+        if let i = left.firstIndex(of: t) { return CGFloat(i) * slot }
+        guard let j = right.firstIndex(of: t) else { return 0 }
+        let rightStart = contentWidth - utilityBlock - CGFloat(right.count) * slot
+        return rightStart + CGFloat(j) * slot
     }
 
     /// Tâm icon của mục: luôn ở ô của nó trên cánh (mục đang xem chỉ sáng lên tại chỗ, không bay đi đâu).
@@ -97,8 +126,15 @@ extension NotchModel {
     /// Dải cánh bắt đầu ở mép trên màn hình khi có tai thỏ thật, còn không thì ở chỗ cũ của hàng mục.
     var wingStripTop: CGFloat { physicalNotch ? 0 : (hasNotch ? 8 : 10) }
     var wingStripHeight: CGFloat { physicalNotch ? notchHeight : 30 }
+    /// Bố cục theo các khối đang bật: mục cố định đang bật chia hai cánh, ô Nhạc chỉ chừa khi khối Nhạc bật.
+    /// (Nhạc không nằm trong `tabs`: nó nối vào cuối cánh trái khi đang phát.)
     var wingLayout: NotchWingLayout {
-        NotchWingLayout(expandedWidth: expandedWidth, notchWidth: notchWidth, physical: physicalNotch, stripHeight: wingStripHeight)
+        let features = FeatureCenter.shared
+        return NotchWingLayout(
+            expandedWidth: expandedWidth, notchWidth: notchWidth, physical: physicalNotch, stripHeight: wingStripHeight,
+            tabs: FeatureRules.visibleTabs(enabled: features.enabled, mediaShowing: false),
+            musicSlot: features.isEnabled(.media)
+        )
     }
 }
 
@@ -115,6 +151,8 @@ extension NotchModel {
 struct NotchHeader: View {
     @ObservedObject var m: NotchModel
     @ObservedObject private var perms = PermissionCenter.shared
+    /// Theo dõi để hai cánh bố trí lại ngay khi bật / tắt một khối.
+    @ObservedObject private var features = FeatureCenter.shared
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @State private var hover: Tab?
     @State private var pressed: Tab?
@@ -124,6 +162,8 @@ struct NotchHeader: View {
     nonisolated(unsafe) static var previewHover: Tab?
     nonisolated(unsafe) static var previewReduceMotion = false
     private var reduceMotion: Bool { systemReduceMotion || Self.previewReduceMotion }
+    /// Các mục đang hiển thị: Nhạc (khi đang phát và khối Nhạc bật) rồi các khối cố định đang bật.
+    private var shownTabs: [Tab] { FeatureRules.visibleTabs(enabled: features.enabled, mediaShowing: m.showsMediaTab) }
 
     var body: some View {
         let lay = m.wingLayout
@@ -145,9 +185,10 @@ struct NotchHeader: View {
     // MARK: Hàng 1: hai cánh
 
     private func wingStrip(_ lay: NotchWingLayout) -> some View {
-        let tabs = m.visibleTabs
-        let left = NotchWingLayout.leftOrder(tabs)
-        let right = NotchWingLayout.rightOrder(tabs)
+        let tabs = shownTabs
+        // Nhạc nối ở cuối cánh trái (phía tai thỏ) nên các mục khác không dịch chỗ khi nó hiện ra.
+        let left = lay.left + tabs.filter { $0 == .media }
+        let right = lay.right
         return HStack(spacing: 0) {
             // Cánh trái đi từ mép trái vào, như menu app trên thanh menu.
             HStack(spacing: 0) {
@@ -167,7 +208,7 @@ struct NotchHeader: View {
             .frame(width: lay.wing, alignment: .trailing)
         }
         .frame(height: lay.stripHeight)
-        .animation(reduceMotion ? HoverAnim.micro : HoverAnim.layout, value: m.showsMediaTab)
+        .animation(reduceMotion ? HoverAnim.micro : HoverAnim.layout, value: tabs)
     }
 
     private func slotButton(_ t: Tab, _ lay: NotchWingLayout) -> some View {
@@ -299,10 +340,11 @@ struct NotchHeader: View {
 
     /// Icon các mục: luôn nằm ở ô của mình trên cánh.
     private func glyphLayer(_ lay: NotchWingLayout) -> some View {
-        ZStack(alignment: .topLeading) {
-            ForEach(m.visibleTabs) { glyph($0, lay) }
+        let tabs = shownTabs
+        return ZStack(alignment: .topLeading) {
+            ForEach(tabs) { glyph($0, lay) }
         }
-        .animation(reduceMotion ? HoverAnim.micro : HoverAnim.layout, value: m.showsMediaTab)
+        .animation(reduceMotion ? HoverAnim.micro : HoverAnim.layout, value: tabs)
         .allowsHitTesting(false)
     }
 
@@ -325,7 +367,7 @@ struct NotchHeader: View {
     /// Đổi mục thì tên mới rơi từ icon xuống (ngang `layout`, dọc `drop` nảy nhẹ), tên cũ thu về icon và mờ đi.
     private func titleLayer(_ lay: NotchWingLayout) -> some View {
         ZStack(alignment: .topLeading) {
-            ForEach(m.visibleTabs) { title($0, lay) }
+            ForEach(shownTabs) { title($0, lay) }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -355,7 +397,7 @@ struct NotchHeader: View {
     private func tagLayer(_ lay: NotchWingLayout) -> some View {
         ZStack(alignment: .topLeading) {
             // Mục đang xem chỉ hiện nhãn khi tiêu đề bị ẩn (lúc quay màn hình).
-            if let h = hover, h != m.tab || m.recording != nil, m.visibleTabs.contains(h) {
+            if let h = hover, h != m.tab || m.recording != nil, shownTabs.contains(h) {
                 let left = lay.slotLeft(h)
                 let align: Alignment = left < 70 ? .bottomLeading : (left + lay.slot > lay.contentWidth - 70 ? .bottomTrailing : .bottom)
                 Color.clear
