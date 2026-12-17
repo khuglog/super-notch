@@ -70,6 +70,15 @@ enum SettingsCard: String, CaseIterable, Hashable {
         return f
     }
 
+    /// Thẻ bị ẩn hẳn khi khối của nó tắt (các thẻ khác vẫn hiện, dưới dải "Chức năng này đang tắt"):
+    /// Giữ thức ở trang Pin thuộc Tập trung.
+    var hidesWhenOff: Bool { self == .keepAwake }
+
+    /// Khối đang tắt làm thẻ này bị ẩn: mở kết quả tìm kiếm thì tới thẻ của khối ở trang Chức năng thay vì một thẻ không có.
+    func hiddenBy(enabled: Set<Feature>) -> Feature? {
+        hidesWhenOff ? offFeature(enabled: enabled) : nil
+    }
+
     var titleVI: String {
         switch self {
         case .features: return "Bật / tắt chức năng"

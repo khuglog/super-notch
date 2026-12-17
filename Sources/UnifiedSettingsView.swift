@@ -159,9 +159,55 @@ enum SettingsGroup: String, CaseIterable, Identifiable {
     var sections: [SettingsSection] { SettingsSection.allCases.filter { $0.group == self } }
 }
 
+/// Hàng công tắc chuẩn của Cài đặt: tên, mô tả phụ và dòng ghi chú ⓘ (đều tuỳ chọn), rồi công tắc nhỏ ở cuối hàng.
+/// Dùng chung cho mọi trang Cài đặt và thẻ Tính năng chạy nền (`BackgroundFeaturesCard`).
+@MainActor
+func settingToggleRow(
+    _ title: String,
+    subtitle: String? = nil,
+    note: String? = nil,
+    isOn: Binding<Bool>,
+    disabled: Bool = false
+) -> some View {
+    HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.system(size: 13))
+                .fixedSize(horizontal: false, vertical: true)
+            if let subtitle, !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let note, !note.isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text(note)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
+                .padding(.top, 1)
+            }
+        }
+        Spacer(minLength: 12)
+        // Nhãn ẩn nhưng VoiceOver vẫn đọc được tên công tắc.
+        Toggle(title, isOn: isOn)
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .disabled(disabled)
+    }
+    .opacity(disabled ? 0.55 : 1.0)
+}
+
 /// Yêu cầu "mở trang rồi cuộn tới thẻ này": `token` đổi mỗi lần để cùng một thẻ vẫn kích hoạt lại.
+/// `feature` khác nil: cuộn tới và làm nổi thẻ của khối đó trong lưới Cài đặt → Chức năng.
 struct SettingsFocus: Equatable {
     let card: SettingsCard
+    var feature: Feature? = nil
     let token: UUID
 }
 
@@ -175,6 +221,12 @@ final class SettingsRouter: ObservableObject {
     func open(_ card: SettingsCard) {
         section = card.page
         focus = SettingsFocus(card: card, token: UUID())
+    }
+
+    /// Mở Cài đặt → Chức năng và làm nổi thẻ của một khối (vd kết quả tìm kiếm có thẻ bị ẩn vì khối đang tắt).
+    func openFeature(_ f: Feature) {
+        section = SettingsCard.features.page
+        focus = SettingsFocus(card: .features, feature: f, token: UUID())
     }
 }
 
@@ -279,6 +331,8 @@ struct SettingsView: View {
     @State private var searchSelection = 0
     @FocusState private var searchFocused: Bool
     @State private var highlightedCard: SettingsCard?
+    /// Thẻ khối đang được làm nổi trong lưới Chức năng (mở từ kết quả tìm kiếm có thẻ bị ẩn).
+    @State private var highlightedFeature: Feature?
 
     init(initialQuery: String = "") {
         _query = State(initialValue: initialQuery)
@@ -310,15 +364,18 @@ struct SettingsView: View {
                     .padding(.horizontal, 20)
                     .padding(.bottom, 22)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
+                    // Bật / tắt khối (nút Bật trên dải, trong kết quả tìm kiếm, thẻ ẩn hiện) chuyển động ngay tại trang này,
+                    // thay vì `withAnimation` quanh `set` làm mọi view khác theo dõi `FeatureCenter` cũng chuyển động.
+                    .animation(HoverAnim.micro, value: features.enabled)
                 }
                 // Đổi trang là bắt đầu từ đầu trang, không giữ vị trí cuộn của trang trước.
                 .id(isSearching ? "search" : router.section.rawValue)
                 .onChange(of: router.focus) { _, request in
-                    if let request { jump(to: request.card, proxy: proxy) }
+                    if let request { jump(to: request, proxy: proxy) }
                 }
                 // Cửa sổ vừa mở lần đầu mà đã có yêu cầu tới thẻ (bánh răng trên tai thỏ) thì vẫn cuộn tới.
                 .onAppear {
-                    if let request = router.focus { jump(to: request.card, proxy: proxy) }
+                    if let request = router.focus { jump(to: request, proxy: proxy) }
                 }
                 .onChange(of: query) { searchSelection = 0 }
                 // Mở trang khác từ ngoài (tai thỏ, Thanh Menu) thì bỏ ô tìm kiếm cũ để thấy ngay trang đó.
@@ -338,6 +395,7 @@ struct SettingsView: View {
         .onDisappear {
             perms.setInteractiveMonitoring(false)
             highlightedCard = nil
+            highlightedFeature = nil
         }
     }
 
@@ -521,7 +579,12 @@ struct SettingsView: View {
     private func open(_ entry: SettingsSearchEntry) {
         query = ""
         searchFocused = false
-        router.open(entry.card)
+        // Thẻ bị ẩn vì khối tắt (vd Giữ thức khi Tập trung tắt): tới thẻ của khối ở trang Chức năng.
+        if let f = entry.card.hiddenBy(enabled: features.enabled) {
+            router.openFeature(f)
+        } else {
+            router.open(entry.card)
+        }
     }
 
     private static let maxSearchResults = 40
@@ -623,7 +686,8 @@ struct SettingsView: View {
 
             if let off {
                 Button(L("Bật", "Turn on")) {
-                    withAnimation(HoverAnim.micro) { features.set(off, enabled: true) }
+                    // Không bọc `withAnimation`: trang tự chuyển động theo `features.enabled` (xem `body`).
+                    features.set(off, enabled: true)
                 }
                 .buttonStyle(WindowChipStyle(selected: true, compact: true))
                 .help(L("Bật lại \(off.title)", "Turn \(off.title) back on"))
@@ -634,23 +698,37 @@ struct SettingsView: View {
             .fill(selected ? Color.accentColor.opacity(0.16) : Color.clear))
     }
 
-    /// Mở thẻ: cuộn tới và làm nổi thẻ một lúc để người dùng thấy ngay.
-    private func jump(to card: SettingsCard, proxy: ScrollViewProxy) {
+    /// Mở thẻ: cuộn tới và làm nổi thẻ một lúc để người dùng thấy ngay. Yêu cầu có `feature` thì làm nổi
+    /// thẻ của khối đó trong lưới Chức năng thay vì cả lưới.
+    private func jump(to request: SettingsFocus, proxy: ScrollViewProxy) {
+        let card = request.card
         // Thẻ chỉ hiện khi bật chỉ báo pin: nếu đang tắt thì dừng ở thẻ công tắc chính.
         let target: SettingsCard = (!settings.showMenuBarBattery && [.menuBarStyle, .menuBarPreview, .menuBarPinned].contains(card)) ? .menuBarBattery : card
         let isFirstOfPage = SettingsCard.cards(on: target.page).first == target
-        let request = router.focus
+        let feature = request.feature
         Task { @MainActor in
             // Đã xử lý yêu cầu này: xoá để lần mở cửa sổ sau không cuộn lại.
             if router.focus == request { router.focus = nil }
             // Đợi trang mới dựng xong rồi mới cuộn.
             try? await Task.sleep(nanoseconds: 90_000_000)
             withAnimation(HoverAnim.layout) {
-                if isFirstOfPage { proxy.scrollTo(Self.pageTopID, anchor: .top) } else { proxy.scrollTo(target, anchor: .top) }
+                if let feature {
+                    proxy.scrollTo(FeatureToggleGrid.cardID(feature), anchor: .center)
+                } else if isFirstOfPage {
+                    proxy.scrollTo(Self.pageTopID, anchor: .top)
+                } else {
+                    proxy.scrollTo(target, anchor: .top)
+                }
             }
-            withAnimation(HoverAnim.micro) { highlightedCard = target }
+            withAnimation(HoverAnim.micro) {
+                if let feature { highlightedFeature = feature } else { highlightedCard = target }
+            }
             try? await Task.sleep(nanoseconds: 1_800_000_000)
-            if highlightedCard == target {
+            if let feature {
+                if highlightedFeature == feature {
+                    withAnimation(HoverAnim.micro) { highlightedFeature = nil }
+                }
+            } else if highlightedCard == target {
                 withAnimation(HoverAnim.micro) { highlightedCard = nil }
             }
         }
@@ -755,20 +833,14 @@ struct SettingsView: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.top, -6)
 
-        FeatureToggleGrid()
+        FeatureToggleGrid(highlighted: highlightedFeature)
             .overlay { highlightOverlay(.features) }
             .id(SettingsCard.features)
 
-        Text(L("TÍNH NĂNG CHẠY NỀN", "BACKGROUND FEATURES"))
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(.secondary)
-            .tracking(0.4)
-            .padding(.top, 8)
-            .padding(.leading, 4)
-
-        BackgroundFeaturesCard()
-            .overlay { highlightOverlay(.backgroundFeatures) }
-            .id(SettingsCard.backgroundFeatures)
+        // Tiêu đề thẻ theo kiểu chung của Cài đặt (`sectionCard`), không dùng nhãn chữ hoa riêng.
+        sectionCard(.backgroundFeatures) {
+            BackgroundFeaturesCard()
+        }
     }
 
     /// Bộ chọn "Rê chuột lên tai thỏ thì mở" chỉ liệt kê mục đang bật. Mục đã lưu mà khối đang tắt thì hiện là
@@ -2266,7 +2338,10 @@ struct SettingsView: View {
 
             settingToggleRow(L("Tự sao chép vào Bộ nhớ tạm", "Auto-copy to Clipboard"), isOn: $captureSettings.autoCopyToClipboard)
             Divider()
-            settingToggleRow(L("Tự lưu và thêm vào Kệ file", "Auto-save and add to Shelf"), isOn: $captureSettings.autoAddToShelf)
+            settingToggleRow(L("Tự lưu và thêm vào Kệ file", "Auto-save and add to Shelf"),
+                             subtitle: features.isEnabled(.shelf) ? nil
+                                 : L("Kệ file đang tắt: chỉ tự lưu, không thêm vào Kệ", "Shelf is off: saves only, not added to Shelf"),
+                             isOn: $captureSettings.autoAddToShelf)
             Divider()
             settingToggleRow(L("Mở thẳng Trình chỉnh sửa sau khi chụp", "Open Editor immediately after capture"), isOn: $captureSettings.openEditorDirectly)
             Divider()
@@ -2383,7 +2458,11 @@ struct SettingsView: View {
                 isOn: $recordingSettings.showKeystrokes
             )
             Divider()
-            settingToggleRow(L("Tự thêm video mới vào Kệ file", "Auto-add finished recordings to Shelf"), isOn: $recordingSettings.autoAddToShelf)
+            // Video quay xong luôn được lưu; công tắc này chỉ thêm vào Kệ nên Kệ file tắt thì nói rõ.
+            settingToggleRow(L("Tự thêm video mới vào Kệ file", "Auto-add finished recordings to Shelf"),
+                             subtitle: features.isEnabled(.shelf) ? nil
+                                 : L("Kệ file đang tắt: video vẫn được lưu, không thêm vào Kệ", "Shelf is off: recordings are still saved, not added to Shelf"),
+                             isOn: $recordingSettings.autoAddToShelf)
             Divider()
             settingToggleRow(L("Mở thẳng trình cắt & xuất GIF sau khi dừng", "Open Trim & GIF editor after stopping"), isOn: $recordingSettings.openEditorAfterStop)
         }
@@ -2916,6 +2995,10 @@ struct SettingsView: View {
             }
         }
 
+        // Trang này theo khối Ghi chú & Lịch; thẻ Pomodoro & Nghỉ mắt thuộc Tập trung nên có dải "Đang tắt" + Bật riêng.
+        if !features.isEnabled(.timer) {
+            FeatureOffBanner(feature: .timer, scoped: true)
+        }
         sectionCard(.focus) {
             settingToggleRow(
                 L("Bật nhắc Nghỉ mắt 20-20-20", "Enable 20-20-20 Eye Break"),
@@ -3114,34 +3197,6 @@ struct SettingsView: View {
                     .controlSize(.small)
                     .disabled(disabled)
             }
-        }
-        .opacity(disabled ? 0.55 : 1.0)
-    }
-
-    private func settingToggleRow(
-        _ title: String,
-        subtitle: String? = nil,
-        isOn: Binding<Bool>,
-        disabled: Bool = false
-    ) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 13))
-                    .fixedSize(horizontal: false, vertical: true)
-                if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Spacer(minLength: 12)
-            Toggle("", isOn: isOn)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .disabled(disabled)
         }
         .opacity(disabled ? 0.55 : 1.0)
     }

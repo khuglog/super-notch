@@ -1997,6 +1997,8 @@ struct ArtworkView: View {
 /// Thông báo thả xuống từ tai thỏ (tai nghe kết nối): hiện đủ tên thiết bị.
 struct BannerView: View {
     @ObservedObject var m: NotchModel
+    /// Nút "Kệ" trên thông báo ảnh chụp / bản quay ẩn ngay khi Kệ file vừa tắt (thông báo đang hiện cũng cập nhật).
+    @ObservedObject private var features = FeatureCenter.shared
 
     var body: some View {
         VStack(spacing: 0) {
@@ -2535,7 +2537,7 @@ struct BannerView: View {
                     m.dismissTransient()
                 }
                 // Kệ file tắt thì không có nút đưa lên Kệ.
-                if FeatureCenter.shared.isEnabled(.shelf) {
+                if features.isEnabled(.shelf) {
                     bannerAction("tray.and.arrow.down", L("Kệ", "Shelf")) {
                         CaptureEngine.shared.addToShelf(shot)
                         m.dismissTransient()
@@ -2596,7 +2598,7 @@ struct BannerView: View {
                     ScreenRecorderEngine.shared.copyVideoToClipboard(video)
                     m.dismissTransient()
                 }
-                if FeatureCenter.shared.isEnabled(.shelf) {
+                if features.isEnabled(.shelf) {
                     bannerAction("tray.and.arrow.down", L("Kệ", "Shelf")) {
                         ScreenRecorderEngine.shared.addToShelf(video)
                         m.dismissTransient()
@@ -6817,6 +6819,7 @@ struct TipsView: View {
                     HStack(spacing: 6) {
                         ForEach(row) { t in
                             let selected = router.topic == t
+                            let topicOff = t.offFeature(enabled: features.enabled) != nil
                             Button {
                                 router.topic = t
                             } label: {
@@ -6829,11 +6832,13 @@ struct TipsView: View {
                                 .frame(height: 44)
                                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
                                     .fill(selected ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.05)))
-                                .foregroundStyle(selected ? Color.accentColor : Color.primary.opacity(t.offFeature(enabled: features.enabled) == nil ? 0.75 : 0.4))
+                                .foregroundStyle(selected ? Color.accentColor : Color.primary.opacity(topicOff ? 0.4 : 0.75))
                                 .contentShape(RoundedRectangle(cornerRadius: 12))
                             }
                             .buttonStyle(HoverPlain())
                             .accessibilityLabel(t.title)
+                            // Chip mờ đi khi khối tắt: VoiceOver đọc thêm "Đang tắt".
+                            .accessibilityValue(topicOff ? L("Đang tắt", "Off") : "")
                         }
                     }
                 }
@@ -6900,10 +6905,12 @@ struct TipsView: View {
             Spacer(minLength: 8)
             if let f = off {
                 Button(L("Bật", "Turn on")) {
-                    withAnimation(HoverAnim.micro) { FeatureCenter.shared.set(f, enabled: true) }
+                    // Tiêu đề đã tự chuyển động (`.animation(HoverAnim.micro, value: off != nil)` bên dưới).
+                    FeatureCenter.shared.set(f, enabled: true)
                 }
                 .glassButton()
                 .lineLimit(1).fixedSize()
+                .help(L("Bật lại \(f.title)", "Turn \(f.title) back on"))
             }
         }
         .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
