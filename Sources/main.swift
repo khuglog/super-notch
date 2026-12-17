@@ -6544,6 +6544,15 @@ enum TipTopic: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Khối chức năng của chủ đề (raw value trùng `Feature`). "Bắt đầu" và "Thông báo" không thuộc khối nào.
+    var feature: Feature? { Feature(rawValue: rawValue) }
+
+    /// Khối của chủ đề nếu khối đó đang tắt (tiêu đề mẹo hiện "· Đang tắt" + nút Bật), ngược lại nil. Hàm thuần.
+    func offFeature(enabled: Set<Feature>) -> Feature? {
+        guard let f = feature, !enabled.contains(f) else { return nil }
+        return f
+    }
+
     /// Mỗi mẹo: biểu tượng + một hai câu ngắn, dùng chữ thường ngày (không thuật ngữ).
     var tips: [(String, String)] {
         switch self {
@@ -6572,6 +6581,8 @@ enum TipTopic: String, CaseIterable, Identifiable {
                                   "The ⋯ button in the notch has the big board, 14-day battery charts, Check for Updates, Report a Bug and Quit.")),
             ("questionmark.circle", L("Bánh răng trên tai thỏ mở Cài đặt. Mục đầu tiên trong nút ⋯ mở mẹo của mục đang xem.",
                                      "The gear in the notch opens Settings. The first item in the ⋯ button opens tips for the section you are in.")),
+            ("square.grid.2x2", L("Không dùng mục nào? Tắt nó ở Cài đặt → Chức năng để tai thỏ gọn hơn và đỡ tốn pin.",
+                                  "Not using a section? Turn it off in Settings → Features to keep the notch tidy and save battery.")),
         ]
         case .media: return [
             ("play.circle", L("Mục Nhạc chỉ hiện khi máy đang phát nhạc hoặc video (Apple Music, Spotify, trình duyệt…). Lúc không nghe gì, thanh mục gọn hơn.",
@@ -6768,6 +6779,8 @@ final class TipsRouter: ObservableObject {
 struct TipsView: View {
     @ObservedObject private var router = TipsRouter.shared
     @ObservedObject private var perms = PermissionCenter.shared
+    /// Theo dõi để tiêu đề "· Đang tắt" + nút Bật tự cập nhật khi bật / tắt khối.
+    @ObservedObject private var features = FeatureCenter.shared
 
     var body: some View {
         VStack(spacing: 14) {
@@ -6811,7 +6824,7 @@ struct TipsView: View {
                                 .frame(height: 44)
                                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
                                     .fill(selected ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.05)))
-                                .foregroundStyle(selected ? Color.accentColor : Color.primary.opacity(0.75))
+                                .foregroundStyle(selected ? Color.accentColor : Color.primary.opacity(t.offFeature(enabled: features.enabled) == nil ? 0.75 : 0.4))
                                 .contentShape(RoundedRectangle(cornerRadius: 12))
                             }
                             .buttonStyle(HoverPlain())
@@ -6821,22 +6834,25 @@ struct TipsView: View {
                 }
             }
 
-            ScrollView(.vertical, showsIndicators: true) {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(Array(router.topic.tips.enumerated()), id: \.offset) { _, tip in
-                        HStack(alignment: .top, spacing: 12) {
-                            Image(systemName: tip.0)
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(Color.accentColor)
-                                .frame(width: 22)
-                            Text(tip.1)
-                                .font(.system(size: 13))
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 0)
+            VStack(spacing: 0) {
+                topicHeader
+                ScrollView(.vertical, showsIndicators: true) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(Array(router.topic.tips.enumerated()), id: \.offset) { _, tip in
+                            HStack(alignment: .top, spacing: 12) {
+                                Image(systemName: tip.0)
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(Color.accentColor)
+                                    .frame(width: 22)
+                                Text(tip.1)
+                                    .font(.system(size: 13))
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 0)
+                            }
                         }
                     }
+                    .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 16)
                 }
-                .padding(16)
             }
             .frame(maxWidth: .infinity, minHeight: 220, maxHeight: .infinity, alignment: .topLeading)
             .softCard()
@@ -6857,6 +6873,36 @@ struct TipsView: View {
         .frame(minWidth: 660, maxWidth: .infinity, minHeight: 460, maxHeight: .infinity)
         .onAppear { perms.setInteractiveMonitoring(true) }
         .onDisappear { perms.setInteractiveMonitoring(false) }
+    }
+
+    /// Tiêu đề phần mẹo. Khối của chủ đề đang tắt thì thêm "· Đang tắt" và nút Bật (bật ngay, không mở Cài đặt).
+    private var topicHeader: some View {
+        let t = router.topic
+        let off = t.offFeature(enabled: features.enabled)
+        return HStack(spacing: 8) {
+            Image(systemName: t.symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(off == nil ? Color.accentColor : Color.secondary)
+            Text(t.title)
+                .font(.system(size: 14, weight: .semibold))
+                .lineLimit(1).fixedSize()
+            if off != nil {
+                Text(L("· Đang tắt", "· Off"))
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1).fixedSize()
+            }
+            Spacer(minLength: 8)
+            if let f = off {
+                Button(L("Bật", "Turn on")) {
+                    withAnimation(HoverAnim.micro) { FeatureCenter.shared.set(f, enabled: true) }
+                }
+                .glassButton()
+                .lineLimit(1).fixedSize()
+            }
+        }
+        .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
+        .animation(HoverAnim.micro, value: off != nil)
     }
 }
 

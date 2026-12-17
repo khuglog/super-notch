@@ -72,7 +72,7 @@ Never write ad-hoc `.spring(...)` or `.easeInOut(duration: ...)` inline on contr
 3. **`HoverAnim.layout`** (`Animation.spring(response: 0.30, dampingFraction: 0.86)`)
    - Structural transitions: `NotchSubTabBar`, `ClipChips`, `ShelfChips`, `LibraryView` tab switches, the header's accessory swap, and the horizontal travel of the flying tab icon.
 4. **`HoverAnim.drop`** (`Animation.spring(response: 0.36, dampingFraction: 0.62)`)
-   - **One move only**: the vertical drop of the chosen tab's title from its wing icon into the heading on row 2 (the previous title shrinks back into its icon), and the pop of the accent ring behind the chosen wing icon. The small overshoot is the point of the curve; never use it for hover, press, layout or fades. Horizontal travel uses `layout` so a long flight from the far right wing cannot overshoot past the content edge.
+   - **One move only**: the vertical drop of the chosen tab's title from its wing icon into the heading on row 2 (the previous title shrinks back into its icon), and the pop of the accent ring behind the chosen wing icon. The small overshoot is the point of the curve; never use it for hover, press, layout or fades. Horizontal travel uses `layout` so a long flight from the far right wing cannot overshoot past the content edge. The one other use is the pop of the checkmark on the last step of the Welcome window (section 4.7).
 
 ---
 
@@ -119,6 +119,42 @@ The expanded notch header is two rows (`Sources/NotchHeader.swift`). Row 1 uses 
 
 ---
 
+## 4.6. Feature Toggles (`FeatureCenter`)
+
+Each of the 11 notch blocks (`Feature`, raw values equal to `Tab`) can be switched off in Settings → Features. Source of truth: `FeatureCenter.shared` (`@Published enabled`, UserDefaults `feature.<raw>.enabled`, default on). Pure rules live in `FeatureRules`; background work starts and stops in `FeatureLifecycle`. UI rules:
+- **Observe, never copy.** Any view that shows or links to a block holds `@ObservedObject FeatureCenter.shared` and reads `isEnabled(_:)` / `enabled`, so it updates live. Never cache the enabled set in `@State`.
+- **Turn on only through `FeatureCenter.shared.set(_:enabled:)`**, wrapped in `withAnimation(HoverAnim.micro)`. The set refuses to turn off the last permanent (non-Music) block: lock that toggle (`.disabled`) and give it the `.help` text "Cần giữ ít nhất một chức năng". Pin & Power is core and has no switch.
+- **Never hard-code the tab count or order.** The wings are built from `NotchWingLayout.split` over `FeatureRules.visibleTabs`; keys, tips, menus and pickers filter by `FeatureCenter` too.
+- **Every entry point to an off block shows the off state.** It is either hidden, or it stays visible with "Đang tắt" / "Off" plus a **Bật / Turn on** button, and it must never start the block's work. The three variants:
+
+| Where | Component | Rules |
+| :--- | :--- | :--- |
+| Settings → Features (card grid) | `FeatureToggleGrid` / `FeatureToggleCard` | 2 columns of `softCard(cornerRadius: 12)` buttons with `WindowRowButtonStyle(cornerRadius: 12)` and an overlaid `Toggle(.switch, .small)`. Icon tile `34 pt`, accent `0.16` fill when on. An off card is `opacity(0.55)`. The whole card toggles. |
+| Settings → Features (background group) | `BackgroundFeaturesCard` | One `softCard(cornerRadius: 14)` of switch rows separated by `Divider().padding(.leading, 50)`. Rows bind straight to the existing preference keys. |
+| Top of a block's own Settings page | `FeatureOffBanner` | Warning-tinted strip (`NotchPalette.warning` at `0.07` fill, `0.28` rim, `pause.circle` icon) with `.glassButton(prominent: true)` **Bật** at the trailing end, `.layoutPriority(1)`. |
+| Settings search results | `FeatureOffTag` + `WindowChipStyle(selected: true, compact: true)` | Static grey "Đang tắt" capsule, then a compact accent **Bật** chip. The result stays openable. |
+| Tips window | `TipsView.topicHeader` | Header of the topic card: icon and title, then "· Đang tắt" / "· Off" in `.secondary`, with a plain `.glassButton()` **Bật** at the trailing end (`.lineLimit(1).fixedSize()`). The topic chip in the picker dims to `0.4`. Driven by the pure `TipTopic.offFeature(enabled:)`. |
+| Notch ⋯ menu | `blockLabel(_:_:on:)` | Menu item label gets the suffix " · Đang tắt" / " · Off"; choosing it turns the block on, then opens it. |
+- Counters ("Đang bật 9/11" in Settings, "Đã chọn 9/11" in the Welcome) always use `.monospacedDigit()`. The Settings one is `FeatureCountBadge`, a `Capsule` with `.contentTransition(.numericText())`.
+- Turning a block off never deletes data or the block's own preferences; copy must say the settings are kept.
+
+---
+
+## 4.7. The Welcome Window
+
+First-run window (`Sources/WelcomeWindow.swift`), also reopened from Tips → "Xem lại màn chào" at step 1. A native-window surface (section 1, surface 2): fixed **720 × 540** `Panel` (never resizable, centred on first open), `Color(nsColor: .windowBackgroundColor)` base, content padding `36` horizontal, `40` top (clears the traffic lights), `24` bottom.
+- **Flow (4 steps)**: Chào mừng → Chức năng → Quyền → Sẵn sàng. State lives in `WelcomeModel` (`step`, `draft`). The feature choice is a draft and is written to `FeatureCenter.apply(_:)` only on **Next** at step 2 (closing early keeps the current state). `WelcomeFlow.claimFirstRun` decides whether a launch shows it; upgraders never see it.
+- **Progress bar**: four numbered labels joined by 1 pt rules (current = solid accent circle with white number, passed = accent check on a tinted circle, upcoming = hairline circle, dimmed). One `accessibilityLabel` ("Step n of 4: …"); numbers use `.monospacedDigit()`.
+- **Footer**: **Quay lại / Back** `.glassButton()` at the leading edge (hidden, not removed, on step 1 so nothing shifts), then the primary at the trailing edge: `.glassButton(prominent: true)` with `.keyboardShortcut(.defaultAction)` (Enter). The last step adds a secondary "Mở thử tai thỏ". One primary per step.
+- **Step 2 (features)**: preset chips `WindowChipStyle(selected:)` ("Đầy đủ" = all 11, "Gọn nhẹ" = `Feature.lightPreset`; no chip lit when custom, from the pure `WelcomePreset.detect`), a 4-column grid of `WelcomeFeatureCard` (`WindowRowButtonStyle(cornerRadius: 12)`, icon tile, title, one-line `welcomeBlurb`, check or empty circle in the corner; deselected = `opacity(0.5)`). Deselecting the last permanent block is blocked: the card nudges `6 pt` (`HoverAnim.micro`, skipped under Reduce Motion) and the counter is swapped for a warning hint for two seconds.
+- **Step 3 (permissions)**: lists only `FeatureRules.requiredPermissions(draft)`; nothing needed shows the empty state "Không cần cấp quyền nào cho lựa chọn của bạn." Permission polling runs only while this step is on screen (`WelcomeModel.setMonitoring`), balanced on close.
+- **Step 4 (ready)**: `WelcomeReadyCheck` (`NotchPalette.positive` tick over a soft radial glow) and `WelcomeCenteredFlow`, a wrapping `Layout` of centred `WelcomeFeatureTag` chips for the enabled blocks.
+- **Motion**: steps cross-slide `18 pt` in the travel direction with `HoverAnim.layout`; with *Reduce Motion* a plain fade. Chips and cards use `HoverAnim.micro`. The tick's pop is the only `HoverAnim.drop` use outside the notch header (see the note in section 3); it appears instantly with Reduce Motion.
+- **Testability**: the view takes `liveMonitoring:` and `animates:` so snapshots are deterministic. Pure rules (`WelcomePreset`, `WelcomeFlow`, `FeatureRules`) are checked by compiling all sources with a throw-away `@main`.
+- Same rules as everywhere: `L("Việt","English")` for every string, `.lineLimit(1).fixedSize()` on every button label, `.monospacedDigit()` on every counter, no raw `.buttonStyle(.plain)` or `Menu`.
+
+---
+
 ## 5. Mandatory Component & Interaction Matrix
 
 | UI Pattern | Surface | Required Component / Style | Key Rules |
@@ -141,6 +177,8 @@ The expanded notch header is two rows (`Sources/NotchHeader.swift`). Row 1 uses 
 | Compact icon button (`Undo`, `Redo`, `Trash`, `Reset`) | Window | `.buttonStyle(WindowIconButtonStyle(size:cornerRadius:destructive:))` | `22–26pt` hit box, hover fill, `0.95×` press, disabled dimming. |
 | Selectable toolbar icon (drawing tool, stroke width) | Window | `.buttonStyle(WindowSelectableIconStyle(selected:size:cornerRadius:subtleSelected:))` | Accent/subtle selected fill + hover highlight + `0.95×` press. |
 | Full-width row / accordion / popover action row | Window | `.buttonStyle(WindowRowButtonStyle(cornerRadius:))` | Edge-to-edge highlight; parent card uses `.clipShape(RoundedRectangle(...))`. |
+| Feature on / off card, off-state banner, "Đang tắt" tag | Window | `FeatureToggleCard`, `FeatureOffBanner`, `FeatureOffTag` | See section 4.6. Off entry points show "Đang tắt" + **Bật**, never start the block's work. |
+| First-run step (progress, footer, feature cards) | Window | `WelcomeView` | See section 4.7. One primary `.glassButton(prominent: true)` per step, fixed 720 × 540. |
 
 ---
 
@@ -170,4 +208,5 @@ grep -rnE "\.buttonStyle\(\.(plain|borderless)\)|Menu\s*[\{\(]" Sources/
 Verify that:
 - Zero unstyled `.buttonStyle(.plain)` or `.buttonStyle(.borderless)` hits appear on clickable controls without custom `.onHover`.
 - Zero raw `Menu` hits remain on Notch or Library surfaces.
+- Anything that shows or opens a feature block handles the off state (section 4.6) and updates live from `FeatureCenter`.
 - Universal build (`./build.sh`) succeeds with exit code `0` and zero compiler warnings in new or modified files.
