@@ -386,7 +386,12 @@ struct LibraryView: View {
                 case .clipboard: clipGrid
                 case .shelf: shelfGrid
                 case .notes: BigNotesView(m: m)
-                case .translate: TranslateView(m: m, showsSubTabs: true).padding(.top, 4)
+                case .translate:
+                    // Bố cục rộng rãi: Dịch / Từ điển / Tiền tệ giãn kín phần còn lại của cửa sổ.
+                    TranslateView(m: m, showsSubTabs: true)
+                        .environment(\.roomyLayout, true)
+                        .padding(.top, 4)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
             }
             .transition(.opacity.combined(with: .scale(scale: 0.98)))

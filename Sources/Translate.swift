@@ -647,9 +647,11 @@ struct TranslateView: View {
     @ObservedObject var t = TranslateModel.shared
     @ObservedObject private var perms = PermissionCenter.shared
     @ObservedObject private var speech = SpeechService.shared
+    /// Bảng lớn bật: bố cục rộng rãi giãn kín cửa sổ; tai thỏ giữ bố cục gọn.
+    @Environment(\.roomyLayout) private var roomy
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: roomy ? BigBoardMetrics.spacing : 8) {
             // Bảng lớn vẽ hàng mục con ngay trên nội dung; trên tai thỏ hàng này nằm ở header.
             if showsSubTabs { TranslateHeaderAccessory(m: m) }
             Group {
@@ -657,6 +659,8 @@ struct TranslateView: View {
                 case .translate:
                     if t.needsPermission && !perms.accessibilityTrusted {
                         permissionCard
+                    } else if roomy {
+                        roomyContent
                     } else {
                         content
                     }
@@ -666,7 +670,7 @@ struct TranslateView: View {
                     CurrencyNotchView(input: CurrencyParser.parse(t.input) != nil ? t.input : "")
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: roomy ? .infinity : nil, alignment: .topLeading)
         }
         .background(runner)
         .onChange(of: perms.accessibilityTrusted) { _, granted in
@@ -844,5 +848,213 @@ struct TranslateView: View {
                 }
             }
         }
+    }
+
+    // MARK: Bố cục rộng rãi (Bảng lớn)
+
+    /// Khoảng giữa hai ô, chứa mũi tên →.
+    private static let arrowGutter: CGFloat = 40
+
+    private var placeholder: String {
+        L("Gõ hoặc dán chữ vào đây · ⌘ Enter để dịch", "Type or paste text here · ⌘ Enter to translate")
+    }
+
+    /// Hai ô gõ / bản dịch giãn kín chiều cao còn lại, mũi tên nằm giữa theo chiều dọc, thanh nút ghim ở đáy.
+    private var roomyContent: some View {
+        VStack(spacing: BigBoardMetrics.spacing) {
+            VStack(spacing: 8) {
+                HStack(spacing: 0) {
+                    roomySourceHeader.frame(maxWidth: .infinity)
+                    Color.clear.frame(width: Self.arrowGutter, height: 1)
+                    roomyTargetHeader.frame(maxWidth: .infinity)
+                }
+                HStack(spacing: 0) {
+                    roomySourcePane
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.35))
+                        .frame(width: Self.arrowGutter)
+                        .accessibilityHidden(true)
+                    roomyOutputPane
+                }
+                .frame(maxHeight: .infinity)
+            }
+            roomyActionBar
+        }
+    }
+
+    private var hasInput: Bool { !t.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    private var roomySourceHeader: some View {
+        HStack(spacing: 6) {
+            Text(t.sourceCode.map { TargetLanguage.name($0) } ?? L("Chữ gốc", "Original"))
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(NotchPalette.textSecondary)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            if hasInput {
+                Text(L("\(t.input.count) ký tự", "\(t.input.count) characters"))
+                    .font(.system(size: 11))
+                    .monospacedDigit()
+                    .foregroundStyle(NotchPalette.textMuted)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.trailing, 2)
+                let words = t.input.split(whereSeparator: { $0.isWhitespace }).count
+                if words <= 3 && t.input.count <= 42 {
+                    NotchMiniIconButton(symbol: "character.book.closed", size: BigBoardMetrics.iconButton, iconSize: BigBoardMetrics.iconSymbol, help: L("Tra từ điển", "Define")) {
+                        DictionaryModel.shared.lookup(t.input)
+                        withAnimation(HoverAnim.layout) { m.translateSubTab = .dictionary }
+                    }
+                }
+                let speakingSrc = speech.isSpeaking && speech.activeTag == "tr-src"
+                NotchMiniIconButton(
+                    symbol: speakingSrc ? "speaker.wave.2.fill" : "speaker.wave.2",
+                    size: BigBoardMetrics.iconButton,
+                    iconSize: BigBoardMetrics.iconSymbol,
+                    foreground: speakingSrc ? NotchPalette.accent : .white.opacity(0.75),
+                    tint: speakingSrc ? NotchPalette.accent : nil,
+                    help: L("Đọc văn bản gốc", "Speak original")
+                ) {
+                    speech.toggleSpeak(t.input, languageCode: t.sourceCode, tag: "tr-src")
+                }
+            }
+        }
+        .padding(.leading, 4)
+        .frame(height: BigBoardMetrics.iconButton + 2)
+    }
+
+    private var roomyTargetHeader: some View {
+        HStack(spacing: 6) {
+            NotchPillMenu(title: TargetLanguage.all.first { $0.code == t.target }?.name ?? TargetLanguage.name(t.target), symbol: "globe") {
+                ForEach(TargetLanguage.all) { l in
+                    Button {
+                        t.target = l.code
+                    } label: {
+                        if t.target == l.code {
+                            Label(l.name, systemImage: "checkmark")
+                        } else {
+                            Text(l.name)
+                        }
+                    }
+                }
+            }
+            .accessibilityLabel(L("Dịch sang", "Translate to"))
+            .onChange(of: t.target) { t.translate() }
+            Spacer(minLength: 8)
+            if !t.output.isEmpty {
+                let speakingOut = speech.isSpeaking && speech.activeTag == "tr-out"
+                NotchMiniIconButton(
+                    symbol: speakingOut ? "speaker.wave.2.fill" : "speaker.wave.2",
+                    size: BigBoardMetrics.iconButton,
+                    iconSize: BigBoardMetrics.iconSymbol,
+                    foreground: speakingOut ? NotchPalette.accent : .white.opacity(0.75),
+                    tint: speakingOut ? NotchPalette.accent : nil,
+                    help: L("Đọc bản dịch", "Speak translation")
+                ) {
+                    speech.toggleSpeak(t.output, languageCode: t.targetCode, tag: "tr-out")
+                }
+                NotchMiniIconButton(symbol: "doc.on.doc", size: BigBoardMetrics.iconButton, iconSize: BigBoardMetrics.iconSymbol, help: L("Sao chép bản dịch", "Copy translation")) {
+                    t.copyOutput()
+                }
+            }
+        }
+        .frame(height: BigBoardMetrics.iconButton + 2)
+    }
+
+    private var roomySourcePane: some View {
+        ZStack(alignment: .topLeading) {
+            // NSTextView của TextEditor tự chừa 5 pt mỗi bên: 9 + 5 = 14 pt, khớp lề chữ của ô bản dịch.
+            TextEditor(text: $t.input)
+                .font(.system(size: BigBoardMetrics.bodySize))
+                .lineSpacing(BigBoardMetrics.bodyLineSpacing)
+                .scrollContentBackground(.hidden)
+                .padding(.horizontal, BigBoardMetrics.inset - 5)
+                .padding(.vertical, BigBoardMetrics.inset - 2)
+                .onKeyPress(.return, phases: .down) { press in
+                    guard press.modifiers.contains(.command) else { return .ignored }
+                    t.translate()
+                    return .handled
+                }
+            if t.input.isEmpty {
+                Text(placeholder)
+                    .font(.system(size: BigBoardMetrics.bodySize))
+                    .foregroundStyle(.white.opacity(0.5))
+                    .padding(.horizontal, BigBoardMetrics.inset)
+                    .padding(.vertical, BigBoardMetrics.inset - 2)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .bigBoardCard(hover: true)
+    }
+
+    private var roomyOutputPane: some View {
+        ZStack {
+            if t.busy {
+                VStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text(L("Đang dịch…", "Translating…"))
+                        .font(.system(size: 13))
+                        .foregroundStyle(NotchPalette.textSecondary)
+                }
+            } else if t.output.isEmpty {
+                BigBoardEmptyState(symbol: "character.bubble", title: L("Bản dịch sẽ hiện ở đây", "Your translation appears here"))
+            } else {
+                ScrollView(.vertical) {
+                    Text(t.output)
+                        .font(.system(size: BigBoardMetrics.bodySize))
+                        .lineSpacing(BigBoardMetrics.bodyLineSpacing)
+                        .foregroundStyle(.white)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, BigBoardMetrics.inset)
+                        .padding(.vertical, BigBoardMetrics.inset - 2)
+                }
+                .scrollIndicators(.automatic)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .bigBoardCard(tint: NotchPalette.accent, hover: true)
+    }
+
+    private var roomyActionBar: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                if t.status == nil {
+                    Image(systemName: t.canReplace ? "text.cursor" : "lock.shield")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(NotchPalette.textMuted)
+                }
+                Text(t.status ?? (t.canReplace ? L("Thay chỗ chọn: đưa bản dịch vào đúng chỗ bạn vừa bôi đen", "Replace selection: put the translation where you selected the text") : L("Dịch trên máy bằng bộ dịch của macOS", "Translated on-device by macOS")))
+                    .font(.system(size: 12))
+                    .foregroundStyle(NotchPalette.textSecondary)
+                    .lineLimit(2)
+            }
+            .padding(.leading, 4)
+            Spacer(minLength: 12)
+            HStack(spacing: 8) {
+                if t.showLanguageHelp {
+                    Button(L("Ngôn ngữ dịch", "Translation Languages")) { TranslateModel.openLanguageSettings() }.buttonStyle(PillButton())
+                }
+                if !TranslateModel.engineAvailable {
+                    Button(L("Mở Google Dịch", "Open Google Translate")) { t.openGoogle() }.buttonStyle(PillButton(prominent: true))
+                } else {
+                    // Một nút chính mỗi nhóm: Dịch là nút chính, trừ khi đang có Thay chỗ chọn.
+                    Button(L("Dịch", "Translate")) { t.translate() }
+                        .buttonStyle(PillButton(prominent: !t.canReplace))
+                        .disabled(!hasInput)
+                }
+                Button(L("Sao chép", "Copy")) { t.copyOutput() }.buttonStyle(PillButton()).disabled(t.output.isEmpty)
+                if t.canReplace {
+                    Button(L("Thay chỗ chọn", "Replace selection")) { t.replaceSelection() }.buttonStyle(PillButton(prominent: true))
+                }
+            }
+            .lineLimit(1)
+            .fixedSize()
+            .layoutPriority(1)
+        }
+        .frame(minHeight: 30)
     }
 }

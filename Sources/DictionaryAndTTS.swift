@@ -223,8 +223,14 @@ final class DictionaryModel: ObservableObject {
 struct DictionaryNotchView: View {
     @ObservedObject private var dict = DictionaryModel.shared
     @ObservedObject private var speech = SpeechService.shared
+    /// Bảng lớn bật: ô tra full ngang + thẻ kết quả giãn kín chiều cao; tai thỏ giữ bố cục gọn.
+    @Environment(\.roomyLayout) private var roomy
 
     var body: some View {
+        if roomy { roomyBody } else { notchBody }
+    }
+
+    private var notchBody: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 HStack(spacing: 6) {
@@ -337,5 +343,134 @@ struct DictionaryNotchView: View {
             }
             .frame(height: 112)
         }
+    }
+
+    // MARK: Bố cục rộng rãi (Bảng lớn)
+
+    private var queryIsEmpty: Bool { dict.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    private var roomyBody: some View {
+        VStack(alignment: .leading, spacing: BigBoardMetrics.spacing) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(NotchPalette.textMuted)
+                    .accessibilityHidden(true)
+                TextField(L("Nhập từ cần tra… (Enter để tra)", "Enter a word to define… (Return)"), text: $dict.query)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 14))
+                    .onSubmit { dict.lookup() }
+                if !dict.query.isEmpty {
+                    NotchMiniIconButton(symbol: "xmark", size: 22, iconSize: 9, help: L("Xoá", "Clear")) {
+                        dict.query = ""
+                        dict.lookup("")
+                    }
+                }
+                Button(L("Tra từ", "Define")) { dict.lookup() }
+                    .buttonStyle(NotchButtonStyle(.primary))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .disabled(queryIsEmpty)
+            }
+            .bigBoardField()
+
+            Group {
+                if dict.isSearching {
+                    VStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text(L("Đang tra từ điển macOS…", "Looking up in macOS Dictionary…"))
+                            .font(.system(size: 13))
+                            .foregroundStyle(NotchPalette.textSecondary)
+                    }
+                } else if let entry = dict.entry {
+                    roomyEntry(entry)
+                } else if dict.notFound {
+                    BigBoardEmptyState(
+                        symbol: "text.magnifyingglass",
+                        title: L("Không tìm thấy “\(dict.query)”", "No entry for “\(dict.query)”"),
+                        subtitle: L("Các từ điển macOS đang bật không có từ này. Thử app Từ điển hoặc bật thêm từ điển trong đó.", "The active macOS dictionaries have no entry for it. Try Dictionary.app, or enable more dictionaries there.")
+                    ) {
+                        Button(L("Mở app Từ điển", "Open Dictionary App")) {
+                            AppDelegate.shared?.controller.collapse(restoreFocus: false)
+                            SystemDictionaryService.openInDictionaryApp(dict.query)
+                        }
+                        .buttonStyle(NotchButtonStyle(.secondary))
+                        .lineLimit(1)
+                        .fixedSize()
+                    }
+                } else {
+                    BigBoardEmptyState(
+                        symbol: "character.book.closed",
+                        title: L("Tra từ điển ngoại tuyến", "Offline dictionary"),
+                        subtitle: L("Có phiên âm và phát âm, dùng bộ từ điển gốc của macOS. Bật thêm từ điển Anh-Việt trong app Từ điển.", "Phonetics and pronunciation from the built-in macOS dictionaries. Enable more dictionaries in Dictionary.app.")
+                    )
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .bigBoardCard()
+        }
+    }
+
+    private func roomyEntry(_ entry: DictionaryEntry) -> some View {
+        ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .center, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(entry.headword)
+                            .font(.system(size: 22, weight: .bold))
+                            .foregroundStyle(.white)
+                            .textSelection(.enabled)
+                        if let phonetic = entry.phonetic {
+                            Text(phonetic)
+                                .font(.system(size: 14, design: .monospaced))
+                                .foregroundStyle(NotchPalette.accent)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 12)
+                    let isSpeakingWord = speech.isSpeaking && speech.activeTag == "dict-word"
+                    NotchMiniIconButton(
+                        symbol: isSpeakingWord ? "speaker.wave.2.fill" : "speaker.wave.2",
+                        size: BigBoardMetrics.iconButton,
+                        iconSize: BigBoardMetrics.iconSymbol,
+                        foreground: isSpeakingWord ? NotchPalette.accent : .white,
+                        tint: isSpeakingWord ? NotchPalette.accent : nil,
+                        help: L("Nghe phát âm", "Pronounce word")
+                    ) {
+                        speech.toggleSpeak(entry.headword, languageCode: "en", tag: "dict-word")
+                    }
+                    NotchMiniIconButton(symbol: "doc.on.doc", size: BigBoardMetrics.iconButton, iconSize: BigBoardMetrics.iconSymbol, help: L("Chép định nghĩa", "Copy definition")) {
+                        ClipboardWatcher.shared?.copyText("\(entry.headword)\(entry.phonetic.map { " \($0)" } ?? ""): \(entry.definition)", source: L("Super Notch · Từ điển", "Super Notch · Dictionary"))
+                    }
+                    NotchMiniIconButton(symbol: "arrow.up.forward.app", size: BigBoardMetrics.iconButton, iconSize: BigBoardMetrics.iconSymbol, help: L("Mở trong app Từ điển", "Open in Dictionary app")) {
+                        AppDelegate.shared?.controller.collapse(restoreFocus: false)
+                        SystemDictionaryService.openInDictionaryApp(entry.headword)
+                    }
+                }
+                Rectangle()
+                    .fill(Color.white.opacity(0.08))
+                    .frame(height: 1)
+                Text(Self.readable(entry.definition))
+                    .font(.system(size: 14))
+                    .lineSpacing(5)
+                    .foregroundStyle(.white.opacity(0.86))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: BigBoardMetrics.readableWidth, alignment: .leading)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// Định nghĩa của macOS là một dòng liền: tách các mục lớn (ORIGIN, PHRASES…) thành đoạn riêng cho dễ đọc.
+    static func readable(_ definition: String) -> String {
+        var text = definition
+        for marker in ["PHRASES", "PHRASAL VERBS", "DERIVATIVES", "ORIGIN"] {
+            text = text.replacingOccurrences(of: " \(marker) ", with: "\n\n\(marker) ")
+        }
+        return text
     }
 }

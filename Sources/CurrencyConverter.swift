@@ -426,7 +426,19 @@ struct CurrencyNotchView: View {
         return store.convert(parsed)
     }
 
+    /// Bảng lớn bật: thẻ kết quả giãn kín chiều cao với số lớn; tai thỏ giữ bố cục gọn.
+    @Environment(\.roomyLayout) private var roomy
+
     var body: some View {
+        Group {
+            if roomy { roomyBody } else { notchBody }
+        }
+        .onAppear {
+            store.refreshIfNeeded()
+        }
+    }
+
+    private var notchBody: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 HStack(spacing: 6) {
@@ -532,8 +544,183 @@ struct CurrencyNotchView: View {
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.06)))
             }
         }
-        .onAppear {
-            store.refreshIfNeeded()
+    }
+
+    // MARK: Bố cục rộng rãi (Bảng lớn)
+
+    private static let examples = ["$19.99", "¥3,500", "€49", "500k VND", "100 SGD"]
+
+    private var roomyBody: some View {
+        let res = conversion
+        return VStack(alignment: .leading, spacing: BigBoardMetrics.spacing) {
+            HStack(spacing: 8) {
+                Image(systemName: "dollarsign.arrow.circlepath")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(NotchPalette.textMuted)
+                    .accessibilityHidden(true)
+                TextField(L("Nhập giá: $19.99, ¥3,500, €25, 500k VND…", "Enter price: $19.99, ¥3,500, €25, 100 USD to VND…"), text: $input)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 14))
+                if !input.isEmpty {
+                    NotchMiniIconButton(symbol: "xmark", size: 22, iconSize: 9, help: L("Xoá", "Clear")) {
+                        input = ""
+                    }
+                }
+                targetMenu
+            }
+            .bigBoardField()
+
+            VStack(spacing: 0) {
+                Group {
+                    if let res {
+                        // Số lớn + bảng tiền khác là một khối, đặt giữa thẻ: cửa sổ to hay nhỏ đều cân.
+                        VStack(spacing: 28) {
+                            VStack(spacing: 8) {
+                                Text(res.formattedSource)
+                                    .font(.system(size: 15, weight: .medium))
+                                    .monospacedDigit()
+                                    .foregroundStyle(NotchPalette.textSecondary)
+                                Text(res.formattedTarget)
+                                    .font(.system(size: 40, weight: .bold, design: .rounded))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.5)
+                                    .textSelection(.enabled)
+                                Text("1 \(res.sourceCode) = \(CurrencyFormat.format(res.rate, code: res.targetCode))")
+                                    .font(.system(size: 13))
+                                    .monospacedDigit()
+                                    .foregroundStyle(NotchPalette.textMuted)
+                            }
+                            .padding(.horizontal, 24)
+                            .accessibilityElement(children: .combine)
+                            otherTargets(res)
+                        }
+                        .padding(.vertical, BigBoardMetrics.spacing)
+                    } else {
+                        BigBoardEmptyState(
+                            symbol: "dollarsign.arrow.circlepath",
+                            title: L("Nhập một số tiền để quy đổi", "Enter an amount to convert"),
+                            subtitle: L("Hiểu $, ¥, €, 500k, 1tr5… Bấm một ví dụ để thử.", "Understands $, ¥, €, 500k and more. Click an example to try.")
+                        ) {
+                            HStack(spacing: 6) {
+                                ForEach(Self.examples, id: \.self) { ex in
+                                    Button(ex) { input = ex }
+                                        .buttonStyle(NotchChipStyle(selected: false, size: .regular))
+                                        .lineLimit(1)
+                                        .fixedSize()
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                HStack(spacing: 8) {
+                    rateStatus
+                    NotchMiniIconButton(
+                        symbol: "arrow.triangle.2.circlepath",
+                        size: 24,
+                        iconSize: 10,
+                        foreground: store.isRefreshing ? NotchPalette.accent : .white.opacity(0.8),
+                        help: L("Cập nhật tỷ giá mới nhất", "Refresh exchange rates")
+                    ) {
+                        store.refreshIfNeeded(force: true)
+                    }
+                    .disabled(store.isRefreshing || !store.onlineRatesEnabled)
+                    Spacer(minLength: 12)
+                    if let res {
+                        Button {
+                            ClipboardWatcher.shared?.copyText(res.formattedTarget, source: L("Super Notch · Quy đổi tiền", "Super Notch · Currency"))
+                        } label: {
+                            Label(L("Sao chép", "Copy"), systemImage: "doc.on.doc")
+                        }
+                        .buttonStyle(NotchButtonStyle(.primary))
+                        .lineLimit(1)
+                        .fixedSize()
+                    }
+                }
+                .frame(minHeight: 28)
+                .padding(.horizontal, BigBoardMetrics.inset + 2)
+                .padding(.bottom, BigBoardMetrics.inset)
+            }
+            .bigBoardCard(tint: res != nil ? NotchPalette.accent : nil)
         }
+    }
+
+    /// Cùng số tiền đổi sang các loại tiền hay dùng khác; bấm một ô để lấy loại đó làm đích chính.
+    private func otherTargets(_ res: CurrencyConversionResult) -> some View {
+        let codes = CurrencyFormat.supportedQuickTargets.filter { $0 != res.targetCode && $0 != res.sourceCode }
+        let money = ParsedMoney(amount: res.sourceAmount, sourceCode: res.sourceCode, explicitTargetCode: nil, rawMatched: "")
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(L("Sang tiền khác", "In other currencies"))
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(NotchPalette.textMuted)
+                .padding(.leading, 2)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+                ForEach(codes, id: \.self) { code in
+                    if let other = store.convert(money, to: code) {
+                        Button {
+                            store.targetCurrency = code
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text(code)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(NotchPalette.textSecondary)
+                                Spacer(minLength: 4)
+                                Text(other.formattedTarget)
+                                    .font(.system(size: 13, weight: .medium))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.7)
+                            }
+                            .padding(.horizontal, 12)
+                            .frame(height: 34)
+                        }
+                        .buttonStyle(NotchRowButtonStyle(tint: .white, cornerRadius: 10))
+                        .help(L("Đổi đích sang \(code)", "Convert to \(code)"))
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: 720)
+        .padding(.horizontal, BigBoardMetrics.inset + 2)
+    }
+
+    private var targetMenu: some View {
+        NotchPillMenu(title: store.targetCurrency, symbol: "arrow.right") {
+            ForEach(CurrencyFormat.supportedQuickTargets, id: \.self) { code in
+                Button {
+                    store.targetCurrency = code
+                } label: {
+                    if store.targetCurrency == code {
+                        Label(code, systemImage: "checkmark")
+                    } else {
+                        Text(code)
+                    }
+                }
+            }
+        }
+        .accessibilityLabel(L("Quy đổi sang \(store.targetCurrency)", "Convert to \(store.targetCurrency)"))
+    }
+
+    private var rateStatus: some View {
+        HStack(spacing: 6) {
+            Image(systemName: store.usingBaseline ? "wifi.slash" : "checkmark.circle.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(store.usingBaseline ? NotchPalette.warning : NotchPalette.positive)
+            Group {
+                if let updated = store.lastUpdated {
+                    Text(L("Tỷ giá cập nhật ", "Rates updated ") + ClipCard.ago(updated) + " · ExchangeRate-API")
+                } else {
+                    Text(L("Đang dùng tỷ giá tham khảo ngoại tuyến", "Using offline baseline rates"))
+                }
+            }
+            .monospacedDigit()
+            .lineLimit(1)
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(NotchPalette.textMuted)
     }
 }

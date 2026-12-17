@@ -859,10 +859,12 @@ private struct HoverPlainBody: View {
 
 struct HoverOutline: ViewModifier {
     var cornerRadius: CGFloat = 10
+    /// Thẻ Bảng lớn bo kiểu `.continuous`: viền rê chuột phải trùng đúng mép thẻ.
+    var style: RoundedCornerStyle = .circular
     @State private var hovered = false
     func body(content: Content) -> some View {
         content
-            .overlay(RoundedRectangle(cornerRadius: cornerRadius).strokeBorder(Color.white.opacity(hovered ? 0.28 : 0), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: style).strokeBorder(Color.white.opacity(hovered ? 0.28 : 0), lineWidth: 1))
             .shadow(color: .white.opacity(hovered ? 0.12 : 0), radius: hovered ? 6 : 0)
             .onHover { inside in withAnimation(.easeOut(duration: 0.18)) { hovered = inside } }
             .onDisappear { hovered = false }
@@ -915,6 +917,124 @@ extension View {
     func hoverPop(scale: CGFloat = 1.03) -> some View { modifier(HoverPop(scale: scale)) }
     /// Ô gõ chữ / vùng kéo thả: không phóng to để tránh lệch bố cục, hiện viền sáng khi rê chuột.
     func hoverOutline(cornerRadius: CGFloat = 10) -> some View { modifier(HoverOutline(cornerRadius: cornerRadius)) }
+}
+
+// MARK: - Bảng lớn: bố cục rộng rãi (Dịch / Từ điển / Tiền tệ)
+
+/// Bảng lớn đặt `true` cho các view dùng chung với tai thỏ (Dịch, Từ điển, Tiền tệ): view đó đổi sang bố cục rộng rãi,
+/// giãn kín cửa sổ. Mặc định `false` = giữ nguyên bố cục gọn của tai thỏ.
+private struct RoomyLayoutKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var roomyLayout: Bool {
+        get { self[RoomyLayoutKey.self] }
+        set { self[RoomyLayoutKey.self] = newValue }
+    }
+}
+
+/// Số đo chung của bố cục rộng rãi: ba mục con của Dịch nhanh trên Bảng lớn dùng cùng nhịp khoảng cách, cùng ô nhập, cùng thẻ.
+enum BigBoardMetrics {
+    /// Nhịp khoảng cách giữa các khối (hàng mục con, ô nhập, thẻ, thanh nút).
+    static let spacing: CGFloat = 12
+    /// Chiều cao ô nhập một dòng (Từ điển, Tiền tệ).
+    static let inputHeight: CGFloat = 36
+    static let cardRadius: CGFloat = NotchTokens.cardCornerRadius
+    /// Lề trong của thẻ chứa chữ.
+    static let inset: CGFloat = 14
+    /// Cỡ chữ nội dung đọc / gõ.
+    static let bodySize: CGFloat = 15
+    static let bodyLineSpacing: CGFloat = 4
+    /// Nút icon tròn trong thẻ và trên đầu thẻ.
+    static let iconButton: CGFloat = 28
+    static let iconSymbol: CGFloat = 12
+    /// Bề ngang tối đa của cột chữ dài cho dễ đọc.
+    static let readableWidth: CGFloat = 680
+}
+
+/// Thẻ nền của bố cục rộng rãi: kính trắng nhạt (hoặc màu nhấn nhạt) + viền mảnh, bo `cardRadius`.
+/// `hover: true` cho vùng gõ / đọc chữ: viền sáng khi rê chuột (`hoverOutline`), không phóng to để khỏi lệch bố cục.
+struct BigBoardCard: ViewModifier {
+    var tint: Color? = nil
+    var hover = false
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: BigBoardMetrics.cardRadius, style: .continuous)
+        let card = content
+            .background(shape.fill(tint.map { $0.opacity(0.13) } ?? Color.white.opacity(0.055)))
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(tint.map { $0.opacity(0.30) } ?? Color.white.opacity(0.09), lineWidth: 1))
+        if hover {
+            card.modifier(HoverOutline(cornerRadius: BigBoardMetrics.cardRadius, style: .continuous))
+        } else {
+            card
+        }
+    }
+}
+
+/// Ô nhập một dòng của bố cục rộng rãi: viên kính cao `inputHeight`, nút phụ (xoá, Tra từ, chọn tiền) nằm gọn bên trong.
+struct BigBoardField: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(.leading, 14)
+            .padding(.trailing, 6)
+            .frame(maxWidth: .infinity)
+            .frame(height: BigBoardMetrics.inputHeight)
+            .background(Capsule().fill(Color.white.opacity(0.07)))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.09), lineWidth: 1))
+            .hoverOutline(cornerRadius: BigBoardMetrics.inputHeight / 2)
+    }
+}
+
+extension View {
+    func bigBoardCard(tint: Color? = nil, hover: Bool = false) -> some View {
+        modifier(BigBoardCard(tint: tint, hover: hover))
+    }
+    func bigBoardField() -> some View { modifier(BigBoardField()) }
+}
+
+/// Trạng thái trống / không tìm thấy dùng chung, đặt giữa thẻ: icon trong vòng tròn mờ, tiêu đề, dòng phụ, rồi phần thêm (chip, nút).
+struct BigBoardEmptyState<Extra: View>: View {
+    let symbol: String
+    let title: String
+    var subtitle: String? = nil
+    @ViewBuilder var extra: () -> Extra
+
+    var body: some View {
+        VStack(spacing: BigBoardMetrics.spacing) {
+            Image(systemName: symbol)
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(.white.opacity(0.55))
+                .frame(width: 48, height: 48)
+                .background(Circle().fill(Color.white.opacity(0.06)))
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+            VStack(spacing: 5) {
+                Text(title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.78))
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(NotchPalette.textMuted)
+                        .lineSpacing(2)
+                }
+            }
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            extra()
+                .padding(.top, 2)
+        }
+        .frame(maxWidth: 440)
+        .padding(BigBoardMetrics.inset)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+extension BigBoardEmptyState where Extra == EmptyView {
+    init(symbol: String, title: String, subtitle: String? = nil) {
+        self.init(symbol: symbol, title: title, subtitle: subtitle) { EmptyView() }
+    }
 }
 
 // MARK: - Bề mặt Cửa sổ macOS chuẩn (Cài đặt, Editor, Popover)

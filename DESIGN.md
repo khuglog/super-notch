@@ -155,6 +155,19 @@ First-run window (`Sources/WelcomeWindow.swift`), also reopened from Tips → "X
 
 ---
 
+## 4.8. Big Board Roomy Layout (Translate / Dictionary / Currency)
+
+The Big Board (`LibraryView`) reuses the notch's `TranslateView`, `DictionaryNotchView` and `CurrencyNotchView`. It sets `.environment(\.roomyLayout, true)` on them, and each view then switches to a layout that fills the resizable window (820 × 460 up to full screen). With `roomyLayout` false (the default) they render the exact notch layout, so never change the notch path when you edit the roomy one. Shared primitives live in `Sources/DesignSystem.swift`:
+- **`BigBoardMetrics`**: `spacing 12` between every block (sub-tab row, input, card, action bar), `inputHeight 36`, `cardRadius 14`, `inset 14`, body text `15 pt` with `lineSpacing 4`, icon buttons `28 pt` (`NotchMiniIconButton`, symbol `12 pt`), readable text column `680 pt`.
+- **`.bigBoardCard(tint:hover:)`**: the one card style. White `0.055` fill with a `0.09` rim, or accent `0.13` / `0.30` when tinted (translation output, currency result). `hover: true` adds `hoverOutline` for areas you type in or read from.
+- **`.bigBoardField()`**: a full-width 36 pt glass capsule input. Its trailing controls sit inside it (clear `xmark`, **Tra từ** primary pill, the target-currency `NotchPillMenu`).
+- **`BigBoardEmptyState(symbol:title:subtitle:extra:)`**: the one empty, not-found and hint pattern, centred in its card: an icon in a 48 pt soft circle, a 14 pt semibold title, a 12 pt muted subtitle, then optional chips or a button.
+- **Translate**: the two panes fill the remaining height and the action bar is pinned at the bottom. The `→` sits in a 40 pt gutter, vertically centred. The target language is a `NotchPillMenu`. **Dịch** is the primary button unless **Thay chỗ chọn** is shown. The empty output shows `character.bubble` with "Bản dịch sẽ hiện ở đây".
+- **Dictionary**: the headword is 22 pt bold with a 14 pt phonetic on the same baseline. Speak, copy and open in Dictionary.app are on the right of the headword row. The definition is 14 pt in a column capped at 680 pt, with the ORIGIN / PHRASES / DERIVATIVES sections split into paragraphs.
+- **Currency**: the result is one centred block: source amount 15 pt, converted amount 40 pt rounded bold, the rate, then a 4-column grid of the same amount in the other quick currencies (`NotchRowButtonStyle`; a click makes that currency the target). The card's bottom bar has the rate status and refresh on the leading side and **Sao chép** (primary) at the trailing side. All numbers use `.monospacedDigit()`.
+
+---
+
 ## 5. Mandatory Component & Interaction Matrix
 
 | UI Pattern | Surface | Required Component / Style | Key Rules |
