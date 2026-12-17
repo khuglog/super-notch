@@ -481,7 +481,8 @@ struct NotchHeader: View {
         let center = FeatureCenter.shared
         let on: (LibraryTab) -> Bool = { t in Feature(rawValue: t.rawValue).map { center.isEnabled($0) } ?? false }
         if !LibraryTab.allCases.contains(where: on), let f = Feature(rawValue: preferred.rawValue) {
-            center.set(f, enabled: true)
+            // Bật khối kèm hoạt ảnh `micro` như mọi nút "Bật" (DESIGN §4.6).
+            withAnimation(HoverAnim.micro) { center.set(f, enabled: true) }
         }
         let tab = on(preferred) ? preferred : (LibraryTab.allCases.first(where: on) ?? preferred)
         AppDelegate.shared?.showLibrary(tab)
@@ -522,7 +523,7 @@ struct NotchHeader: View {
             Self.openLibrary(preferred: m.libraryTab)
         }
         Button(Self.blockLabel("Dọn dẹp & Gỡ ứng dụng…", "Cleaner & Uninstaller…", on: features.isEnabled(.cleaner))) {
-            FeatureCenter.shared.set(.cleaner, enabled: true)
+            withAnimation(HoverAnim.micro) { FeatureCenter.shared.set(.cleaner, enabled: true) }
             AppDelegate.shared?.controller.collapse(restoreFocus: false)
             CleanerDetailWindow.shared.show()
         }

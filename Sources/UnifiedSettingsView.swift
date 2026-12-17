@@ -776,8 +776,9 @@ struct SettingsView: View {
     private var defaultTabChoice: Binding<String> {
         Binding(
             get: {
-                guard let t = Tab(rawValue: defaultTab), t != .media else { return "last" }
-                return features.isEnabled(tab: t) ? defaultTab : "last"
+                // Cùng cách đọc với `expand()`: giá trị cũ (vd. "tools") được đổi sang mục mới trước khi so.
+                guard let t = Tab.migrated(rawValue: defaultTab), t != .media else { return "last" }
+                return features.isEnabled(tab: t) ? t.rawValue : "last"
             },
             set: { defaultTab = $0 }
         )

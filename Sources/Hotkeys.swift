@@ -261,17 +261,34 @@ enum HotAction: String, CaseIterable, Identifiable {
 
     /// Khối chức năng mà phím này thuộc về: khối tắt thì phím bị bỏ đăng ký. `nil` = phím lõi, không khối nào tắt được
     /// (`library` là ngoại lệ có luật riêng, xem `HotkeyCenter.featureAllows`).
+    /// Liệt kê đủ mọi case (không `default`) để thêm phím mới là trình biên dịch bắt phải gán khối.
     var feature: Feature? {
-        if isWindowAction { return .windows }
-        if let t = tab { return Feature(tab: t) }
         switch self {
+        // Phím lõi / theo công tắc riêng (spec §6.4).
+        case .toggleHidden, .library, .toggleMenuBarHider, .togglePresentationMode: return nil
+        // Phím mở mục.
+        case .shelf: return .shelf
+        case .clipboard: return .clipboard
+        case .capture: return .capture
+        case .notes: return .notes
+        case .translate: return .translate
+        case .timer: return .timer
+        case .windows: return .windows
+        case .display: return .display
+        case .system: return .system
+        case .cleaner: return .cleaner
         case .captureRegion, .captureScroll, .captureWindow, .captureOCR, .captureMeasure, .recordToggle: return .capture
-        case .floatingClipboard: return .clipboard
         case .calendarSchedule: return .notes
         case .togglePomodoro, .eyeBreakNow: return .timer
+        case .floatingClipboard: return .clipboard
         case .toggleFloatingPlayer: return .media
-        case .toggleHidden, .togglePresentationMode, .library, .toggleMenuBarHider: return nil
-        default: return nil
+        // Phím xếp cửa sổ.
+        case .winLeft, .winRight, .winTop, .winBottom, .winTopLeft, .winTopRight, .winBottomLeft, .winBottomRight,
+             .winLeftThird, .winCenterThird, .winRightThird, .winLeftTwoThirds, .winRightTwoThirds, .winMaximize, .winCenter, .winNextScreen,
+             .winRestore, .winMinimize,
+             .winMultiTwoSide, .winMultiTwoStack, .winMultiThreeMain, .winMultiThreeColumns, .winMultiThreeRows, .winMultiFourGrid, .winMultiAll,
+             .winMultiCascade:
+            return .windows
         }
     }
 }

@@ -394,6 +394,8 @@ final class DisplayManager: ObservableObject {
     func start() {
         guard !started, FeatureCenter.shared.isEnabled(.display) else { return }
         started = true
+        // Giới hạn làm mờ có thể đã bị hạ lúc khối tắt (`clampExtraDimToLimit` bỏ qua khi chưa chạy): ép lại ngay khi bật.
+        clampExtraDimToLimit()
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
             object: nil,

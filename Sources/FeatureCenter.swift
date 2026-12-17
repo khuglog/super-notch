@@ -16,7 +16,7 @@ enum Feature: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    /// Raw value của `Feature` và `Tab` luôn trùng nhau (kiểm thử `Features.swift` canh điều này).
+    /// Raw value của `Feature` và `Tab` luôn trùng nhau (kiểm thử cục bộ, harness ngoài repo, canh điều này).
     init(tab: Tab) {
         guard let f = Feature(rawValue: tab.rawValue) else {
             preconditionFailure("Tab \(tab.rawValue) chưa có Feature tương ứng")
