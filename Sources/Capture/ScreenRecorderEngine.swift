@@ -709,7 +709,7 @@ final class ScreenRecorderEngine: ObservableObject {
             guard let self else { return }
             let video = await Self.buildRecordedVideo(url: url, fallbackDuration: 0)
             self.recordVideo(video)
-            if RecordingSettings.shared.autoAddToShelf {
+            if RecordingSettings.shared.autoAddToShelf && FeatureCenter.shared.isEnabled(.shelf) {
                 AppDelegate.shared?.model.addToShelf([url])
             }
         }
@@ -1011,8 +1011,20 @@ final class ScreenRecorderEngine: ObservableObject {
 
     private func handleFinishedVideo(_ video: RecordedVideo) {
         recordVideo(video)
-        if RecordingSettings.shared.autoAddToShelf {
+        if RecordingSettings.shared.autoAddToShelf && FeatureCenter.shared.isEnabled(.shelf) {
             AppDelegate.shared?.model.addToShelf([video.url])
+        }
+        // Khối Chụp & Quay vừa bị tắt giữa lúc quay (`stopForFeatureOff`): file đã lưu nhưng thẻ `.recording`
+        // bị chặn theo khối, nên báo bằng toast `.message` (lõi) để người dùng biết bản quay nằm đâu.
+        guard FeatureCenter.shared.isEnabled(.capture) else {
+            let name = video.url.lastPathComponent
+            AppDelegate.shared?.model.showTransient(
+                .message(symbol: "checkmark.circle.fill",
+                         title: L("Đã lưu bản quay: \(name)", "Recording saved: \(name)"),
+                         detail: ""),
+                seconds: 4)
+            Diag.log("Đã lưu video quay màn hình (khối Chụp & Quay tắt): \(name)")
+            return
         }
         if RecordingSettings.shared.openEditorAfterStop {
             RecordingEditorManager.shared.open(video)

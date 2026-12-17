@@ -1155,6 +1155,8 @@ private final class AnnotationCanvasNSView: NSView {
 
 private struct ScreenshotEditorRootView: View {
     @ObservedObject var state: ScreenshotEditorState
+    /// Theo dõi công tắc khối để ẩn/hiện nút "Kệ file" ngay khi Kệ file bật/tắt.
+    @ObservedObject private var features = FeatureCenter.shared
     @FocusState private var textFieldFocused: Bool
 
     private let widths: [CGFloat] = [3, 5, 8, 12]
@@ -1478,8 +1480,10 @@ private struct ScreenshotEditorRootView: View {
             Button { state.pinFloating() } label: { Label(L("Ghim nổi", "Pin"), systemImage: "pin") }
                 .glassButton()
 
-            Button { state.addToShelf() } label: { Label(L("Kệ file", "Shelf"), systemImage: "tray.and.arrow.down") }
-                .glassButton()
+            if features.isEnabled(.shelf) {
+                Button { state.addToShelf() } label: { Label(L("Kệ file", "Shelf"), systemImage: "tray.and.arrow.down") }
+                    .glassButton()
+            }
 
             Button { state.saveRendered(saveAs: true) } label: { Text(L("Lưu thành…", "Save As…")) }
                 .glassButton()

@@ -307,13 +307,15 @@ final class CaptureEngine: ObservableObject {
         let nsImg = NSImage(cgImage: cg, size: sizePt)
         let pxSize = CGSize(width: cg.width, height: cg.height)
         let settings = CaptureSettings.shared
+        // Kệ file tắt thì bỏ qua "tự đưa lên Kệ" (không lấp đầy một Kệ đang ẩn).
+        let toShelf = settings.autoAddToShelf && FeatureCenter.shared.isEnabled(.shelf)
 
-        let pngData: Data? = (settings.autoCopyToClipboard || (settings.autoAddToShelf && settings.imageFormat == .png))
+        let pngData: Data? = (settings.autoCopyToClipboard || (toShelf && settings.imageFormat == .png))
             ? Self.encodeCGImage(cg, format: .png, scale: scale)
             : nil
 
         var savedURL: URL?
-        if settings.autoAddToShelf {
+        if toShelf {
             savedURL = saveCGImageToDisk(
                 cg,
                 scale: scale,
@@ -361,7 +363,7 @@ final class CaptureEngine: ObservableObject {
         let pxSize = CGSize(width: cg.width, height: cg.height)
         let settings = CaptureSettings.shared
 
-        if settings.autoAddToShelf {
+        if settings.autoAddToShelf && FeatureCenter.shared.isEnabled(.shelf) {
             AppDelegate.shared?.model.addToShelf([url])
         }
         if settings.autoCopyToClipboard, let png = Self.encodeCGImage(cg, format: .png, scale: scale) {
@@ -386,7 +388,7 @@ final class CaptureEngine: ObservableObject {
         let settings = CaptureSettings.shared
 
         var savedURL: URL?
-        if settings.autoAddToShelf {
+        if settings.autoAddToShelf && FeatureCenter.shared.isEnabled(.shelf) {
             savedURL = saveCGImageToDisk(cg, scale: scale, format: settings.imageFormat, customURL: nil)
             if let savedURL {
                 AppDelegate.shared?.model.addToShelf([savedURL])

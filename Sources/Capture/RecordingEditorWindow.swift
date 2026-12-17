@@ -374,7 +374,7 @@ final class RecordingEditorState: ObservableObject {
             self.exportTask = nil
             self.isExporting = false
             if ok {
-                if RecordingSettings.shared.autoAddToShelf {
+                if RecordingSettings.shared.autoAddToShelf && FeatureCenter.shared.isEnabled(.shelf) {
                     AppDelegate.shared?.model.addToShelf([destURL])
                 }
                 self.flash(L("Đã xuất \(destURL.lastPathComponent)", "Exported \(destURL.lastPathComponent)"))
@@ -542,6 +542,8 @@ final class RecordingEditorState: ObservableObject {
 
 private struct RecordingEditorRootView: View {
     @ObservedObject var state: RecordingEditorState
+    /// Theo dõi công tắc khối để ẩn/hiện nút "Kệ file" ngay khi Kệ file bật/tắt.
+    @ObservedObject private var features = FeatureCenter.shared
 
     var body: some View {
         VStack(spacing: 0) {
@@ -883,10 +885,12 @@ private struct RecordingEditorRootView: View {
 
                 Spacer(minLength: 4)
 
-                Button { state.addToShelf() } label: {
-                    Label(L("Kệ file", "Shelf"), systemImage: "tray.and.arrow.down")
+                if features.isEnabled(.shelf) {
+                    Button { state.addToShelf() } label: {
+                        Label(L("Kệ file", "Shelf"), systemImage: "tray.and.arrow.down")
+                    }
+                    .glassButton()
                 }
-                .glassButton()
 
                 Button { state.copyFile() } label: {
                     Label(L("Sao chép", "Copy"), systemImage: "doc.on.doc")

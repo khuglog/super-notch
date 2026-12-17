@@ -1502,6 +1502,9 @@ struct ClipCard: View, Equatable {
     private let multiCount: Int
     /// Thẻ đang nằm trong mục Riêng tư (đã mở khoá).
     private let isPrivate: Bool
+    /// Khối Dịch / Kệ file đang bật (menu chuột phải ẩn lối vào khối tắt). Nằm trong `==` để đổi công tắc thì vẽ lại.
+    private let canTranslate: Bool
+    private let canShelf: Bool
     @State private var hover = false
 
     init(item: ClipItem, m: NotchModel, selected: Bool = false, w: CGFloat = ClipCard.width, h: CGFloat = ClipCard.height,
@@ -1518,6 +1521,8 @@ struct ClipCard: View, Equatable {
         picking = !m.clipMulti.isEmpty
         multiCount = m.clipMulti.count
         isPrivate = m.clipFilter == .vault
+        canTranslate = FeatureCenter.shared.isEnabled(.translate)
+        canShelf = FeatureCenter.shared.isEnabled(.shelf)
     }
 
     nonisolated static func == (a: ClipCard, b: ClipCard) -> Bool {
@@ -1528,6 +1533,7 @@ struct ClipCard: View, Equatable {
             && a.selected == b.selected && a.w == b.w && a.h == b.h && a.space == b.space
             && a.pinned == b.pinned && a.flash == b.flash && a.picked == b.picked && a.picking == b.picking
             && a.multiCount == b.multiCount && a.isPrivate == b.isPrivate
+            && a.canTranslate == b.canTranslate && a.canShelf == b.canShelf
     }
 
     var body: some View {
@@ -1819,11 +1825,17 @@ struct ClipCard: View, Equatable {
                     Button(tr.title) { ClipboardWatcher.shared?.copyText(tr.apply(t)) }
                 }
             }
-            Button(L("Dịch đoạn này", "Translate this")) { TranslateModel.shared.start(text: t) }
+            // Khối Dịch tắt thì không có lối vào Dịch (spec §6.4).
+            if canTranslate {
+                Button(L("Dịch đoạn này", "Translate this")) { TranslateModel.shared.start(text: t) }
+            }
         }
         if case .files(let urls) = item.kind {
             Button(L("Hiện trong Finder", "Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting(urls) }
-            Button(L("Thả lên Kệ file", "Add to Shelf")) { m.addToShelf(urls) }
+            // Kệ file tắt thì ẩn nút, không lấp đầy một Kệ không ai thấy.
+            if canShelf {
+                Button(L("Thả lên Kệ file", "Add to Shelf")) { m.addToShelf(urls) }
+            }
         }
         Divider()
         Button(L("Xoá mục này", "Delete this item")) { ClipboardWatcher.shared?.remove(item) }

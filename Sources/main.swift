@@ -2534,9 +2534,12 @@ struct BannerView: View {
                     PinnedScreenshotManager.shared.pin(shot)
                     m.dismissTransient()
                 }
-                bannerAction("tray.and.arrow.down", L("Kệ", "Shelf")) {
-                    CaptureEngine.shared.addToShelf(shot)
-                    m.dismissTransient()
+                // Kệ file tắt thì không có nút đưa lên Kệ.
+                if FeatureCenter.shared.isEnabled(.shelf) {
+                    bannerAction("tray.and.arrow.down", L("Kệ", "Shelf")) {
+                        CaptureEngine.shared.addToShelf(shot)
+                        m.dismissTransient()
+                    }
                 }
                 bannerDismissButton()
             }
@@ -2593,9 +2596,11 @@ struct BannerView: View {
                     ScreenRecorderEngine.shared.copyVideoToClipboard(video)
                     m.dismissTransient()
                 }
-                bannerAction("tray.and.arrow.down", L("Kệ", "Shelf")) {
-                    ScreenRecorderEngine.shared.addToShelf(video)
-                    m.dismissTransient()
+                if FeatureCenter.shared.isEnabled(.shelf) {
+                    bannerAction("tray.and.arrow.down", L("Kệ", "Shelf")) {
+                        ScreenRecorderEngine.shared.addToShelf(video)
+                        m.dismissTransient()
+                    }
                 }
                 bannerAction("folder", "Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([video.url])

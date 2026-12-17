@@ -351,6 +351,8 @@ final class TranslateModel: ObservableObject {
 
     /// Bấm phím Dịch nhanh: lấy chữ đang bôi đen ở app đang dùng rồi mở tai thỏ.
     func startFromHotkey() {
+        // Khối Dịch tắt: mọi lối gọi (kể cả sau này) đều không khởi động Dịch.
+        guard FeatureCenter.shared.isEnabled(.translate) else { return }
         guard let ctrl = AppDelegate.shared?.controller, let m = AppDelegate.shared?.model else { return }
         if m.expanded && m.tab == .translate && ctrl.panel.isKeyWindow {
             ctrl.collapse()
@@ -391,6 +393,7 @@ final class TranslateModel: ObservableObject {
 
     /// Dịch một đoạn có sẵn (chuột phải trong Bộ nhớ tạm).
     func start(text: String) {
+        guard FeatureCenter.shared.isEnabled(.translate) else { return }
         replace = .none
         needsPermission = false
         begin(text)
