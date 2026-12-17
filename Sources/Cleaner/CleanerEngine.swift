@@ -1463,8 +1463,21 @@ final class AppTrashLeftoverWatcher {
 
     private init() {}
 
+    /// Đang theo dõi thư mục Ứng dụng. Khối Dọn dẹp tắt, hoặc tắt "Tệp thừa khi xoá ứng dụng", thì false.
+    var isRunning: Bool { isStarted }
+
+    /// Chạy / dừng theo khối Dọn dẹp và tuỳ chọn `cleaner.watchAppTrashLeftovers`. Gọi lại nhiều lần vẫn an toàn.
+    func refresh() {
+        if FeatureCenter.shared.isEnabled(.cleaner) && CleanerSettings.shared.watchAppTrashLeftovers {
+            start()
+        } else {
+            stop()
+        }
+    }
+
     func start() {
-        guard !isStarted else { return }
+        // Tắt tuỳ chọn hoặc khối Dọn dẹp thì không theo dõi gì (trước đây vẫn theo dõi dù tắt tuỳ chọn).
+        guard !isStarted, FeatureCenter.shared.isEnabled(.cleaner), CleanerSettings.shared.watchAppTrashLeftovers else { return }
         isStarted = true
 
         Task.detached(priority: .utility) {
@@ -1508,6 +1521,8 @@ final class AppTrashLeftoverWatcher {
             src.cancel()
         }
         watches.removeAll()
+        pendingNotifications.removeAll()
+        needsRecheck = false
         isStarted = false
     }
 
@@ -1583,7 +1598,8 @@ final class AppTrashLeftoverWatcher {
                 let now = Date()
                 self.handledUninstalls = self.handledUninstalls.filter { now.timeIntervalSince($0.value) < 20 }
                 self.knownApps = currentMap
-                if !notifications.isEmpty {
+                // Đã dừng trong lúc quét (tắt khối / tuỳ chọn): bỏ kết quả về muộn.
+                if !notifications.isEmpty && self.isStarted {
                     self.pendingNotifications.append(contentsOf: notifications)
                     if case .appLeftovers = AppDelegate.shared?.model.transient {
                         // Đang hiện banner cho một app khác: chờ xử lý xong sẽ hiện tiếp.

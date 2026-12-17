@@ -1598,7 +1598,7 @@ struct CompactView: View {
             }
         } else if item == .music {
             HStack(spacing: 6) {
-                if m.keepAwakeCompact && features.enabled.contains(.timer) {
+                if m.compactItems(features: features.enabled).contains(.keepAwake) {
                     Image(systemName: "cup.and.saucer.fill")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(NotchPalette.warning)
@@ -3558,6 +3558,8 @@ final class TimerEngine {
             t.startedAt = nil
             t.running = false
         } else {
+            // Khối Tập trung tắt: không bắt đầu hẹn giờ (khi tắt khối, hẹn giờ đã được `reset()`).
+            guard FeatureCenter.shared.isEnabled(.timer) else { return }
             if t.mode == .countdown && t.elapsed(at: Date()) >= t.countdownTotal { t.accumulated = 0 }
             t.startedAt = Date()
             t.running = true
@@ -3566,6 +3568,7 @@ final class TimerEngine {
         reschedule()
     }
 
+    /// Về 0 và huỷ hẹn giờ hết giờ: không còn thông báo "hết giờ" nào về sau (khối Tập trung tắt cũng gọi hàm này).
     func reset() {
         var t = m.timer
         t.running = false
@@ -4353,6 +4356,7 @@ enum CA {
 
 @MainActor
 final class RecordingWatcher {
+    static var shared: RecordingWatcher?
     private let m: NotchModel
     private var timer: Timer?
     private var engine: AVAudioEngine?
@@ -4372,15 +4376,51 @@ final class RecordingWatcher {
         MainActor.assumeIsolated { self?.watchInputs() }
     }
 
+    /// Đang nghe CoreAudio (thiết bị thu / micro chạy). Tắt "Chấm ghi âm" thì false.
+    private(set) var isListening = false
+    /// Có hẹn giờ xem lại micro. Tắt "Chấm ghi âm" thì false.
+    var isTicking: Bool { timer != nil }
+
     init(model: NotchModel) {
         m = model
+        refresh()
+    }
+
+    /// Theo tuỳ chọn "Chấm ghi âm" (`showRecording`): bật thì nghe CoreAudio + hẹn giờ, tắt thì gỡ hết.
+    /// Gọi lại nhiều lần vẫn an toàn (FeatureLifecycle gọi mỗi khi UserDefaults đổi).
+    func refresh() {
+        if Prefs.showRecording { start() } else { stop() }
+    }
+
+    private func start() {
+        guard !isListening else { return }
+        isListening = true
         var a = CA.addr(kAudioHardwarePropertyDevices)
         AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &a, DispatchQueue.main, devicesListener)
         watchInputs()
-        tick()
+    }
+
+    /// Tắt "Chấm ghi âm": huỷ hẹn giờ, gỡ mọi listener CoreAudio, tắt đo micro, bỏ phiên đang hiện.
+    private func stop() {
+        timer?.invalidate()
+        timer = nil
+        interval = 0
+        stopMeter()
+        session = nil
+        micActive = false
+        if m.recording != nil { m.recording = nil }
+        guard isListening else { return }
+        isListening = false
+        var a = CA.addr(kAudioHardwarePropertyDevices)
+        AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &a, DispatchQueue.main, devicesListener)
+        var r = CA.addr(kAudioDevicePropertyDeviceIsRunningSomewhere)
+        for d in inputs { AudioObjectRemovePropertyListenerBlock(d, &r, DispatchQueue.main, runningListener) }
+        inputs = []
     }
 
     private func watchInputs() {
+        // Báo muộn của CoreAudio sau khi đã gỡ listener: không gắn lại.
+        guard isListening else { return }
         var a = CA.addr(kAudioDevicePropertyDeviceIsRunningSomewhere)
         for d in inputs { AudioObjectRemovePropertyListenerBlock(d, &a, DispatchQueue.main, runningListener) }
         inputs = CA.inputDevices()
@@ -4394,23 +4434,12 @@ final class RecordingWatcher {
     }
 
     private func tick() {
+        // Tắt "Chấm ghi âm" thì dừng hẳn (không còn nhịp 5 giây); bật lại thì `refresh()` nghe lại từ đầu.
         guard Prefs.showRecording else {
-            stopMeter()
-            session = nil
-            if m.recording != nil { m.recording = nil }
-            let next: TimeInterval = 5
-            if next != interval || timer == nil {
-                interval = next
-                timer?.invalidate()
-                let t = Timer(timeInterval: next, repeats: true) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.tick() }
-                }
-                t.tolerance = next * 0.2
-                RunLoop.main.add(t, forMode: .common)
-                timer = t
-            }
+            stop()
             return
         }
+        guard isListening else { return }
         // Hỏi trạng thái chạy của vài thiết bị thu rất rẻ, còn liệt kê mọi tiến trình âm thanh thì tốn. Đọc lại ở mỗi
         // nhịp để không phụ thuộc hoàn toàn vào thông báo; micro không chạy ở đâu thì chắc chắn không app nào đang ghi.
         micActive = inputs.contains { CA.isRunningSomewhere($0) }
@@ -7515,6 +7544,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         HandoffCenter.shared.setup(model: model)
         setupPowerManager()
         recording = RecordingWatcher(model: model)
+        RecordingWatcher.shared = recording
         TimerEngine.shared = TimerEngine(model: model)
         MediaHub.shared = MediaHub(model: model)
         MediaWatcher.shared = MediaWatcher(model: model)

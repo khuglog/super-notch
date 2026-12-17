@@ -1058,12 +1058,23 @@ final class NotesSyncManager: ObservableObject {
         self.model = model
     }
 
+    /// Đang theo dõi Apple Notes (đã `start()`, chưa `stop()`). Khối Ghi chú & Lịch tắt thì false.
+    private(set) var isRunning = false
+
     func setup(model: NotchModel) {
         attach(model: model)
         model.notesSyncFolder = Prefs.notesSyncFolder
         if !model.availableNoteFolders.contains(Self.defaultFolderName) {
             model.availableNoteFolders = [Self.defaultFolderName]
         }
+        // Khối Ghi chú & Lịch đang tắt lúc mở app thì không gắn observer, không hỏi Apple Notes.
+        start()
+    }
+
+    /// Gắn 4 observer theo dõi app Notes, đặt nhịp hỏi và đồng bộ lần đầu. Gọi lại khi đang chạy thì không làm gì.
+    func start() {
+        guard !isRunning, model != nil, FeatureCenter.shared.isEnabled(.notes) else { return }
+        isRunning = true
 
         let wsnc = NSWorkspace.shared.notificationCenter
         wsObservers.forEach { wsnc.removeObserver($0) }
@@ -1109,8 +1120,10 @@ final class NotesSyncManager: ObservableObject {
     }
 
     func stop() {
+        isRunning = false
         debounceWork?.cancel()
         debounceWork = nil
+        pendingFollowUpSync = false
         // Thoát app trong lúc chờ Hoàn tác: ghi chú vừa xoá được giữ nguyên (không xoá trong Apple Notes).
         deletionTimer?.cancel()
         deletionTimer = nil
@@ -1827,6 +1840,8 @@ final class NotesSyncManager: ObservableObject {
     func syncFromNotes(userInitiated: Bool, fromTimer: Bool = false) {
         guard let m = model else { return }
         if !userInitiated {
+            // Khối Ghi chú & Lịch tắt: không tự hỏi Apple Notes (kể cả lượt hẹn sẵn / lượt nối tiếp còn sót).
+            guard isRunning else { return }
             // Đồng bộ nền tự động không tự mở Apple Notes khi app Notes đang đóng.
             guard NotesAppleBridge.isNotesRunning else { return }
             let auth = NotesAppleBridge.silentAutomationAuthorized()
@@ -1973,7 +1988,7 @@ final class NotesSyncManager: ObservableObject {
         pollTimer?.invalidate()
         pollTimer = nil
 
-        guard timersEnabled, NotesAppleBridge.isNotesRunning else { return }
+        guard isRunning, timersEnabled, NotesAppleBridge.isNotesRunning else { return }
         let interval = Self.pollInterval(
             uiVisible: notchVisible || libraryVisible,
             notesFrontmost: NotesAppleBridge.isNotesFrontmost
@@ -2015,6 +2030,7 @@ struct NotesHeaderAccessory: View {
 struct NotesView: View {
     @ObservedObject var m: NotchModel
     @ObservedObject private var sync = NotesSyncManager.shared
+    @ObservedObject private var features = FeatureCenter.shared
     @FocusState private var focused: Bool
 
     private var editingNote: NoteItem? {
@@ -2049,13 +2065,15 @@ struct NotesView: View {
                         NotesSyncManager.shared.setNotchNotesVisible(false)
                     }
                 case .schedule:
-                    CalendarScheduleView { taskTitle in
+                    // Khối Tập trung tắt thì không có nút bắt đầu Pomodoro (không chạy Pomodoro, không chuyển mục).
+                    CalendarScheduleView(onStartPomodoro: features.enabled.contains(.timer) ? { taskTitle in
+                        guard FeatureCenter.shared.isEnabled(.timer) else { return }
                         PomodoroEngine.shared.start(taskTitle: taskTitle)
                         withAnimation(HoverAnim.layout) {
                             m.timerSubTab = .pomodoro
                             m.tab = .timer
                         }
-                    }
+                    } : nil)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)

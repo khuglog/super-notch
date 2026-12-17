@@ -715,6 +715,17 @@ final class PresentationModeController: NSObject, ObservableObject {
         setActive(!isActive, model: model)
     }
 
+    /// Khối Tập trung (chủ của Giữ thức) tắt giữa lúc thuyết trình: thuyết trình nhận luôn phần giữ thức,
+    /// giữ thức vô thời hạn cho tới khi thoát thuyết trình rồi tắt (như thể thuyết trình đã tự bật nó).
+    func adoptKeepAwake() {
+        guard isActive else { return }
+        previousKeepAwakeActive = false
+        let power = PowerManager.shared
+        if !power.isKeepAwakeActive || power.keepAwakeEndsAt != nil {
+            power.startKeepAwake(duration: .indefinite)
+        }
+    }
+
     func setActive(_ on: Bool, model: NotchModel) {
         if on {
             guard !isActive else { return }

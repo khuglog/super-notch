@@ -1201,8 +1201,12 @@ final class CalendarReminderStore: ObservableObject {
 
     // MARK: Lifecycle
 
+    /// Đang theo dõi lịch (đã `setup()`, chưa `stop()`). Khối Ghi chú & Lịch tắt thì false: không báo họp, không hẹn giờ.
+    var isRunning: Bool { isSetup }
+
+    /// Gọi lại khi đang chạy thì không làm gì. Khối Ghi chú & Lịch đang tắt thì không gắn gì cả.
     func setup() {
-        guard !isSetup else { return }
+        guard !isSetup, FeatureCenter.shared.isEnabled(.notes) else { return }
         isSetup = true
         syncAuthStatus()
 
@@ -1283,6 +1287,9 @@ final class CalendarReminderStore: ObservableObject {
         meetingAlertTimer = nil
         compactBoundaryTimer?.invalidate()
         compactBoundaryTimer = nil
+        // Lượt tải lịch còn đang chạy sẽ về muộn: đổi số thứ tự để nó bị bỏ (không hẹn lại giờ báo họp).
+        refreshGeneration += 1
+        isLoading = false
         isSetup = false
     }
 
@@ -1767,7 +1774,8 @@ final class CalendarReminderStore: ObservableObject {
     private func scheduleNextMeetingAlert() {
         meetingAlertTimer?.invalidate()
         meetingAlertTimer = nil
-        guard meetingAlertsEnabled else { return }
+        // Đã dừng (khối Ghi chú & Lịch tắt): đổi cài đặt hay tải lại lịch cũng không hẹn giờ báo họp.
+        guard isSetup, meetingAlertsEnabled else { return }
 
         let now = Date()
         let leadSeconds = TimeInterval(max(1, meetingAlertLeadMinutes) * 60)
@@ -1824,6 +1832,7 @@ final class CalendarReminderStore: ObservableObject {
     private func scheduleCompactBoundaryTimer() {
         compactBoundaryTimer?.invalidate()
         compactBoundaryTimer = nil
+        guard isSetup else { return }
 
         let now = Date()
         // If a compact meeting is currently active, tick every 30s so countdown stays accurate.

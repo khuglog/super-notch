@@ -546,6 +546,7 @@ struct PowerMenuBarPopoverView: View {
 
     @ObservedObject private var power = PowerManager.shared
     @ObservedObject private var settings = PowerSettings.shared
+    @ObservedObject private var features = FeatureCenter.shared
 
     @State private var isBatteryInfoExpanded = false
     @State private var isEnergyAppsExpanded = false
@@ -579,7 +580,10 @@ struct PowerMenuBarPopoverView: View {
             expandableBatteryInfoCard
             expandableEnergyAppsCard
             connectedDevicesCard
-            keepAwakeCard
+            // Giữ thức thuộc khối Tập trung: khối tắt thì ẩn thẻ (Chế độ Thuyết trình vẫn tự giữ thức).
+            if features.enabled.contains(.timer) {
+                keepAwakeCard
+            }
             actionMenuCard
         }
         .padding(12)

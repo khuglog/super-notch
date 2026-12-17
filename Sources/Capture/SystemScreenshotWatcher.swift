@@ -23,7 +23,12 @@ final class SystemScreenshotWatcher {
 
     private init() {}
 
+    /// Đang theo dõi (đã `start()`, chưa `stop()`). Khối Chụp & Quay tắt thì false.
+    var isRunning: Bool { started }
+
+    /// Gọi lại khi đang chạy thì không làm gì. Khối Chụp & Quay đang tắt thì không theo dõi gì cả.
     func start() {
+        guard !started, FeatureCenter.shared.isEnabled(.capture) else { return }
         started = true
         launchedAt = Date()
         installWorkspaceObservers()

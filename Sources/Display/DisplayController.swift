@@ -383,8 +383,12 @@ final class DisplayManager: ObservableObject {
         displays.first(where: { $0.id == selectedDisplayID }) ?? displays.first
     }
 
+    /// Đang chạy (đã `start()`, chưa `tearDown()`). Khối Màn hình tắt thì false.
+    var isRunning: Bool { started }
+
+    /// Gọi lại khi đang chạy thì không làm gì. Khối Màn hình đang tắt thì không gắn gì cả.
     func start() {
-        guard !started else { return }
+        guard !started, FeatureCenter.shared.isEnabled(.display) else { return }
         started = true
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
@@ -427,6 +431,8 @@ final class DisplayManager: ObservableObject {
     }
 
     func handleSettingsChanged() {
+        // Khối Màn hình tắt: đổi cài đặt không dựng lại lớp phủ / không hỏi DDC.
+        guard started else { return }
         if !DisplaySettings.shared.enableDDC {
             ddcSupported.removeAll()
         }
@@ -435,6 +441,7 @@ final class DisplayManager: ObservableObject {
     }
 
     func clampExtraDimToLimit() {
+        guard started else { return }
         let cap = DisplaySettings.shared.maxExtraDim
         var changed = false
         for (did, val) in extraDimByDisplay where val > cap {
@@ -448,7 +455,8 @@ final class DisplayManager: ObservableObject {
     }
 
     func updateBrightnessKeySync() {
-        let wantActive = DisplaySettings.shared.syncBrightnessKeysToExternal && PermissionCenter.shared.accessibilityTrusted
+        // Khối Màn hình tắt (chưa `start()` / đã `tearDown()`): không gắn lại tap phím độ sáng.
+        let wantActive = started && DisplaySettings.shared.syncBrightnessKeysToExternal && PermissionCenter.shared.accessibilityTrusted
         brightnessTapConfigLock.withLock { $0 = wantActive }
         if wantActive {
             if keyTapPort == nil { installKeyTap() }

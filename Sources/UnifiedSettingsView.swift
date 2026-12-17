@@ -181,6 +181,7 @@ struct SettingsView: View {
     @ObservedObject private var lyricsService = LyricsService.shared
     @ObservedObject private var mediaExtras = MediaExtrasService.shared
     @ObservedObject private var floatingPlayer = FloatingPlayerController.shared
+    @ObservedObject private var features = FeatureCenter.shared
 
     @State private var login = SMAppService.mainApp.status == .enabled
     @State private var languageChoice: AppLanguageChoice = {
@@ -1250,39 +1251,42 @@ struct SettingsView: View {
             }
         }
 
-        sectionCard(.keepAwake) {
-            let presets: [Int] = [15, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 0]
-            settingControlRow(L("Thời lượng mặc định", "Default duration"), subtitle: L("Áp dụng khi bấm Bắt đầu ở Tai thỏ hoặc Thanh Menu.", "Used when starting Keep Awake from the Notch or Menu Bar.")) {
-                Picker("", selection: Binding(
-                    get: { settings.keepAwakeDurationMinutes },
-                    set: { mins in
-                        let dur: KeepAwakeDuration = mins == 0 ? .indefinite : .minutes(mins)
-                        settings.keepAwakeDuration = dur
-                        if power.isKeepAwakeActive {
-                            power.startKeepAwake(duration: dur)
+        // Giữ thức thuộc khối Tập trung: khối tắt thì ẩn thẻ này (Chế độ Thuyết trình là lõi, vẫn hiện ở mục của nó).
+        if features.enabled.contains(.timer) {
+            sectionCard(.keepAwake) {
+                let presets: [Int] = [15, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 0]
+                settingControlRow(L("Thời lượng mặc định", "Default duration"), subtitle: L("Áp dụng khi bấm Bắt đầu ở Tai thỏ hoặc Thanh Menu.", "Used when starting Keep Awake from the Notch or Menu Bar.")) {
+                    Picker("", selection: Binding(
+                        get: { settings.keepAwakeDurationMinutes },
+                        set: { mins in
+                            let dur: KeepAwakeDuration = mins == 0 ? .indefinite : .minutes(mins)
+                            settings.keepAwakeDuration = dur
+                            if power.isKeepAwakeActive {
+                                power.startKeepAwake(duration: dur)
+                            }
+                        }
+                    )) {
+                        ForEach(presets, id: \.self) { mins in
+                            let dur: KeepAwakeDuration = mins == 0 ? .indefinite : .minutes(mins)
+                            Text(dur.title).tag(mins)
                         }
                     }
-                )) {
-                    ForEach(presets, id: \.self) { mins in
-                        let dur: KeepAwakeDuration = mins == 0 ? .indefinite : .minutes(mins)
-                        Text(dur.title).tag(mins)
+                    .labelsHidden()
+                    .frame(width: 175)
+                }
+                Divider()
+                settingToggleRow(L("Tự dừng khi pin xuống dưới 10% (khi đang dùng pin)", "Stop automatically when battery drops below 10%"), isOn: $settings.keepAwakeStopOnLowBattery)
+                Divider()
+                settingToggleRow(L("Tự dừng khi máy ngủ hoặc tắt máy", "Stop when Mac goes to sleep or shuts down"), isOn: $settings.keepAwakeStopOnSleepOrShutdown)
+                Divider()
+                settingToggleRow(L("Cho phép trình bảo vệ màn hình chạy (chỉ ngăn máy ngủ)", "Allow screen saver (prevent system sleep only)"), isOn: $settings.keepAwakeAllowScreenSaver)
+                    .onChange(of: settings.keepAwakeAllowScreenSaver) {
+                        power.restartKeepAwakeAssertionIfActive()
                     }
-                }
-                .labelsHidden()
-                .frame(width: 175)
+                Text(L("Bật/tắt nhanh Giữ máy thức ở mục \(Tab.timer.title) trên Tai thỏ hoặc biểu tượng pin trên Thanh Menu.",
+                       "Start or stop Keep Awake quickly from Notch → \(Tab.timer.title) or the Menu Bar battery icon."))
+                    .noteText()
             }
-            Divider()
-            settingToggleRow(L("Tự dừng khi pin xuống dưới 10% (khi đang dùng pin)", "Stop automatically when battery drops below 10%"), isOn: $settings.keepAwakeStopOnLowBattery)
-            Divider()
-            settingToggleRow(L("Tự dừng khi máy ngủ hoặc tắt máy", "Stop when Mac goes to sleep or shuts down"), isOn: $settings.keepAwakeStopOnSleepOrShutdown)
-            Divider()
-            settingToggleRow(L("Cho phép trình bảo vệ màn hình chạy (chỉ ngăn máy ngủ)", "Allow screen saver (prevent system sleep only)"), isOn: $settings.keepAwakeAllowScreenSaver)
-                .onChange(of: settings.keepAwakeAllowScreenSaver) {
-                    power.restartKeepAwakeAssertionIfActive()
-                }
-            Text(L("Bật/tắt nhanh Giữ máy thức ở mục \(Tab.timer.title) trên Tai thỏ hoặc biểu tượng pin trên Thanh Menu.",
-                   "Start or stop Keep Awake quickly from Notch → \(Tab.timer.title) or the Menu Bar battery icon."))
-                .noteText()
         }
     }
 

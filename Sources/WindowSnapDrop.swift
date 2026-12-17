@@ -47,8 +47,10 @@ final class WindowDragSnapController: ObservableObject {
     nonisolated static let panelPadBottom: CGFloat = 28
 
     /// Bật/tắt tính năng kéo cửa sổ lên Tai thỏ (đọc từ `Prefs.dragToNotchSnap`).
+    /// Khối Cửa sổ tắt thì luôn false (tuỳ chọn giữ nguyên): mỗi lần bấm chuột không hỏi danh sách cửa sổ
+    /// (`CGWindowListCopyWindowInfo`), không theo dõi kéo, không mở khay.
     var isEnabled: Bool {
-        get { Prefs.dragToNotchSnap }
+        get { Prefs.dragToNotchSnap && FeatureCenter.shared.isEnabled(.windows) }
         set {
             UserDefaults.standard.set(newValue, forKey: Self.defaultsKey)
             if !newValue { cancel() }

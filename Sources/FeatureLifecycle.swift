@@ -6,6 +6,7 @@
 //   `install()` chỉ cần gọi một lần ở cuối `applicationDidFinishLaunching`: nó áp dụng lại toàn bộ cho chắc
 //   (mọi start / stop đều gọi lại được nhiều lần) rồi theo dõi thay đổi.
 // - Handoff không thuộc khối nào: theo công tắc tổng `Prefs.handoffEnabled` (khoá UserDefaults "handoffEnabled").
+// - Chấm ghi âm theo `showRecording`, theo dõi tệp thừa khi xoá ứng dụng theo khối Dọn dẹp + `cleaner.watchAppTrashLeftovers`.
 
 import AppKit
 import Combine
@@ -28,7 +29,8 @@ enum FeatureLifecycle {
             .receive(on: DispatchQueue.main)
             .sink { _ in MainActor.assumeIsolated { sync() } }
             .store(in: &subs)
-        // Công tắc Handoff, "Chép qua Handoff" và "Đồng bộ ảnh chụp hệ thống" (quyết định có cần hỏi bộ nhớ tạm không).
+        // Công tắc Handoff, "Chép qua Handoff" và "Đồng bộ ảnh chụp hệ thống" (quyết định có cần hỏi bộ nhớ tạm không),
+        // "Chấm ghi âm" và "Tệp thừa khi xoá ứng dụng".
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
             .receive(on: DispatchQueue.main)
             .sink { _ in MainActor.assumeIsolated { prefsChanged() } }
@@ -52,7 +54,16 @@ enum FeatureLifecycle {
         case .media: on ? startMedia() : stopMedia()
         case .shelf: on ? startShelf() : stopShelf()
         case .clipboard: on ? startClipboard() : stopClipboard()
-        case .capture, .notes, .translate, .timer, .windows, .display, .system, .cleaner:
+        case .capture: on ? startCapture() : stopCapture()
+        case .notes: on ? startNotes() : stopNotes()
+        case .translate: on ? startTranslate() : stopTranslate()
+        case .timer: on ? startFocus() : stopFocus()
+        case .windows: on ? startWindows() : stopWindows()
+        case .display: on ? DisplayManager.shared.start() : DisplayManager.shared.tearDown()
+        case .cleaner: AppTrashLeftoverWatcher.shared.refresh()
+        case .system:
+            // Hệ thống không có việc ngầm: đồng hồ CPU / RAM / mạng (`SystemMonitor`) chỉ chạy khi đang mở mục,
+            // mục ẩn đi thì `onDisappear` đã dừng nó. Pin / Bluetooth là lõi, không thuộc khối này.
             break
         }
         // Khối Chụp & Quay cũng quyết định bộ nhớ tạm có cần hỏi không (ảnh chụp hệ thống).
@@ -108,7 +119,77 @@ enum FeatureLifecycle {
         PrivateVault.shared.lock()
     }
 
-    // MARK: Handoff
+    // MARK: Chụp & Quay
+
+    private static func startCapture() {
+        SystemScreenshotWatcher.shared.start()
+    }
+
+    /// Thôi theo dõi ảnh chụp hệ thống. Đang quay thì dừng và lưu như bấm Dừng; đang đếm ngược (quay / chụp) thì huỷ;
+    /// huỷ phiên chụp cuộn dở; đóng khung Webcam nổi (camera) nếu đang mở.
+    private static func stopCapture() {
+        SystemScreenshotWatcher.shared.stop()
+        ScreenRecorderEngine.shared.stopForFeatureOff()
+        if CaptureEngine.shared.countdownRemaining > 0 { CaptureEngine.shared.cancelCountdown() }
+        ScrollingCaptureController.shared.cancel()
+        WebcamOverlayController.shared.hide()
+    }
+
+    // MARK: Ghi chú & Lịch
+
+    private static func startNotes() {
+        NotesSyncManager.shared.start()
+        CalendarReminderStore.shared.setup()
+    }
+
+    /// Gỡ observer + hẹn giờ hỏi Apple Notes, gỡ observer lịch + hẹn giờ báo họp. Ghi chú, lịch, cài đặt giữ nguyên.
+    private static func stopNotes() {
+        NotesSyncManager.shared.stop()
+        CalendarReminderStore.shared.stop()
+    }
+
+    // MARK: Dịch nhanh
+
+    /// Đọc lại tuỳ chọn nút nổi khi bôi đen (`selectionAssistEnabled`).
+    private static func startTranslate() {
+        SelectionAssistController.shared.setup()
+    }
+
+    /// Gỡ monitor chuột / phím của nút nổi khi bôi đen. Chụp chữ (OCR) vẫn chép chữ, chỉ không mở Dịch.
+    private static func stopTranslate() {
+        SelectionAssistController.shared.stop()
+    }
+
+    // MARK: Tập trung
+
+    private static func startFocus() {
+        EyeBreakEngine.shared.setup()
+    }
+
+    /// Hẹn giờ về 0 (không còn thông báo hết giờ), dừng Pomodoro, gỡ nhịp đếm + observer Nghỉ mắt, dừng Giữ thức.
+    /// Đang thuyết trình thì Chế độ Thuyết trình (lõi) nhận phần giữ thức, thoát thuyết trình mới tắt.
+    private static func stopFocus() {
+        TimerEngine.shared?.reset()
+        PomodoroEngine.shared.stop()
+        EyeBreakEngine.shared.stop()
+        if PresentationModeController.shared.isActive {
+            PresentationModeController.shared.adoptKeepAwake()
+        } else {
+            PowerManager.shared.stopKeepAwake()
+        }
+    }
+
+    // MARK: Cửa sổ
+
+    /// `WindowDragSnapController.isEnabled` đọc khối Cửa sổ nên bật lại là chạy, không cần làm gì thêm.
+    private static func startWindows() {}
+
+    /// Đóng khay thả đang mở. Từ giờ mỗi lần bấm chuột không hỏi danh sách cửa sổ (`isEnabled` = false).
+    private static func stopWindows() {
+        WindowDragSnapController.shared.cancel()
+    }
+
+    // MARK: Tuỳ chọn chạy nền (Handoff, Chấm ghi âm, Tệp thừa khi xoá ứng dụng)
 
     private static func prefsChanged() {
         let on = Prefs.handoffEnabled
@@ -121,5 +202,9 @@ enum FeatureLifecycle {
             }
         }
         ClipboardWatcher.shared?.updatePolling()
+        // Chấm ghi âm (`showRecording`): tắt thì gỡ hẹn giờ + listener CoreAudio, bật lại thì nghe lại.
+        RecordingWatcher.shared?.refresh()
+        // Dọn dẹp: theo cả khối lẫn tuỳ chọn `cleaner.watchAppTrashLeftovers`.
+        AppTrashLeftoverWatcher.shared.refresh()
     }
 }

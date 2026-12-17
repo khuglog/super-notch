@@ -654,6 +654,16 @@ final class ScreenRecorderEngine: ObservableObject {
         }
     }
 
+    /// Khối Chụp & Quay tắt: đang quay thì dừng và lưu y như bấm nút Dừng (cùng `stopRecording()`); đang đếm ngược thì huỷ.
+    /// Đang chuẩn bị (chọn vùng / dựng luồng) thì `startCapturePipeline` tự bỏ hoặc dừng ngay khi luồng vừa chạy.
+    func stopForFeatureOff() {
+        switch state {
+        case .recording, .paused: stopRecording()
+        case .countdown: cancelCountdown()
+        case .idle, .preparing, .finalizing: break
+        }
+    }
+
     func tearDownForTermination() {
         countdownTask?.cancel()
         countdownTask = nil
@@ -771,6 +781,11 @@ final class ScreenRecorderEngine: ObservableObject {
         regionRect: CGRect?,
         targetWindowID: CGWindowID?
     ) {
+        // Khối Chụp & Quay vừa tắt trong lúc chọn vùng / đếm ngược: không bắt đầu quay.
+        guard FeatureCenter.shared.isEnabled(.capture) else {
+            abortPipeline()
+            return
+        }
         let settings = RecordingSettings.shared
         if settings.showWebcam && targetWindowID == nil {
             WebcamOverlayController.shared.showIfAuthorized()
@@ -917,6 +932,8 @@ final class ScreenRecorderEngine: ObservableObject {
                     self.activeSegmentStart = Date()
                     self.state = .recording
                     self.startElapsedTimer()
+                    // Khối Chụp & Quay tắt đúng lúc đang dựng luồng: dừng và lưu như bấm Dừng.
+                    if !FeatureCenter.shared.isEnabled(.capture) { self.stopRecording() }
                 } catch {
                     createdCoord?.cancelAndCleanup()
                     try? FileManager.default.removeItem(at: writerURL)

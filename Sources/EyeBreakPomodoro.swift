@@ -208,6 +208,8 @@ final class PomodoroEngine: ObservableObject {
     // MARK: Controls
 
     func start(taskTitle: String? = nil) {
+        // Khối Tập trung tắt: không lối vào nào (lịch, menu, phím) được chạy Pomodoro.
+        guard FeatureCenter.shared.isEnabled(.timer) else { return }
         if let raw = taskTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
             linkedTaskTitle = raw
         }
@@ -233,6 +235,7 @@ final class PomodoroEngine: ObservableObject {
         if isRunning {
             pause()
         } else {
+            guard FeatureCenter.shared.isEnabled(.timer) else { return }
             let now = Date()
             if remaining(at: now) <= 0.1 {
                 accumulated = 0
@@ -415,7 +418,8 @@ final class EyeBreakEngine: ObservableObject {
             UserDefaults.standard.set(enabled, forKey: Keys.enabled)
             if enabled {
                 lastTickAt = Date()
-                startTickTimer()
+                // Chưa `setup()` hoặc đã `stop()` (khối Tập trung tắt): chỉ lưu tuỳ chọn, không chạy nhịp đếm.
+                if isSetUp { startTickTimer() }
             } else {
                 stopTickTimer()
                 if isBreakActive {
@@ -579,7 +583,12 @@ final class EyeBreakEngine: ObservableObject {
 
     // MARK: Lifecycle
 
+    /// Đang gắn observer ngủ / khoá màn hình (đã `setup()`, chưa `stop()`). Khối Tập trung tắt thì false.
+    var isObserving: Bool { !workspaceObservers.isEmpty || !distributedObservers.isEmpty }
+
+    /// Khối Tập trung đang tắt thì không gắn observer, không chạy nhịp đếm. Gọi lại khi đã chạy chỉ làm mới nhịp đếm.
     func setup() {
+        guard FeatureCenter.shared.isEnabled(.timer) else { return }
         refreshDayRollover()
         guard !isSetUp else {
             if enabled { startTickTimer() }
@@ -627,7 +636,9 @@ final class EyeBreakEngine: ObservableObject {
         }
     }
 
+    /// Gỡ hết: nhịp đếm, lượt nghỉ, lớp phủ và mọi observer (cả các observer `setup()` luôn gắn).
     func stop() {
+        let hadPrompt = pendingPrompt || isBreakActive
         stopTickTimer()
         stopBreakTimer()
         closeOverlays()
@@ -647,6 +658,8 @@ final class EyeBreakEngine: ObservableObject {
         typingDeferralSeconds = 0
         lastTickAt = nil
         isSetUp = false
+        // Đang nhắc nghỉ mắt thì gỡ luôn thông báo trên tai thỏ.
+        if hadPrompt { onBreakDismissed?() }
     }
 
     // MARK: Actions

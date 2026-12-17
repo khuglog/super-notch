@@ -443,10 +443,11 @@ final class CaptureEngine: ObservableObject {
                             ),
                             seconds: 3.0
                         )
-                    } else if openTranslate {
+                    } else if openTranslate && FeatureCenter.shared.isEnabled(.translate) {
                         AppDelegate.shared?.model.translateSubTab = .translate
                         TranslateModel.shared.start(text: text)
                     } else {
+                        // Khối Dịch nhanh tắt thì nút Dịch của ảnh chụp chỉ chép chữ, không mở Dịch.
                         ClipboardWatcher.shared?.copyText(text, source: L("Super Notch · Chụp chữ OCR", "Super Notch · OCR"))
                         let preview = String(text.prefix(64)).replacingOccurrences(of: "\n", with: " ")
                         AppDelegate.shared?.model.showTransient(
