@@ -62,6 +62,9 @@ final class WelcomeModel: ObservableObject {
     @Published var step = 0
     /// Lựa chọn ở bước 2, chỉ ghi vào `FeatureCenter` khi bấm Tiếp. Đóng giữa chừng thì giữ nguyên trạng thái cũ.
     @Published var draft: Set<Feature>
+    /// Trạng thái gốc mà bản nháp xuất phát (lúc mở / lần ghi trước). Khi ghi chỉ áp phần người dùng đổi so với
+    /// mốc này lên `center.enabled` hiện tại, nên công tắc vừa đổi trong Cài đặt lúc màn chào đang mở không bị đè.
+    private var baseline: Set<Feature>
     /// Hướng chuyển bước, để bước mới trượt vào từ đúng phía.
     @Published private(set) var forward = true
 
@@ -71,6 +74,7 @@ final class WelcomeModel: ObservableObject {
     init(center: FeatureCenter) {
         self.center = center
         draft = center.enabled
+        baseline = center.enabled
     }
 
     convenience init() { self.init(center: .shared) }
@@ -91,10 +95,17 @@ final class WelcomeModel: ObservableObject {
         step = 0
         forward = true
         draft = center.enabled
+        baseline = center.enabled
         setMonitoring(false)
     }
 
-    func commitDraft() { center.apply(draft) }
+    /// enabled' = (hiện tại − khối người dùng tắt) ∪ khối người dùng bật; `apply` chuẩn hoá kết quả.
+    func commitDraft() {
+        let turnedOff = baseline.subtracting(draft)
+        let turnedOn = draft.subtracting(baseline)
+        center.apply(center.enabled.subtracting(turnedOff).union(turnedOn))
+        baseline = draft
+    }
 
     /// Bật / tắt một thẻ. Trả false khi bị chặn (bỏ chọn khối cố định cuối cùng).
     @discardableResult
