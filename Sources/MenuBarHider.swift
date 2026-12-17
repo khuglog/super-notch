@@ -109,7 +109,7 @@ final class MenuBarHiderController: NSObject, ObservableObject, NSMenuDelegate {
     nonisolated private static let toggleAutosaveName = "SuperNotch.MenuBarHider.Toggle"
     nonisolated private static let separatorAutosaveName = "SuperNotch.MenuBarHider.Separator"
     private static let toggleLength: CGFloat = 22
-    private static let separatorExpandedLength: CGFloat = 14
+    nonisolated private static let separatorExpandedLength: CGFloat = 14
     private static let hoverDwellDelay: TimeInterval = 0.18
     private static let autoHideDeferDelay: TimeInterval = 2.0
 
@@ -192,6 +192,14 @@ final class MenuBarHiderController: NSObject, ObservableObject, NSMenuDelegate {
     private var isUpdatingCollapseState = false
     private var isContextMenuOpen = false
     private var suppressHoverUntilExit = false
+    /// Giới hạn thanh menu đang giữ trên macOS 27 (xem `NativeMenuBarVisibility`); nil = không ẩn gì.
+    private var nativeAssertion: NSObject?
+    /// Tăng mỗi lần thu gọn / mở rộng để bỏ kết quả của lần thu gọn cũ còn đang chạy nền.
+    private var nativeGeneration = 0
+    private var didPromptAccessibility = false
+
+    /// macOS 27+: không cần vạch ngăn, nút thu gọn là ranh giới. Bản cũ hơn dùng vạch ngăn giãn rộng.
+    private var usesNativeHiding: Bool { NativeMenuBarVisibility.isAvailable }
 
     private lazy var separatorImage: NSImage = Self.makeSeparatorImage()
 
@@ -236,6 +244,7 @@ final class MenuBarHiderController: NSObject, ObservableObject, NSMenuDelegate {
 
     func expand() {
         guard enabled else { return }
+        releaseNativeAssertion()
         cancelHoverDwell()
         suppressHoverUntilExit = false
         setCollapsedFlag(false)
@@ -256,6 +265,11 @@ final class MenuBarHiderController: NSObject, ObservableObject, NSMenuDelegate {
         }
         cancelAutoHide()
         cancelHoverDwell()
+
+        if usesNativeHiding {
+            collapseNatively(userInitiated: userInitiated)
+            return
+        }
 
         if isOrderInverted() {
             let wasWarning = orderWarning
@@ -290,6 +304,82 @@ final class MenuBarHiderController: NSObject, ObservableObject, NSMenuDelegate {
         }
     }
 
+    /// macOS 27: đọc app nào có icon bên phải nút (Trợ năng), rồi nhờ macOS chỉ giữ icon của các app đó.
+    private func collapseNatively(userInitiated: Bool) {
+        guard AXIsProcessTrusted() else {
+            setCollapsedFlag(false)
+            updateToggleAppearance()
+            if userInitiated {
+                if !didPromptAccessibility {
+                    didPromptAccessibility = true
+                    let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+                    _ = AXIsProcessTrustedWithOptions(options)
+                }
+                AppDelegate.shared?.model.showTransient(
+                    .message(
+                        symbol: "menubar.rectangle",
+                        title: L("Cần quyền Trợ năng", "Accessibility needed"),
+                        detail: L("Bật Super Notch trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Trợ năng để thu gọn icon",
+                                  "Turn on Super Notch in System Settings › Privacy & Security › Accessibility to collapse icons")
+                    ),
+                    seconds: 4.5,
+                    bypassFilter: true
+                )
+            }
+            return
+        }
+        guard let toggleFrame = toggleItem?.button?.window?.frame, toggleFrame.width > 0 else {
+            setCollapsedFlag(false)
+            updateToggleAppearance()
+            return
+        }
+
+        nativeGeneration += 1
+        let generation = nativeGeneration
+        orderWarning = false
+        setCollapsedFlag(true)
+        updateToggleAppearance()
+        if toggleFrame.insetBy(dx: -4, dy: -4).contains(NSEvent.mouseLocation) {
+            suppressHoverUntilExit = true
+        }
+
+        MenuBarStatusItemInventory.allowedBundleIdentifiers(rightOf: toggleFrame.maxX) { [weak self] allowed in
+            guard let self, generation == self.nativeGeneration, self.collapsed else { return }
+            NativeMenuBarVisibility.activate(allowedBundleIdentifiers: allowed) { [weak self] assertion in
+                guard let self, generation == self.nativeGeneration, self.collapsed else {
+                    if let assertion { NativeMenuBarVisibility.invalidate(assertion) }
+                    return
+                }
+                guard let assertion else {
+                    self.setCollapsedFlag(false)
+                    self.updateToggleAppearance()
+                    if userInitiated {
+                        AppDelegate.shared?.model.showTransient(
+                            .message(
+                                symbol: "menubar.rectangle",
+                                title: L("Không thu gọn được", "Couldn't collapse"),
+                                detail: L("macOS từ chối ẩn icon thanh menu lúc này", "macOS refused to hide menu bar icons right now")
+                            ),
+                            seconds: 3.5,
+                            bypassFilter: true
+                        )
+                    }
+                    return
+                }
+                if let old = self.nativeAssertion { NativeMenuBarVisibility.invalidate(old) }
+                self.nativeAssertion = assertion
+            }
+        }
+    }
+
+    private func releaseNativeAssertion() {
+        nativeGeneration += 1
+        if let assertion = nativeAssertion {
+            NativeMenuBarVisibility.invalidate(assertion)
+            nativeAssertion = nil
+        }
+    }
+
     private func setCollapsedFlag(_ value: Bool) {
         guard collapsed != value else { return }
         isUpdatingCollapseState = true
@@ -312,7 +402,8 @@ final class MenuBarHiderController: NSObject, ObservableObject, NSMenuDelegate {
         }
 
         // Tạo separator SAU toggle để macOS đặt vạch | bên trái nút thu gọn theo mặc định.
-        if separatorItem == nil {
+        // macOS 27 không cần vạch: nút thu gọn là ranh giới.
+        if separatorItem == nil && !usesNativeHiding {
             let separator = NSStatusBar.system.statusItem(withLength: Self.separatorExpandedLength)
             separator.autosaveName = Self.separatorAutosaveName
             if let button = separator.button {
@@ -348,6 +439,7 @@ final class MenuBarHiderController: NSObject, ObservableObject, NSMenuDelegate {
 
     /// `removeItems == false` (thoát app): giữ nguyên hai biểu tượng cho tới khi tiến trình kết thúc.
     private func teardownRuntime(removeItems: Bool) {
+        releaseNativeAssertion()
         cancelAutoHide()
         cancelHoverDwell()
         removeHoverMonitors()
@@ -395,15 +487,23 @@ final class MenuBarHiderController: NSObject, ObservableObject, NSMenuDelegate {
 
     private func computeCollapseLength() -> CGFloat {
         let screen = toggleItem?.button?.window?.screen ?? NSScreen.main ?? NSScreen.screens.first
-        let auxWidth = screen?.auxiliaryTopRightArea?.width
-        let rightWidth: CGFloat
-        if let auxWidth, auxWidth > 0 {
-            rightWidth = auxWidth
+        return Self.collapseLength(
+            screenWidth: screen?.frame.width ?? 1600,
+            auxiliaryTopRightWidth: screen?.auxiliaryTopRightArea?.width
+        )
+    }
+
+    /// macOS bỏ qua status item có cửa sổ (độ dài + ~16pt lề) rộng hơn nửa màn hình, nên vạch dài bằng cả màn hình
+    /// (màn không tai thỏ) không đẩy được gì. Đo trên màn 1920pt: 940 ẩn được, 955 bị bỏ qua.
+    nonisolated static func collapseLength(screenWidth: CGFloat, auxiliaryTopRightWidth: CGFloat?) -> CGFloat {
+        let desired: CGFloat
+        if let aux = auxiliaryTopRightWidth, aux > 0 {
+            desired = ceil(aux) + 80
         } else {
-            rightWidth = screen?.frame.width ?? 1200
+            desired = ceil(screenWidth)
         }
-        let maxW = screen?.frame.width ?? 1600
-        return min(ceil(rightWidth) + 80, ceil(maxW))
+        let systemCap = floor(screenWidth / 2) - 40
+        return max(separatorExpandedLength, min(desired, systemCap))
     }
 
     private func handleScreenParametersChanged() {

@@ -1049,9 +1049,9 @@ struct SettingsView: View {
     private var menuBarSection: some View {
         sectionCard(.menuBarHider) {
             settingToggleRow(
-                L("Bật dấu phân cách thu gọn icon thanh menu", "Enable menu bar collapse separator"),
-                subtitle: L("Thêm nút thu gọn và vạch phân cách | lên thanh menu. Giữ ⌘ kéo các icon ít dùng sang bên trái vạch | để ẩn gọn.",
-                            "Adds a toggle button and | divider to the menu bar. Hold ⌘ and drag icons to the left of | to collapse them."),
+                L("Bật nút thu gọn icon thanh menu", "Enable menu bar collapse button"),
+                subtitle: L("Thêm nút thu gọn lên thanh menu. Giữ ⌘ kéo các icon ít dùng sang bên trái nút để ẩn gọn.",
+                            "Adds a collapse button to the menu bar. Hold ⌘ and drag icons to its left to collapse them."),
                 isOn: $menuBarHider.enabled
             )
             if menuBarHider.enabled {

@@ -153,7 +153,7 @@ struct BackgroundFeaturesCard: View {
             Divider().padding(.leading, 50)
             row(symbol: "menubar.rectangle",
                 title: L("Thu gọn Thanh Menu", "Collapse the menu bar"),
-                subtitle: L("Ẩn bớt icon trên Thanh Menu sau một vạch ngăn", "Hides some menu bar icons behind a separator"),
+                subtitle: L("Ẩn bớt icon trên Thanh Menu bằng một nút thu gọn", "Hides some menu bar icons behind a collapse button"),
                 isOn: $menuBarHider.enabled)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
