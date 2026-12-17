@@ -7518,9 +7518,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         defaultSize: NSSize(width: 720, height: 560),
         autosaveName: "SuperNotchTips"
     ) { AnyView(TipsView()) }
+    /// Màn chào 4 bước cỡ cố định 720 × 540: đặt sẵn cỡ để `center()` canh giữa đúng ngay lần mở đầu.
     lazy var welcomePanel = Panel(
         title: WelcomeFlow.windowTitle,
-        resizable: false
+        resizable: false,
+        defaultSize: NSSize(width: WelcomeView.size.width, height: WelcomeView.size.height)
     ) { AnyView(WelcomeView()) }
     lazy var bugPanel = Panel(
         title: L("Super Notch · Báo lỗi", "Super Notch · Bug Report"),
