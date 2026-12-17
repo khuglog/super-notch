@@ -573,6 +573,8 @@ final class MediaExtrasService: ObservableObject {
     }
 
     func onTrackChanged(_ np: NowPlaying?) {
+        // Khối Nhạc tắt: không tải lời bài hát, không hỏi Music bài kế tiếp (coi như không có bài nào).
+        let np = FeatureCenter.shared.isEnabled(.media) ? np : nil
         LyricsService.shared.loadIfNeeded(for: np)
 
         guard let np, !np.title.isEmpty else {

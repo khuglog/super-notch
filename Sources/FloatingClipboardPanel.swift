@@ -44,6 +44,8 @@ final class FloatingClipboardPanelController: NSObject, NSWindowDelegate, Observ
     }
 
     func show(model: NotchModel) {
+        // Khối Bộ nhớ tạm tắt thì không mở bảng nổi (từ bất kỳ lối vào nào).
+        guard FeatureCenter.shared.isEnabled(.clipboard) else { return }
         self.model = model
         AppDelegate.shared?.controller.collapse(restoreFocus: false)
 

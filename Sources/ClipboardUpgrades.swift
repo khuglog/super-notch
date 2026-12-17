@@ -322,8 +322,12 @@ final class DirectPasteController {
 
     private init() {}
 
+    /// Đang theo dõi app phía trước. Khối Bộ nhớ tạm tắt thì false.
+    var isRunning: Bool { observer != nil }
+
+    /// Gắn observer (khối Bộ nhớ tạm tắt thì không). Gọi lại khi đang chạy thì không làm gì.
     func setup() {
-        guard observer == nil else { return }
+        guard observer == nil, FeatureCenter.shared.isEnabled(.clipboard) else { return }
         if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != getpid() {
             lastExternalApp = front
         }

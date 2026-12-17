@@ -655,6 +655,14 @@ final class ClipboardWatcher {
     private var pausedUntil: Date?
     private var timer: Timer?
     private var cancellables: Set<AnyCancellable> = []
+    /// Khối Bộ nhớ tạm bật: ghi lịch sử. Tắt thì chỉ còn đặt nội dung lên bộ nhớ tạm hệ thống cho các khối khác.
+    private(set) var historyEnabled: Bool
+    /// Có ai cần hỏi bộ nhớ tạm không (lịch sử, ảnh chụp hệ thống cho Chụp & Quay, chép qua Handoff). nil = chưa tính.
+    private var pollingWanted: Bool?
+    private var awake = true
+    private var plugged = false
+    /// Đang hỏi bộ nhớ tạm theo nhịp.
+    var isPolling: Bool { timer != nil }
 
     private static let remoteClipboardType = "com.apple.is-remote-clipboard"
     private let remoteQueue = DispatchQueue(label: "com.hungnguyen719.supernotch.handoff-pasteboard", qos: .userInitiated)
@@ -678,8 +686,11 @@ final class ClipboardWatcher {
 
     init(model: NotchModel) {
         m = model
+        historyEnabled = FeatureCenter.shared.isEnabled(.clipboard)
         ClipImage.clearCache()
         m.pins = ClipStore.loadPins()
+        // Khối đang tắt lúc mở app mà không ai khác cần thì không hẹn nhịp hỏi nào cả.
+        pollingWanted = needsPolling
         // Bộ nhớ tạm không có thông báo khi đổi, phải hỏi số đếm (rất nhẹ). Nhịp đổi theo nguồn điện,
         // còn lúc tắt màn hình / khoá máy thì nghỉ hẳn và hỏi bù một lần khi mở lại.
         Publishers.CombineLatest(
@@ -692,10 +703,37 @@ final class ClipboardWatcher {
         .store(in: &cancellables)
     }
 
+    /// Lịch sử (khối Bộ nhớ tạm), ảnh chụp hệ thống cho Chụp & Quay (khi đồng bộ ảnh hệ thống bật),
+    /// hoặc chép qua Handoff (Handoff không phụ thuộc khối nào): cần ít nhất một thứ mới hỏi bộ nhớ tạm.
+    private var needsPolling: Bool {
+        if historyEnabled { return true }
+        if FeatureCenter.shared.isEnabled(.capture) && CaptureSettings.shared.syncWithSystemScreenshots { return true }
+        return Prefs.handoffEnabled && Prefs.handoffClipboard
+    }
+
+    /// Bật / tắt ghi lịch sử theo khối Bộ nhớ tạm. Gọi lại với cùng giá trị thì không làm gì.
+    func setHistoryEnabled(_ on: Bool) {
+        guard on != historyEnabled else { return }
+        historyEnabled = on
+        updatePolling()
+    }
+
+    /// Tính lại có cần hỏi bộ nhớ tạm không (đổi khối, đổi tuỳ chọn Handoff / đồng bộ ảnh chụp hệ thống).
+    func updatePolling() {
+        let want = needsPolling
+        guard want != pollingWanted else { return }
+        // Vừa nghỉ xong: bỏ qua những gì đã chép trong lúc nghỉ, chỉ ghi từ lần chép kế tiếp.
+        if want { last = NSPasteboard.general.changeCount }
+        pollingWanted = want
+        schedulePolling(awake: awake, plugged: plugged)
+    }
+
     private func schedulePolling(awake: Bool, plugged: Bool) {
+        self.awake = awake
+        self.plugged = plugged
         timer?.invalidate()
         timer = nil
-        guard awake else { return }
+        guard awake, pollingWanted == true else { return }
         poll()
         let interval: TimeInterval = plugged ? 0.6 : 1.0
         let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
@@ -770,7 +808,8 @@ final class ClipboardWatcher {
         if types.contains(where: { Self.skipTypes.contains($0) }) { return }
 
         if types.contains(Self.remoteClipboardType) {
-            guard Prefs.handoffClipboard else { return }
+            // Handoff tắt (công tắc tổng) thì bỏ qua mục chép từ máy khác.
+            guard Prefs.handoffEnabled, Prefs.handoffClipboard else { return }
             handleRemoteCopy(expectedChangeCount: pb.changeCount)
             return
         }
@@ -778,6 +817,15 @@ final class ClipboardWatcher {
         cancelPendingRemoteFetch()
         let front = NSWorkspace.shared.frontmostApplication
         if let id = front?.bundleIdentifier, Prefs.clipExcluded.contains(id) { return }
+        let routesScreenshot = FeatureCenter.shared.isEnabled(.capture)
+            && SystemScreenshotWatcher.shared.shouldConsumeClipboardImage(frontBundleID: front?.bundleIdentifier)
+
+        // Khối Bộ nhớ tạm tắt: không ghi lịch sử, không toast. Chỉ chuyển ảnh chụp hệ thống sang Chụp & Quay.
+        guard historyEnabled else {
+            guard routesScreenshot, case .image(let d)? = Self.extractPayload(from: pb) else { return }
+            CaptureEngine.shared.ingestSystemClipboardImage(d)
+            return
+        }
 
         guard let payload = Self.extractPayload(from: pb) else { return }
         let built: (kind: ClipKind, imageData: Data?)? = {
@@ -806,8 +854,7 @@ final class ClipboardWatcher {
         lastLocalItem = item
         add(item)
         PasteStack.shared.collect(item)
-        if let imgData = built.imageData,
-           SystemScreenshotWatcher.shared.shouldConsumeClipboardImage(frontBundleID: front?.bundleIdentifier) {
+        if let imgData = built.imageData, routesScreenshot {
             CaptureEngine.shared.ingestSystemClipboardImage(imgData)
         } else {
             m.showCopiedToast(item)
@@ -917,7 +964,7 @@ final class ClipboardWatcher {
             case .files(let urls): return .files(urls)
             case .text(let s): return .text(s)
             case .image(let d):
-                guard let img = ClipImage.make(data: d, persist: true) else { return nil }
+                guard let img = ClipImage.make(data: d, persist: historyEnabled) else { return nil }
                 return .image(img)
             }
         }()
@@ -936,8 +983,11 @@ final class ClipboardWatcher {
             handoffDeviceKind: deviceKind
         )
         lastCapturedWasRemote = true
-        add(item)
-        PasteStack.shared.collect(item)
+        // Khối Bộ nhớ tạm tắt: mục từ Handoff không vào lịch sử / Copy liên tục, nhưng vẫn báo (thông báo thuộc Handoff).
+        if historyEnabled {
+            add(item)
+            PasteStack.shared.collect(item)
+        }
         m.showCopiedToast(item)
     }
 
@@ -984,22 +1034,26 @@ final class ClipboardWatcher {
     }
 
     /// Super Notch tự chép chữ (mã màu, chữ đã sửa, bản dịch): đưa vào bộ nhớ tạm và lịch sử luôn.
+    /// Khối Bộ nhớ tạm tắt thì chỉ đặt lên bộ nhớ tạm hệ thống, không ghi lịch sử.
     func copyText(_ s: String, source: String = "Super Notch") {
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(s, forType: .string)
         ignore(pb.changeCount)
+        guard historyEnabled else { return }
         add(ClipItem(kind: .text(s), sourceID: Bundle.main.bundleIdentifier, sourceName: source))
         flash(m.clips.first?.id)
     }
 
     /// Super Notch tự chép ảnh (ảnh chụp màn hình, chỉnh sửa): đưa vào bộ nhớ tạm và lịch sử mà không hiện banner thừa.
     func copyImage(_ data: Data, source: String = "Super Notch") {
-        guard let ci = ClipImage.make(data: data, persist: true) else { return }
+        // Không ghi lịch sử thì không cần lưu file ảnh tạm.
+        guard let ci = ClipImage.make(data: data, persist: historyEnabled) else { return }
         let pb = NSPasteboard.general
         pb.clearContents()
         ci.put(on: pb)
         ignore(pb.changeCount)
+        guard historyEnabled else { return }
         add(ClipItem(kind: .image(ci), sourceID: Bundle.main.bundleIdentifier, sourceName: source))
         flash(m.clips.first?.id)
     }

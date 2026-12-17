@@ -27,10 +27,19 @@ final class FileCutMove {
     private var lastTrusted = Access.trusted
 
     var isListening: Bool { tap != nil }
+    /// Đang theo dõi (đã `start()`, chưa `stop()`): có 2 observer quyền Trợ năng / đổi app. Khối Kệ file tắt thì false.
+    var isRunning: Bool { trustObserver != nil }
 
     func setup(model: NotchModel) {
         self.model = model
+        // Khối Kệ file đang tắt lúc mở app thì không gắn gì cả.
+        if FeatureCenter.shared.isEnabled(.shelf) { start() }
+    }
+
+    /// Gắn 2 observer rồi gắn tap nếu tuỳ chọn và quyền cho phép. Gọi lại khi đang chạy thì chỉ làm mới tap.
+    func start() {
         refresh()
+        guard trustObserver == nil else { return }
         trustObserver = DistributedNotificationCenter.default().addObserver(
             forName: NSNotification.Name("com.apple.accessibility.api"), object: nil, queue: .main
         ) { _ in
@@ -46,6 +55,15 @@ final class FileCutMove {
         }
     }
 
+    /// Khối Kệ file tắt: gỡ cả 2 observer lẫn tap (và quên file đang cắt dở).
+    func stop() {
+        if let o = trustObserver { DistributedNotificationCenter.default().removeObserver(o) }
+        if let o = activeObserver { NSWorkspace.shared.notificationCenter.removeObserver(o) }
+        trustObserver = nil
+        activeObserver = nil
+        removeTap()
+    }
+
     func syncTrust() {
         let now = Access.trusted
         if now != lastTrusted {
@@ -58,7 +76,7 @@ final class FileCutMove {
     }
 
     func refresh() {
-        if Prefs.finderCutMove && Access.trusted {
+        if Prefs.finderCutMove && Access.trusted && FeatureCenter.shared.isEnabled(.shelf) {
             installTap()
         } else {
             removeTap()

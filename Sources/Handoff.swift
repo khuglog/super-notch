@@ -113,9 +113,13 @@ final class HandoffCenter: ObservableObject {
 
     private init() {}
 
+    /// Đang chạy (đã `start()`, chưa `stop()`). Công tắc tổng `Prefs.handoffEnabled` tắt thì false.
+    var isRunning: Bool { started }
+
     func setup(model: NotchModel) {
         self.model = model
-        start()
+        // Công tắc tổng Handoff đang tắt lúc mở app thì không theo dõi gì cả.
+        if Prefs.handoffEnabled { start() }
     }
 
     func start() {
@@ -157,6 +161,10 @@ final class HandoffCenter: ObservableObject {
         let wsnc = NSWorkspace.shared.notificationCenter
         wsObservers.forEach { wsnc.removeObserver($0) }
         wsObservers.removeAll()
+        // Đã thôi theo dõi thì đừng để lại thiết bị / app Handoff cũ trên giao diện.
+        nearbyDevices = []
+        activeHandoffApp = nil
+        lastAnnouncedActivityID = nil
     }
 
     func refreshObservers() {
@@ -488,6 +496,8 @@ final class HandoffCenter: ObservableObject {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.dockCheckInFlight = false
+                    // Handoff vừa tắt trong lúc đang hỏi Dock: bỏ kết quả.
+                    guard self.started else { return }
                     self.activeHandoffApp = found
                     guard let found else {
                         if self.lastAnnouncedActivityID != nil {

@@ -90,8 +90,12 @@ final class DownloadWatcher {
         refresh()
     }
 
+    /// Đang nghe thư mục Tải về.
+    var isListening: Bool { subscriber != nil }
+
+    /// Theo tuỳ chọn "Hiện tải về" và khối Kệ file: khối tắt thì không nghe, dù Cài đặt gọi lại.
     func refresh() {
-        if Prefs.showDownloads { start() } else { stop() }
+        if Prefs.showDownloads && FeatureCenter.shared.isEnabled(.shelf) { start() } else { stop() }
     }
 
     private func start() {

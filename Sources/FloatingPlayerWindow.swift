@@ -76,6 +76,8 @@ final class FloatingPlayerController: NSObject, NSWindowDelegate, ObservableObje
     }
 
     func show(model: NotchModel, initialMode: FloatingPlayerMode? = nil) {
+        // Khối Nhạc tắt thì không mở trình phát nổi (từ bất kỳ lối vào nào).
+        guard FeatureCenter.shared.isEnabled(.media) else { return }
         self.model = model
         if let initialMode {
             self.mode = initialMode

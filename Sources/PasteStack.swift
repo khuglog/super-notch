@@ -42,9 +42,9 @@ final class PasteStack {
         }
     }
 
-    /// Gắn / gỡ phần nghe ⌃ hai lần theo Cài đặt và quyền Trợ năng.
+    /// Gắn / gỡ phần nghe ⌃ hai lần theo Cài đặt, quyền Trợ năng và khối Bộ nhớ tạm (tắt thì không nghe).
     func refresh() {
-        if Prefs.stackDoubleControl && Access.trusted {
+        if Prefs.stackDoubleControl && Access.trusted && FeatureCenter.shared.isEnabled(.clipboard) {
             installListen()
         } else {
             removeListen()
@@ -77,7 +77,7 @@ final class PasteStack {
     }
 
     func start() {
-        guard let m = model, !active else { return }
+        guard let m = model, !active, FeatureCenter.shared.isEnabled(.clipboard) else { return }
         guard Access.trusted else {
             // Thu gọn tai thỏ trước để hộp thoại macOS không bị che.
             if m.expanded { AppDelegate.shared?.controller.collapse() }

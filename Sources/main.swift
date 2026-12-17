@@ -282,9 +282,10 @@ enum Transient: Equatable {
     }
 
     /// Khối sinh ra thông báo này: khối đang tắt thì không hiện. nil = lõi (pin, mạng, quyền, cập nhật, Handoff…).
+    /// Mục chép qua Handoff chỉ theo công tắc Handoff (spec §6.4: Handoff không phụ thuộc khối nào).
     var feature: Feature? {
         switch self {
-        case .copied: return .clipboard
+        case .copied(let item, _): return item.isHandoff ? nil : .clipboard
         case .fileCut: return .shelf
         case .screenshot, .recording, .colorPicked: return .capture
         case .appLeftovers: return .cleaner
@@ -2285,6 +2286,11 @@ struct BannerView: View {
             return L("Đã chép vào bộ nhớ tạm", "Copied to clipboard")
         }()
         let linkURL: URL? = (item.category == .link) ? item.text.flatMap { ClipParse.link($0) } : nil
+        // Mục chép qua Handoff vẫn báo khi Bộ nhớ tạm tắt: khi đó không có Ghim / Xoá (không có lịch sử),
+        // và chỉ có Dịch khi khối Dịch nhanh bật.
+        let canPin = FeatureCenter.shared.isEnabled(.clipboard)
+        let canTranslate = linkURL == nil && item.text != nil && FeatureCenter.shared.isEnabled(.translate)
+        let hasActions = linkURL != nil || canPin || canTranslate
 
         return HStack(spacing: 12) {
             copiedPreviewThumb(item: item)
@@ -2306,7 +2312,7 @@ struct BannerView: View {
                 copiedPreviewText(item: item)
             }
             Spacer(minLength: 4)
-            if m.bannerHover {
+            if m.bannerHover && hasActions {
                 HStack(spacing: 6) {
                     if let linkURL {
                         bannerAction("safari", L("Mở", "Open")) {
@@ -2314,16 +2320,20 @@ struct BannerView: View {
                             NSWorkspace.shared.open(linkURL)
                         }
                     }
-                    bannerAction(pinned ? "pin.slash" : "pin", pinned ? L("Bỏ ghim", "Unpin") : L("Ghim", "Pin")) {
-                        m.pinCopied(item)
+                    if canPin {
+                        bannerAction(pinned ? "pin.slash" : "pin", pinned ? L("Bỏ ghim", "Unpin") : L("Ghim", "Pin")) {
+                            m.pinCopied(item)
+                        }
                     }
-                    if linkURL == nil, item.text != nil {
+                    if canTranslate {
                         bannerAction("character.bubble", L("Dịch", "Translate")) {
                             m.translateCopied(item)
                         }
                     }
-                    bannerAction("trash", L("Xoá", "Delete"), tier: .destructive) {
-                        m.deleteCopied(item)
+                    if canPin {
+                        bannerAction("trash", L("Xoá", "Delete"), tier: .destructive) {
+                            m.deleteCopied(item)
+                        }
                     }
                 }
                 .layoutPriority(1)
@@ -4604,15 +4614,27 @@ final class MediaWatcher {
     private var buffer = Data()
     private var restarts = 0
     private var startedAt: Date?
+    private var restartWork: DispatchWorkItem?
     private(set) var statusText: String?
+    /// Đang bật (đã `start()`, chưa `stop()`). Khối Nhạc tắt thì false: không có tiến trình perl, không tự chạy lại.
+    private(set) var isRunning = false
 
     init(model: NotchModel) {
         m = model
-        start()
+        // Khối Nhạc đang tắt lúc mở app thì không chạy trình đọc, dù chỉ một chút.
+        if FeatureCenter.shared.isEnabled(.media) { start() }
     }
 
     func start() {
-        guard let res = Bundle.main.resourceURL else { return }
+        guard !isRunning else { return }
+        isRunning = true
+        restarts = 0
+        statusText = nil
+        launch()
+    }
+
+    private func launch() {
+        guard isRunning, proc == nil, let res = Bundle.main.resourceURL else { return }
         let script = res.appendingPathComponent("supermedia.pl")
         let lib = res.appendingPathComponent("libsupermedia.dylib")
         guard FileManager.default.fileExists(atPath: script.path), FileManager.default.fileExists(atPath: lib.path) else {
@@ -4643,7 +4665,8 @@ final class MediaWatcher {
         }
         p.terminationHandler = { [weak self] pr in
             let code = pr.terminationStatus
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.died(code) } }
+            let pid = pr.processIdentifier
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.died(code, pid: pid) } }
         }
         do {
             try p.run()
@@ -4681,30 +4704,43 @@ final class MediaWatcher {
     }
 
     func stop() {
+        isRunning = false
+        restartWork?.cancel()
+        restartWork = nil
         proc?.terminationHandler = nil
         proc?.terminate()
         proc = nil
         cleanupPipes()
+        buffer.removeAll()
+        startedAt = nil
     }
 
-    private func died(_ code: Int32) {
+    private func died(_ code: Int32, pid: Int32) {
+        // Báo muộn của tiến trình cũ (đã tắt rồi bật lại khối Nhạc): không đụng vào tiến trình mới.
+        guard proc?.processIdentifier == pid else { return }
         proc = nil
         cleanupPipes()
         // Chạy ổn hơn 2 phút rồi mới dừng thì coi như lần dừng mới, không cộng dồn vào số lần lỗi.
         if let t = startedAt, Date().timeIntervalSince(t) > 120 { restarts = 0 }
         startedAt = nil
         Diag.log("Trình đọc nhạc dừng (mã \(code))")
+        guard isRunning else { return }
         guard restarts < 5 else {
             statusText = L("Trình đọc nhạc dừng nhiều lần, có thể macOS đã chặn cách này", "The music reader stopped several times; macOS may have blocked this method")
             return
         }
         restarts += 1
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-            MainActor.assumeIsolated { self.start() }
+        // Khối Nhạc tắt trong 3 giây chờ thì `stop()` huỷ lượt chạy lại này.
+        let w = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.launch() }
         }
+        restartWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: w)
     }
 
     private func receive(_ d: Data) {
+        // Dữ liệu còn đang trên đường về sau khi đã tắt thì bỏ.
+        guard isRunning else { return }
         buffer.append(d)
         while let nl = buffer.firstIndex(of: 0x0A) {
             let line = buffer.subdata(in: buffer.startIndex..<nl)
@@ -4763,10 +4799,30 @@ final class MediaHub {
     private var appArt: NSImage?
     private(set) var appBundle: String?
     private var usingApp = false
+    /// Khối Nhạc tắt thì false: bỏ mọi dữ liệu còn về muộn từ trình đọc / Music / Spotify.
+    private(set) var isActive: Bool
 
-    init(model: NotchModel) { m = model }
+    init(model: NotchModel) {
+        m = model
+        isActive = FeatureCenter.shared.isEnabled(.media)
+    }
+
+    /// Bật / tắt theo khối Nhạc. Tắt thì xoá bài đang phát (tai thỏ thôi hiện nhạc, không tải lời bài hát).
+    func setActive(_ on: Bool) {
+        guard on != isActive else { return }
+        isActive = on
+        guard !on else { return }
+        system = nil
+        systemArt = nil
+        app = nil
+        appArt = nil
+        appBundle = nil
+        usingApp = false
+        recompute()
+    }
 
     func setSystem(_ np: NowPlaying?, artwork: NSImage?, artworkChanged: Bool) {
+        guard isActive else { return }
         if let old = system, let np, old.title != np.title || old.artist != np.artist { systemArt = nil }
         if np == nil { systemArt = nil }
         if artworkChanged, let artwork { systemArt = artwork }
@@ -4777,6 +4833,7 @@ final class MediaHub {
     }
 
     func setApp(_ np: NowPlaying?, bundle: String?, artwork: NSImage?) {
+        guard isActive else { return }
         if let old = app, let np, old.title != np.title || old.artist != np.artist { appArt = nil }
         if np == nil { appArt = nil }
         if let artwork { appArt = artwork }
@@ -4786,6 +4843,7 @@ final class MediaHub {
     }
 
     func setAppArtwork(_ img: NSImage) {
+        guard isActive else { return }
         appArt = img
         recompute()
     }
@@ -4838,28 +4896,60 @@ final class AppMusicBridge {
     static let apps: [(bundle: String, name: String)] = [("com.apple.Music", "Music"), ("com.spotify.client", "Spotify")]
 
     private var soonWork: DispatchWorkItem?
+    private var dncObservers: [NSObjectProtocol] = []
+    private var wsObservers: [NSObjectProtocol] = []
+    /// Đang bật (đã `start()`, chưa `stop()`). Khối Nhạc tắt thì false: không observer, không hẹn giờ, không osascript.
+    private(set) var isRunning = false
+    /// Tăng mỗi lần `stop()`: kết quả AppleScript của lượt hỏi cũ về muộn thì bỏ.
+    private var generation = 0
 
     /// Music và Spotify tự báo (DistributedNotificationCenter) khi đổi bài, phát, dừng; mở / tắt app thì NSWorkspace báo.
     /// Có báo mới hỏi bằng AppleScript. Hỏi định kỳ chỉ để dự phòng: 5 giây khi đang hiện bài của app, 20 giây lúc rảnh
     /// (bản cũ chạy osascript mỗi 1,5 giây suốt lúc Music/Spotify mở mà đang dừng).
     init() {
+        // Khối Nhạc đang tắt lúc mở app thì không gắn gì cả.
+        if FeatureCenter.shared.isEnabled(.media) { start() }
+    }
+
+    func start() {
+        guard !isRunning else { return }
+        isRunning = true
         let dnc = DistributedNotificationCenter.default()
         for name in ["com.apple.Music.playerInfo", "com.spotify.client.PlaybackStateChanged"] {
-            dnc.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { [weak self] _ in
+            dncObservers.append(dnc.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.pollSoon() }
-            }
+            })
         }
         let ws = NSWorkspace.shared.notificationCenter
         for n in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
-            ws.addObserver(forName: n, object: nil, queue: .main) { [weak self] note in
+            wsObservers.append(ws.addObserver(forName: n, object: nil, queue: .main) { [weak self] note in
                 let bundle = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier
                 MainActor.assumeIsolated {
                     guard let bundle, Self.apps.contains(where: { $0.bundle == bundle }) else { return }
                     self?.pollSoon()
                 }
-            }
+            })
         }
         pollSoon()
+    }
+
+    /// Gỡ observer, huỷ hẹn giờ 5 giây / 20 giây và lượt hỏi đang chờ.
+    func stop() {
+        guard isRunning else { return }
+        isRunning = false
+        generation += 1
+        let dnc = DistributedNotificationCenter.default()
+        dncObservers.forEach { dnc.removeObserver($0) }
+        dncObservers.removeAll()
+        let ws = NSWorkspace.shared.notificationCenter
+        wsObservers.forEach { ws.removeObserver($0) }
+        wsObservers.removeAll()
+        soonWork?.cancel()
+        soonWork = nil
+        timer?.invalidate()
+        timer = nil
+        busy = false
+        lastKey = nil
     }
 
     func clearDenied() {
@@ -4870,6 +4960,7 @@ final class AppMusicBridge {
     }
 
     func pollSoon() {
+        guard isRunning else { return }
         soonWork?.cancel()
         let w = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated { self?.poll() }
@@ -4894,6 +4985,7 @@ final class AppMusicBridge {
     }
 
     private func poll() {
+        guard isRunning else { return }
         scheduleFallback()
         guard !busy, let hub = MediaHub.shared else { return }
         // Chỉ cần hỏi khi app macOS chọn đang dừng, hoặc đang hiện Music/Spotify.
@@ -4913,6 +5005,7 @@ final class AppMusicBridge {
     }
 
     private func query(_ list: [(bundle: String, name: String)], index: Int, best: (NowPlaying, String)?) {
+        guard isRunning else { return }
         guard index < list.count else {
             busy = false
             finish(best)
@@ -4933,9 +5026,10 @@ final class AppMusicBridge {
             "return st & tab & (name of t) & tab & (artist of t) & tab & (album of t) & tab & (duration of t) & tab & player position",
             "end tell",
         ]
+        let gen = generation
         Self.osa(script) { [weak self] out, err in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.generation == gen else { return }
                 if let err, err.contains("-1743") {
                     self.denied.insert(item.bundle)
                     Diag.log("Chưa có quyền điều khiển \(item.name) (Cài đặt → Quyền riêng tư & Bảo mật → Tự động hoá)")
@@ -7462,6 +7556,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         HotkeyCenter.registerAll()
         setupUpdater()
         PermissionCenter.shared.refresh()
+        // Khối tắt thì dừng việc ngầm, bật lại thì chạy lại (các dịch vụ trên đã tự bỏ qua khối đang tắt lúc mở app).
+        FeatureLifecycle.install()
     }
 
     func lowerAllPanels() {
