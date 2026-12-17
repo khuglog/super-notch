@@ -117,6 +117,8 @@ private final class DisplayOverlayController {
             remove(displayID: did)
         }
     }
+
+    var count: Int { panels.count }
 }
 
 // MARK: - CoreBrightness & MonitorPanel Runtime Bridges
@@ -385,6 +387,8 @@ final class DisplayManager: ObservableObject {
 
     /// Đang chạy (đã `start()`, chưa `tearDown()`). Khối Màn hình tắt thì false.
     var isRunning: Bool { started }
+    /// Số lớp phủ giảm sáng / màu ấm đang hiện (khối Màn hình tắt thì luôn 0).
+    var overlayCount: Int { overlayController.count }
 
     /// Gọi lại khi đang chạy thì không làm gì. Khối Màn hình đang tắt thì không gắn gì cả.
     func start() {
@@ -536,7 +540,8 @@ final class DisplayManager: ObservableObject {
         syncAllOverlays()
 
         let externalPhysicalIDs = displays.filter { !$0.isBuiltin && !$0.isVirtual }.map(\.id)
-        if probeDDC && DisplaySettings.shared.enableDDC && !externalPhysicalIDs.isEmpty {
+        // Đã `tearDown()` (khối Màn hình tắt; vd lượt làm mới hẹn sau khi đổi chế độ / xoá màn ảo): không hỏi DDC.
+        if started && probeDDC && DisplaySettings.shared.enableDDC && !externalPhysicalIDs.isEmpty {
             DDCController.shared.refreshServices(externalDisplayIDs: externalPhysicalIDs)
             for did in externalPhysicalIDs {
                 DDCController.shared.probeDisplay(did, externalDisplayIDs: externalPhysicalIDs, rebuild: false) { [weak self] res in
@@ -548,7 +553,9 @@ final class DisplayManager: ObservableObject {
         }
     }
 
-    private func applyDDCProbe(_ res: DDCProbeResult, for displayID: CGDirectDisplayID) {
+    /// Kết quả hỏi DDC về (bất đồng bộ). Về muộn sau `tearDown()` (khối Màn hình tắt) thì bỏ: không dựng lại lớp phủ.
+    func applyDDCProbe(_ res: DDCProbeResult, for displayID: CGDirectDisplayID) {
+        guard started else { return }
         ddcSupported[displayID] = res.supported
         if let b = res.brightness, b.max > 0 {
             ddcBrightnessMax[displayID] = b.max
@@ -756,6 +763,8 @@ final class DisplayManager: ObservableObject {
     }
 
     func stepBrightnessFromKey(displayID: CGDirectDisplayID, up: Bool) {
+        // Phím độ sáng còn trong hàng đợi lúc tap vừa bị gỡ (khối Màn hình tắt): bỏ.
+        guard started else { return }
         if !displays.contains(where: { $0.id == displayID }) {
             refreshDisplays(probeDDC: true)
         }
@@ -870,6 +879,9 @@ final class DisplayManager: ObservableObject {
     }
 
     private func syncOverlay(for displayID: CGDirectDisplayID) {
+        // Mọi đường dựng lớp phủ đều qua đây: khối Màn hình tắt (đã `tearDown()`) thì không dựng lại lớp phủ nào,
+        // kể cả từ lượt làm mới / hỏi DDC / phím độ sáng về muộn.
+        guard started else { return }
         guard let screen = NSScreen.screens.first(where: {
             ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
         }) else {
