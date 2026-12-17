@@ -395,7 +395,8 @@ struct LibraryView: View {
         .padding(.horizontal, 20)
         .padding(.top, 6)
         .padding(.bottom, 20)
-        .frame(minWidth: 820, minHeight: 460)
+        // Phủ kín cửa sổ và dồn lên trên: thẻ có nội dung ngắn (Dịch) không bị đẩy ra giữa, để hở khoảng trống trên hàng thẻ.
+        .frame(minWidth: 820, maxWidth: .infinity, minHeight: 460, maxHeight: .infinity, alignment: .top)
         // Kính phủ luôn thanh tiêu đề (hàng có ba nút đỏ / vàng / xanh) như cửa sổ thường.
         // Góc bo do cửa sổ quyết định (bo theo macOS); kính bo nhỏ hơn để không hở góc.
         .background(GlassBackdrop(radius: 10).ignoresSafeArea())
