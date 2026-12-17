@@ -72,7 +72,7 @@ Never write ad-hoc `.spring(...)` or `.easeInOut(duration: ...)` inline on contr
 3. **`HoverAnim.layout`** (`Animation.spring(response: 0.30, dampingFraction: 0.86)`)
    - Structural transitions: `NotchSubTabBar`, `ClipChips`, `ShelfChips`, `LibraryView` tab switches, the header's accessory swap, and the horizontal travel of the flying tab icon.
 4. **`HoverAnim.drop`** (`Animation.spring(response: 0.36, dampingFraction: 0.62)`)
-   - **One move only**: the vertical drop of the chosen tab's title from its wing icon into the heading on row 2 (the previous title shrinks back into its icon), and the pop of the accent ring behind the chosen wing icon. The small overshoot is the point of the curve; never use it for hover, press, layout or fades. Horizontal travel uses `layout` so a long flight from the far right wing cannot overshoot past the content edge. The one other use is the pop of the checkmark on the last step of the Welcome window (section 4.7).
+   - **A short, closed list of uses**: the vertical drop of the chosen tab's title from its wing icon into the heading on row 2 (the previous title shrinks back into its icon), the pop of the accent ring behind the chosen wing icon, and, as the one allowed exception outside the header, the pop of the checkmark on the last step of the Welcome window (section 4.7). The small overshoot is the point of the curve; never use it for hover, press, layout or fades. Horizontal travel uses `layout` so a long flight from the far right wing cannot overshoot past the content edge.
 
 ---
 
@@ -125,7 +125,7 @@ Each of the 11 notch blocks (`Feature`, raw values equal to `Tab`) can be switch
 - **Observe, never copy.** Any view that shows or links to a block holds `@ObservedObject FeatureCenter.shared` and reads `isEnabled(_:)` / `enabled`, so it updates live. Never cache the enabled set in `@State`.
 - **Turn on only through `FeatureCenter.shared.set(_:enabled:)`**, wrapped in `withAnimation(HoverAnim.micro)`. The set refuses to turn off the last permanent (non-Music) block: lock that toggle (`.disabled`) and give it the `.help` text "Cần giữ ít nhất một chức năng". Pin & Power is core and has no switch.
 - **Never hard-code the tab count or order.** The wings are built from `NotchWingLayout.split` over `FeatureRules.visibleTabs`; keys, tips, menus and pickers filter by `FeatureCenter` too.
-- **Every entry point to an off block shows the off state.** It is either hidden, or it stays visible with "Đang tắt" / "Off" plus a **Bật / Turn on** button, and it must never start the block's work. The three variants:
+- **Every entry point to an off block shows the off state.** It is either hidden, or it stays visible with "Đang tắt" / "Off" plus a **Bật / Turn on** button, and it must never start the block's work. Where the off state shows up:
 
 | Where | Component | Rules |
 | :--- | :--- | :--- |
@@ -150,7 +150,7 @@ First-run window (`Sources/WelcomeWindow.swift`), also reopened from Tips → "X
 - **Step 3 (permissions)**: lists only `FeatureRules.requiredPermissions(draft)`; nothing needed shows the empty state "Không cần cấp quyền nào cho lựa chọn của bạn." Permission polling runs only while this step is on screen (`WelcomeModel.setMonitoring`), balanced on close.
 - **Step 4 (ready)**: `WelcomeReadyCheck` (`NotchPalette.positive` tick over a soft radial glow) and `WelcomeCenteredFlow`, a wrapping `Layout` of centred `WelcomeFeatureTag` chips for the enabled blocks.
 - **Motion**: steps cross-slide `18 pt` in the travel direction with `HoverAnim.layout`; with *Reduce Motion* a plain fade. Chips and cards use `HoverAnim.micro`. The tick's pop is the only `HoverAnim.drop` use outside the notch header (see the note in section 3); it appears instantly with Reduce Motion.
-- **Testability**: the view takes `liveMonitoring:` and `animates:` so snapshots are deterministic. Pure rules (`WelcomePreset`, `WelcomeFlow`, `FeatureRules`) are checked by compiling all sources with a throw-away `@main`.
+- **Testability**: the view takes `liveMonitoring:` and `animates:` so snapshots are deterministic. Pure rules (`WelcomePreset`, `WelcomeFlow`, `FeatureRules`) are small enough to check by compiling all sources with a throw-away `@main` (a local-only procedure; the repo has no test target).
 - Same rules as everywhere: `L("Việt","English")` for every string, `.lineLimit(1).fixedSize()` on every button label, `.monospacedDigit()` on every counter, no raw `.buttonStyle(.plain)` or `Menu`.
 
 ---
