@@ -52,6 +52,7 @@ enum Feature: String, CaseIterable, Identifiable {
     }
 
     /// Một dòng: khi bật thì chạy ngầm việc gì (để người dùng hiểu vì sao tắt sẽ đỡ pin). Theo spec §6.1.
+    /// Giữ ngắn (≤ 60 ký tự) để thẻ ở Cài đặt → Chức năng không quá hai dòng.
     var backgroundNote: String {
         switch self {
         case .media: return L("Theo dõi bài đang phát", "Watches what's playing")
@@ -60,9 +61,9 @@ enum Feature: String, CaseIterable, Identifiable {
         case .capture: return L("Theo dõi ảnh chụp màn hình của macOS", "Watches for macOS screenshots")
         case .notes: return L("Đồng bộ ghi chú và nhắc họp sắp tới", "Syncs notes and reminds you of upcoming meetings")
         case .translate: return L("Hiện nút dịch khi bạn bôi đen chữ", "Shows a translate button when you select text")
-        case .timer: return L("Chạy hẹn giờ, Pomodoro và nhắc nghỉ mắt", "Runs timers, Pomodoro and eye-break reminders")
+        case .timer: return L("Chạy hẹn giờ, Pomodoro, nhắc nghỉ mắt và Giữ thức", "Runs timers, Pomodoro, eye breaks and keep-awake")
         case .windows: return L("Lắng nghe phím tắt và thao tác kéo cửa sổ", "Listens for window shortcuts and drags")
-        case .display: return L("Giữ phím độ sáng, lớp làm mờ, màn hình ảo; tắt thì chúng biến mất", "Keeps brightness keys, dimming and virtual displays; turning off removes them")
+        case .display: return L("Bắt phím độ sáng, chạy lớp làm mờ và màn hình ảo", "Catches brightness keys, runs dimming and virtual displays")
         case .system: return L("Không chạy ngầm, chỉ đo khi bạn mở mục này", "Nothing in the background, measures only while open")
         case .cleaner: return L("Theo dõi Thùng rác để tìm file thừa của app", "Watches the Trash for leftovers of removed apps")
         }

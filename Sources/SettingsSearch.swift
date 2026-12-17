@@ -7,6 +7,8 @@ import Foundation
 // MARK: - Các thẻ trong Cài đặt
 
 enum SettingsCard: String, CaseIterable, Hashable {
+    // Chức năng
+    case features, backgroundFeatures
     // Tai thỏ & Giao diện
     case appearance, openMode, besideNotch, notchScreens, sharing
     // Thanh Menu
@@ -25,6 +27,7 @@ enum SettingsCard: String, CaseIterable, Hashable {
     /// Trang chứa thẻ này.
     var page: SettingsSection {
         switch self {
+        case .features, .backgroundFeatures: return .features
         case .appearance, .openMode, .besideNotch, .notchScreens, .sharing: return .notch
         case .menuBarHider, .menuBarBattery, .menuBarStyle, .menuBarPreview, .menuBarPinned: return .menuBar
         case .alertBehavior, .alertCategories, .batteryAlerts, .powerSource, .alertRules: return .alerts
@@ -49,8 +52,28 @@ enum SettingsCard: String, CaseIterable, Hashable {
         allCases.filter { $0.page == page }
     }
 
+    /// Khối chức năng sở hữu thẻ: thường theo trang. Vài thẻ nằm ở trang khác khối của nó:
+    /// Giữ thức (trang Pin) và Pomodoro & Nghỉ mắt (trang Ghi chú) thuộc Tập trung, Cắt/Dán file thuộc Kệ file,
+    /// phím tắt cửa sổ thuộc Cửa sổ.
+    var feature: Feature? {
+        switch self {
+        case .keepAwake, .focus: return .timer
+        case .moveFiles: return .shelf
+        case .shortcutsWindows: return .windows
+        default: return page.feature
+        }
+    }
+
+    /// Khối của thẻ nếu khối đó đang tắt (kết quả tìm kiếm hiện nhãn "Đang tắt" + nút Bật), ngược lại nil.
+    func offFeature(enabled: Set<Feature>) -> Feature? {
+        guard let f = feature, !enabled.contains(f) else { return nil }
+        return f
+    }
+
     var titleVI: String {
         switch self {
+        case .features: return "Bật / tắt chức năng"
+        case .backgroundFeatures: return "Tính năng chạy nền"
         case .appearance: return "Giao diện & Hệ thống"
         case .openMode: return "Cách mở tai thỏ"
         case .besideNotch: return "Hiện ở hai bên tai thỏ"
@@ -93,6 +116,8 @@ enum SettingsCard: String, CaseIterable, Hashable {
 
     var titleEN: String {
         switch self {
+        case .features: return "Turn features on or off"
+        case .backgroundFeatures: return "Background features"
         case .appearance: return "Appearance & General"
         case .openMode: return "How to open the notch"
         case .besideNotch: return "Show beside the notch"
@@ -138,6 +163,8 @@ enum SettingsCard: String, CaseIterable, Hashable {
     /// Từ khoá thêm cho mục "cả thẻ" (cả hai thứ tiếng, có dấu hay không đều được).
     fileprivate var keywords: String {
         switch self {
+        case .features: return "tat chuc nang bat chuc nang features modules khoi tai tho gon nhe an muc tiet kiem pin battery"
+        case .backgroundFeatures: return "chay nen background handoff ghi am mat mang cuon muot thanh menu"
         case .appearance: return "giao dien ngon ngu language theme dark light khoi dong login startup"
         case .openMode: return "mo tai tho hover hotkey re chuot phim tat trigger open"
         case .besideNotch: return "compact hai ben nhac hen gio tai ve live activity"
@@ -300,6 +327,17 @@ enum SettingsSearch {
         for card in SettingsCard.allCases {
             list.append(SettingsSearchEntry(card: card, vi: card.titleVI, en: card.titleEN, keywords: card.keywords, isCard: true, boost: card.searchBoost, index: list.count))
         }
+
+        // Chức năng
+        add(.features, "Tắt chức năng không dùng", "Turn off features you don't use", "tat bat chuc nang disable modules an muc")
+        add(.features, "Bật lại chức năng đã tắt", "Turn a feature back on", "bat chuc nang enable modules hien muc")
+        add(.features, "Tiết kiệm pin: tắt bớt chức năng", "Save battery: turn off some features", "pin battery tiet kiem nang luong energy")
+        add(.features, "Chức năng hiện trên tai thỏ", "Features shown on the notch", "features modules muc tai tho nhac ke file bo nho tam chup quay ghi chu dich tap trung cua so man hinh he thong don dep")
+        add(.backgroundFeatures, "Handoff (iPhone / iPad)", "Handoff (iPhone / iPad)", "handoff continuity iphone ipad icloud chep copy")
+        add(.backgroundFeatures, "Chấm ghi âm bên tai thỏ", "Recording dot beside the notch", "ghi am mic micro song am recording")
+        add(.backgroundFeatures, "Báo mất mạng", "Internet lost alerts", "mat mang wifi offline network internet")
+        add(.backgroundFeatures, "Cuộn mượt cho chuột", "Smooth scrolling for the mouse", "cuon muot smooth scroll chuot mouse")
+        add(.backgroundFeatures, "Thu gọn Thanh Menu", "Collapse the menu bar", "thanh menu menu bar hider an icon gon")
 
         // Tai thỏ & Giao diện
         add(.appearance, "Giao diện sáng / tối", "Light or dark appearance", "dark mode light mode theme che do toi sang")

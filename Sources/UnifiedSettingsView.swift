@@ -5,7 +5,8 @@ import UniformTypeIdentifiers
 
 /// Các trang trong Cài đặt, xếp theo nhóm ở thanh bên (raw value cũ giữ nguyên; `tools` cũ nay là `shortcuts`).
 enum SettingsSection: String, CaseIterable, Identifiable {
-    // Chung
+    // Chung (`features` phải đứng đầu: trang bật / tắt từng khối chức năng)
+    case features
     case notch
     case menuBar
     case alerts
@@ -39,7 +40,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 
     var group: SettingsGroup {
         switch self {
-        case .notch, .menuBar, .alerts, .shortcuts, .permissions: return .general
+        case .features, .notch, .menuBar, .alerts, .shortcuts, .permissions: return .general
         case .clipboard, .capture, .planner, .translate, .music: return .tools
         case .battery, .devices, .mouse, .display, .cleaner: return .mac
         case .app: return .app
@@ -48,6 +49,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 
     var titleVI: String {
         switch self {
+        case .features: return "Chức năng"
         case .notch: return "Tai thỏ & Giao diện"
         case .menuBar: return "Thanh Menu"
         case .alerts: return "Thông báo & Cảnh báo"
@@ -69,6 +71,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 
     var titleEN: String {
         switch self {
+        case .features: return "Features"
         case .notch: return "Notch & Appearance"
         case .menuBar: return "Menu Bar"
         case .alerts: return "Notifications & Alerts"
@@ -92,6 +95,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
+        case .features: return "square.grid.2x2"
         case .notch: return "macbook"
         case .menuBar: return "menubar.rectangle"
         case .alerts: return "bell.badge.fill"
@@ -112,6 +116,21 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     }
 
     var tint: Color { .accentColor }
+
+    /// Khối chức năng sở hữu trang này: khối đang tắt thì đầu trang hiện dải "Chức năng này đang tắt" + nút Bật.
+    /// Trang không thuộc riêng khối nào (Pin, Chuột, Phím tắt…) trả về nil.
+    var feature: Feature? {
+        switch self {
+        case .clipboard: return .clipboard
+        case .capture: return .capture
+        case .planner: return .notes
+        case .translate: return .translate
+        case .music: return .media
+        case .display: return .display
+        case .cleaner: return .cleaner
+        default: return nil
+        }
+    }
 
     /// Trang có tuỳ chọn cần quyền Trợ năng thì hiện thẻ nhắc cấp quyền ở đầu trang.
     var showsAccessibilityBanner: Bool {
@@ -278,6 +297,9 @@ struct SettingsView: View {
                             searchResultsView(proxy)
                         } else {
                             sectionHeader.id(Self.pageTopID)
+                            if let f = router.section.feature, !features.isEnabled(f) {
+                                FeatureOffBanner(feature: f)
+                            }
                             if !perms.accessibilityTrusted && router.section.showsAccessibilityBanner {
                                 accessibilityBanner
                             }
@@ -560,38 +582,56 @@ struct SettingsView: View {
         }
     }
 
+    /// Một kết quả tìm kiếm. Thẻ thuộc khối đang tắt vẫn tìm thấy, kèm nhãn "Đang tắt" và nút Bật (spec §6.3).
     private func searchResultRow(_ entry: SettingsSearchEntry, selected: Bool) -> some View {
-        Button {
-            open(entry)
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: entry.page.symbol)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 26, height: 26)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.08)))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(entry.title)
-                        .font(.system(size: 13, weight: entry.isCard ? .semibold : .medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Text(entry.isCard || entry.card.titleVI == entry.page.titleVI ? entry.page.title : "\(entry.page.title) › \(entry.card.title)")
-                        .font(.system(size: 11))
+        let off = entry.card.offFeature(enabled: features.enabled)
+        return HStack(spacing: 8) {
+            Button {
+                open(entry)
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: entry.page.symbol)
+                        .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .frame(width: 26, height: 26)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.08)))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(entry.title)
+                            .font(.system(size: 13, weight: entry.isCard ? .semibold : .medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Text(entry.isCard || entry.card.titleVI == entry.page.titleVI ? entry.page.title : "\(entry.page.title) › \(entry.card.title)")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    if off != nil {
+                        FeatureOffTag()
+                    } else {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                    }
                 }
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.tertiary)
+                .padding(.leading, 8)
+                .padding(.trailing, off == nil ? 8 : 2)
+                .padding(.vertical, 6)
+                .contentShape(RoundedRectangle(cornerRadius: 9))
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(selected ? Color.accentColor.opacity(0.16) : Color.clear))
-            .contentShape(RoundedRectangle(cornerRadius: 9))
+            .buttonStyle(WindowRowButtonStyle(cornerRadius: 9))
+
+            if let off {
+                Button(L("Bật", "Turn on")) {
+                    withAnimation(HoverAnim.micro) { features.set(off, enabled: true) }
+                }
+                .buttonStyle(WindowChipStyle(selected: true, compact: true))
+                .help(L("Bật lại \(off.title)", "Turn \(off.title) back on"))
+                .padding(.trailing, 8)
+            }
         }
-        .buttonStyle(WindowRowButtonStyle(cornerRadius: 9))
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .fill(selected ? Color.accentColor.opacity(0.16) : Color.clear))
     }
 
     /// Mở thẻ: cuộn tới và làm nổi thẻ một lúc để người dùng thấy ngay.
@@ -629,6 +669,9 @@ struct SettingsView: View {
             Text(router.section.title)
                 .font(.system(size: 18, weight: .bold, design: .rounded))
             Spacer()
+            if router.section == .features {
+                FeatureCountBadge(on: features.enabledCount, total: Feature.allCases.count)
+            }
         }
         .padding(.bottom, 2)
     }
@@ -638,6 +681,7 @@ struct SettingsView: View {
     @ViewBuilder
     private var sectionContent: some View {
         switch router.section {
+        case .features: featuresSection
         case .notch: notchAndUISection
         case .menuBar: menuBarSection
         case .alerts: alertsSection
@@ -698,6 +742,45 @@ struct SettingsView: View {
                 .glassButton()
             }
         }
+    }
+
+    // MARK: 0. Chức năng
+
+    @ViewBuilder
+    private var featuresSection: some View {
+        Text(L("Tắt bớt những gì bạn không dùng: tai thỏ gọn hơn, Mac đỡ tốn pin.",
+               "Turn off what you don't use: a tidier notch and better battery life."))
+            .font(.system(size: 12.5))
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, -6)
+
+        FeatureToggleGrid()
+            .overlay { highlightOverlay(.features) }
+            .id(SettingsCard.features)
+
+        Text(L("TÍNH NĂNG CHẠY NỀN", "BACKGROUND FEATURES"))
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .tracking(0.4)
+            .padding(.top, 8)
+            .padding(.leading, 4)
+
+        BackgroundFeaturesCard()
+            .overlay { highlightOverlay(.backgroundFeatures) }
+            .id(SettingsCard.backgroundFeatures)
+    }
+
+    /// Bộ chọn "Rê chuột lên tai thỏ thì mở" chỉ liệt kê mục đang bật. Mục đã lưu mà khối đang tắt thì hiện là
+    /// "Mục dùng gần nhất" (đúng cách tai thỏ xử lý lúc mở), nhưng không ghi đè giá trị đã lưu: bật lại khối là về như cũ.
+    private var defaultTabChoice: Binding<String> {
+        Binding(
+            get: {
+                guard let t = Tab(rawValue: defaultTab), t != .media else { return "last" }
+                return features.isEnabled(tab: t) ? defaultTab : "last"
+            },
+            set: { defaultTab = $0 }
+        )
     }
 
     // MARK: 1. Tai thỏ & Giao diện
@@ -776,9 +859,9 @@ struct SettingsView: View {
             if openMode != OpenMode.hotkey.rawValue {
                 Divider()
                 settingControlRow(L("Rê chuột lên tai thỏ thì mở", "On hover, open")) {
-                    Picker("", selection: $defaultTab) {
+                    Picker("", selection: defaultTabChoice) {
                         Text(L("Mục dùng gần nhất", "Last used")).tag("last")
-                        ForEach(Tab.permanentTabs) { t in Text(t.title).tag(t.rawValue) }
+                        ForEach(Tab.permanentTabs.filter { features.isEnabled(tab: $0) }) { t in Text(t.title).tag(t.rawValue) }
                     }
                     .labelsHidden()
                     .frame(width: 185)
