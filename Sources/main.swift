@@ -6381,6 +6381,8 @@ final class Panel {
     private let minSize: NSSize?
     private let defaultSize: NSSize?
     private let autosaveName: String?
+    /// Cửa sổ cỡ cố định vẽ cả dưới dải tiêu đề trong suốt: không cộng vùng an toàn (~32 pt) vào cỡ cửa sổ.
+    private let ignoresTitlebarSafeArea: Bool
     private let content: () -> AnyView
 
     init(
@@ -6389,6 +6391,7 @@ final class Panel {
         minSize: NSSize? = nil,
         defaultSize: NSSize? = nil,
         autosaveName: String? = nil,
+        ignoresTitlebarSafeArea: Bool = false,
         _ content: @escaping () -> AnyView
     ) {
         self.title = title
@@ -6396,6 +6399,7 @@ final class Panel {
         self.minSize = minSize
         self.defaultSize = defaultSize
         self.autosaveName = autosaveName
+        self.ignoresTitlebarSafeArea = ignoresTitlebarSafeArea
         self.content = content
     }
 
@@ -6434,6 +6438,11 @@ final class Panel {
             let controller = NSHostingController(rootView: content())
             if !resizable {
                 controller.sizingOptions = .preferredContentSize
+            }
+            // `.fullSizeContentView` + `.preferredContentSize` cộng vùng an toàn của thanh tiêu đề vào cỡ cửa sổ
+            // (540 thành 572, lệch khỏi chỗ `center()` vừa canh). `.ignoresSafeArea()` trong SwiftUI không đổi được điều này.
+            if ignoresTitlebarSafeArea {
+                controller.safeAreaRegions = []
             }
             let w = NSWindow(contentViewController: controller)
             w.title = title
@@ -7518,11 +7527,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         defaultSize: NSSize(width: 720, height: 560),
         autosaveName: "SuperNotchTips"
     ) { AnyView(TipsView()) }
-    /// Màn chào 4 bước cỡ cố định 720 × 540: đặt sẵn cỡ để `center()` canh giữa đúng ngay lần mở đầu.
+    /// Màn chào 4 bước cỡ cố định 720 × 540 (kể cả dải tiêu đề): đặt sẵn cỡ để `center()` canh giữa đúng ngay lần mở đầu.
     lazy var welcomePanel = Panel(
         title: WelcomeFlow.windowTitle,
         resizable: false,
-        defaultSize: NSSize(width: WelcomeView.size.width, height: WelcomeView.size.height)
+        defaultSize: NSSize(width: WelcomeView.size.width, height: WelcomeView.size.height),
+        ignoresTitlebarSafeArea: true
     ) { AnyView(WelcomeView()) }
     lazy var bugPanel = Panel(
         title: L("Super Notch · Báo lỗi", "Super Notch · Bug Report"),

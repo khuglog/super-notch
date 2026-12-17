@@ -198,6 +198,8 @@ struct WelcomeView: View {
     var liveMonitoring = true
     var animates = true
 
+    /// Cỡ trọn cửa sổ, kể cả dải tiêu đề trong suốt: Panel bỏ vùng an toàn của thanh tiêu đề (`ignoresTitlebarSafeArea`)
+    /// nên cửa sổ đúng 720 × 540. Nút đèn giao thông (y < 28) nằm trên thanh tiến trình (y 40–60) nên không đè nhau.
     static let size = CGSize(width: 720, height: 540)
 
     init(liveMonitoring: Bool = true, animates: Bool = true, illustrationOpen: Bool = false) {
@@ -391,7 +393,8 @@ struct WelcomeView: View {
                 .scaleEffect(0.8)
                 .frame(width: 234, height: 124)
                 .task {
-                    guard animates else { return }
+                    // Giảm chuyển động thì để hình đứng yên (chữ bên cạnh đã nói cách mở).
+                    guard motion else { return }
                     // Con trỏ lên tai thỏ, bảng thả xuống, rồi thu lại: lặp để người xem hiểu cách mở.
                     while !Task.isCancelled {
                         try? await Task.sleep(nanoseconds: 1_400_000_000)
@@ -664,19 +667,27 @@ struct WelcomeView: View {
             .frame(maxWidth: 600)
             .padding(.top, 18)
             VStack(alignment: .leading, spacing: 10) {
-                tipRow(symbol: "cursorarrow.rays") {
-                    Text(L("Rê chuột lên tai thỏ để mở", "Move your pointer to the notch to open it"))
+                if Prefs.openMode != .hotkey {
+                    tipRow(symbol: "cursorarrow.rays") {
+                        Text(L("Rê chuột lên tai thỏ để mở", "Move your pointer to the notch to open it"))
+                    }
                 }
                 if features.isEnabled(.shelf) {
                     tipRow(symbol: "tray.and.arrow.down") {
                         Text(L("Kéo file vào tai thỏ để cất lên Kệ", "Drag files onto the notch to keep them on the Shelf"))
                     }
                 }
-                if !Self.openShortcuts().isEmpty {
+                let combos = Self.openShortcuts()
+                if let first = combos.first {
+                    // Phím thật của người dùng (có thể đã đổi trong Cài đặt), giống bước 1.
                     tipRow(symbol: "keyboard") {
                         HStack(spacing: 5) {
-                            KeyCap(text: "⌃⇧")
-                            Text(L("+ số để mở thẳng một mục", "+ a number jumps straight to a section"))
+                            KeyCap(text: first)
+                            if let last = combos.last, last != first {
+                                Text("–")
+                                KeyCap(text: last)
+                            }
+                            Text(L("để mở thẳng một mục", "to jump straight to a section"))
                         }
                     }
                 }
