@@ -98,6 +98,9 @@ final class ScreenMeasureOverlay {
     static let shared = ScreenMeasureOverlay()
 
     private var isActive = false
+    /// Mỗi lần mở / đóng tăng số này; tác vụ chụp màn hình chỉ được mở thước đo nếu số của nó vẫn là số mới nhất
+    /// (đóng rồi mở lại nhanh khi lần trước còn đang tải thì tác vụ cũ bỏ đi, không mở thêm panel / monitor).
+    private var loadGeneration = 0
     private var panels: [MeasureOverlayPanel] = []
     private var canvases: [MeasureCanvasView] = []
     private var monitors: [Any] = []
@@ -114,6 +117,8 @@ final class ScreenMeasureOverlay {
             return
         }
         isActive = true
+        loadGeneration &+= 1
+        let generation = loadGeneration
         AppDelegate.shared?.controller.collapse(restoreFocus: false)
 
         Task { @MainActor [weak self] in
@@ -154,6 +159,8 @@ final class ScreenMeasureOverlay {
                     }
                 }
 
+                // Lần tải cũ (đã đóng rồi mở lại): bỏ, để lần mới tự mở; không đụng isActive của lần mới.
+                guard generation == self.loadGeneration else { return }
                 // Đã đóng, hoặc khối Chụp & Quay vừa tắt trong lúc chụp màn hình: không mở thước đo.
                 guard !buffers.isEmpty, self.isActive, FeatureCenter.shared.isEnabled(.capture) else {
                     self.isActive = false
@@ -162,6 +169,7 @@ final class ScreenMeasureOverlay {
                 PermissionCenter.shared.markScreenRecordingGranted()
                 self.present(buffers: buffers)
             } catch {
+                guard generation == self.loadGeneration else { return }
                 self.isActive = false
                 AppDelegate.shared?.model.showTransient(
                     .message(
@@ -189,6 +197,7 @@ final class ScreenMeasureOverlay {
         panels.removeAll()
         canvases.removeAll()
         isActive = false
+        loadGeneration &+= 1
     }
 
     private func present(buffers: [MeasureScreenBuffer]) {

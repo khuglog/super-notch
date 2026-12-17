@@ -814,6 +814,12 @@ final class ScreenRecorderEngine: ObservableObject {
             try? await Task.sleep(nanoseconds: 120_000_000)
             do {
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                // Khối Chụp & Quay tắt trong lúc chờ / lấy danh sách màn hình (.preparing): dừng ở đây,
+                // không tạo writer, không dựng luồng rồi lại huỷ.
+                guard FeatureCenter.shared.isEnabled(.capture) else {
+                    self.abortPipeline()
+                    return
+                }
                 let myPID = ProcessInfo.processInfo.processIdentifier
                 let myBundle = Bundle.main.bundleIdentifier
                 let selfApps = content.applications.filter {

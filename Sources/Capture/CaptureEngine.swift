@@ -122,6 +122,8 @@ final class CaptureEngine: ObservableObject {
                         showsCursor: CaptureSettings.shared.includeCursor
                     )
                     self.isCapturing = false
+                    // Khối Chụp & Quay vừa tắt trong lúc chụp: bỏ ảnh, không mở trình sửa hay lưu file.
+                    guard FeatureCenter.shared.isEnabled(.capture) else { return }
                     self.handleCapturedCGImage(cg, scale: scale, mode: mode)
                     return
                 }
@@ -230,6 +232,8 @@ final class CaptureEngine: ObservableObject {
                                     showsCursor: CaptureSettings.shared.includeCursor
                                 )
                                 self.isCapturing = false
+                                // Khối Chụp & Quay vừa tắt trong lúc chờ / chụp cửa sổ: bỏ ảnh.
+                                guard FeatureCenter.shared.isEnabled(.capture) else { return }
                                 self.handleCapturedCGImage(cg, scale: pxScale, mode: mode, actionOverride: actionOverride)
                             } catch {
                                 self.isCapturing = false
