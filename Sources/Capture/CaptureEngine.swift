@@ -159,6 +159,11 @@ final class CaptureEngine: ObservableObject {
                     }
                 }()
 
+                // Khối Chụp & Quay vừa tắt trong lúc chụp sẵn ảnh màn hình: không mở khung chọn vùng.
+                guard FeatureCenter.shared.isEnabled(.capture) else {
+                    self.isCapturing = false
+                    return
+                }
                 CaptureSelectionOverlay.present(
                     initialWindowMode: mode == .window,
                     initialActionMode: initialOverlayAction,
@@ -307,15 +312,15 @@ final class CaptureEngine: ObservableObject {
         let nsImg = NSImage(cgImage: cg, size: sizePt)
         let pxSize = CGSize(width: cg.width, height: cg.height)
         let settings = CaptureSettings.shared
-        // Kệ file tắt thì bỏ qua "tự đưa lên Kệ" (không lấp đầy một Kệ đang ẩn).
-        let toShelf = settings.autoAddToShelf && FeatureCenter.shared.isEnabled(.shelf)
+        // "Tự lưu" luôn ghi file khi bật; chỉ bước "thêm vào Kệ" cần khối Kệ file (không lấp đầy một Kệ đang ẩn).
+        let autoSave = settings.autoAddToShelf
 
-        let pngData: Data? = (settings.autoCopyToClipboard || (toShelf && settings.imageFormat == .png))
+        let pngData: Data? = (settings.autoCopyToClipboard || (autoSave && settings.imageFormat == .png))
             ? Self.encodeCGImage(cg, format: .png, scale: scale)
             : nil
 
         var savedURL: URL?
-        if toShelf {
+        if autoSave {
             savedURL = saveCGImageToDisk(
                 cg,
                 scale: scale,
@@ -323,7 +328,7 @@ final class CaptureEngine: ObservableObject {
                 customURL: nil,
                 preEncodedData: settings.imageFormat == .png ? pngData : nil
             )
-            if let savedURL {
+            if let savedURL, FeatureCenter.shared.isEnabled(.shelf) {
                 AppDelegate.shared?.model.addToShelf([savedURL])
             }
         }
@@ -387,10 +392,11 @@ final class CaptureEngine: ObservableObject {
         let pxSize = CGSize(width: cg.width, height: cg.height)
         let settings = CaptureSettings.shared
 
+        // Tự lưu không phụ thuộc Kệ file; chỉ bước thêm vào Kệ cần khối Kệ file bật.
         var savedURL: URL?
-        if settings.autoAddToShelf && FeatureCenter.shared.isEnabled(.shelf) {
+        if settings.autoAddToShelf {
             savedURL = saveCGImageToDisk(cg, scale: scale, format: settings.imageFormat, customURL: nil)
-            if let savedURL {
+            if let savedURL, FeatureCenter.shared.isEnabled(.shelf) {
                 AppDelegate.shared?.model.addToShelf([savedURL])
             }
         }

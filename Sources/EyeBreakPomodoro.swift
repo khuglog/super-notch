@@ -279,12 +279,14 @@ final class PomodoroEngine: ObservableObject {
         twoMinWarnSent = false
     }
 
+    /// Dừng hẳn và về pha làm việc ban đầu, để bật lại khối Tập trung là bắt đầu sạch.
     func stop() {
         invalidateTimers()
         removeWakeObserver()
         isRunning = false
         startedAt = nil
         accumulated = 0
+        phase = .work
         twoMinWarnSent = false
     }
 
@@ -665,6 +667,8 @@ final class EyeBreakEngine: ObservableObject {
     // MARK: Actions
 
     func startBreakNow() {
+        // Khối Tập trung tắt: không lối vào nào (thông báo, menu, phím) được mở lượt nghỉ mắt.
+        guard FeatureCenter.shared.isEnabled(.timer) else { return }
         stopBreakTimer()
         closeOverlays()
 

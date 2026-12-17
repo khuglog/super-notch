@@ -512,6 +512,11 @@ final class ScreenRecorderEngine: ObservableObject {
             }
             do {
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                // Khối Chụp & Quay vừa tắt trong lúc hỏi danh sách cửa sổ: không mở khung chọn vùng.
+                guard !Task.isCancelled, FeatureCenter.shared.isEnabled(.capture) else {
+                    if self.state == .preparing { self.state = .idle }
+                    return
+                }
                 let myPID = ProcessInfo.processInfo.processIdentifier
                 let myBundle = Bundle.main.bundleIdentifier
                 let primaryH = CaptureCoords.primaryDisplayHeight
@@ -654,13 +659,19 @@ final class ScreenRecorderEngine: ObservableObject {
         }
     }
 
-    /// Khối Chụp & Quay tắt: đang quay thì dừng và lưu y như bấm nút Dừng (cùng `stopRecording()`); đang đếm ngược thì huỷ.
-    /// Đang chuẩn bị (chọn vùng / dựng luồng) thì `startCapturePipeline` tự bỏ hoặc dừng ngay khi luồng vừa chạy.
+    /// Khối Chụp & Quay tắt: đang quay thì dừng và lưu y như bấm nút Dừng (cùng `stopRecording()`).
+    /// Chưa quay thật (đếm ngược / chuẩn bị) thì huỷ sạch: không file, không trình sửa, không thông báo.
+    /// Khung chọn vùng đang mở do `FeatureLifecycle` đóng (kết quả `.cancelled` đưa về `.idle`); việc dựng luồng
+    /// đang dở thì `startCapturePipeline` tự huỷ khi thấy khối đã tắt.
     func stopForFeatureOff() {
         switch state {
         case .recording, .paused: stopRecording()
         case .countdown: cancelCountdown()
-        case .idle, .preparing, .finalizing: break
+        case .preparing:
+            // Đang chờ trước khi chọn vùng / bắt đầu toàn màn hình: huỷ ngay (nhánh huỷ của `prepTask` đưa về `.idle`).
+            prepTask?.cancel()
+            prepTask = nil
+        case .idle, .finalizing: break
         }
     }
 
@@ -908,6 +919,15 @@ final class ScreenRecorderEngine: ObservableObject {
                     }
 
                     try await stream.startCapture()
+                    // Khối Chụp & Quay tắt đúng lúc đang dựng luồng (chưa quay thật): huỷ sạch, không lưu file,
+                    // không mở trình sửa, không hiện thông báo.
+                    guard FeatureCenter.shared.isEnabled(.capture) else {
+                        try? await stream.stopCapture()
+                        coord.cancelAndCleanup()
+                        try? FileManager.default.removeItem(at: writerURL)
+                        self.abortPipeline()
+                        return
+                    }
                     coord.startMicIfNeeded()
                     PermissionCenter.shared.markScreenRecordingGranted()
 
@@ -932,8 +952,6 @@ final class ScreenRecorderEngine: ObservableObject {
                     self.activeSegmentStart = Date()
                     self.state = .recording
                     self.startElapsedTimer()
-                    // Khối Chụp & Quay tắt đúng lúc đang dựng luồng: dừng và lưu như bấm Dừng.
-                    if !FeatureCenter.shared.isEnabled(.capture) { self.stopRecording() }
                 } catch {
                     createdCoord?.cancelAndCleanup()
                     try? FileManager.default.removeItem(at: writerURL)

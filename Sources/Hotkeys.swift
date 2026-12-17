@@ -309,8 +309,8 @@ enum HotkeyCenter {
     /// Theo dõi bật / tắt khối chức năng để đăng ký lại phím. Chỉ đăng ký một lần, trong `install()`.
     private static var featureSub: AnyCancellable?
 
-    /// Các phím đã được đăng ký ở lần `registerAll()` gần nhất (kể cả phím bị app khác giữ, vì đã được thử).
-    static var registered: Set<HotAction> { Set(refs.keys).union(failed) }
+    /// Các phím đã thử đăng ký ở lần `registerAll()` gần nhất (đăng ký được, hoặc bị app khác giữ).
+    static var attempted: Set<HotAction> { Set(refs.keys).union(failed) }
 
     private static func key(_ a: HotAction) -> String { "hotkey.\(a.rawValue)" }
 

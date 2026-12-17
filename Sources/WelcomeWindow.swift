@@ -68,7 +68,8 @@ final class WelcomeModel: ObservableObject {
     /// Hướng chuyển bước, để bước mới trượt vào từ đúng phía.
     @Published private(set) var forward = true
 
-    private let center: FeatureCenter
+    /// Nguồn trạng thái thật (`.shared` trong app, bản riêng khi kiểm thử). Bước 4 đọc từ đây.
+    let center: FeatureCenter
     private var monitoring = false
 
     init(center: FeatureCenter) {
@@ -100,10 +101,13 @@ final class WelcomeModel: ObservableObject {
     }
 
     /// enabled' = (hiện tại − khối người dùng tắt) ∪ khối người dùng bật; `apply` chuẩn hoá kết quả.
+    /// Sau khi ghi, bản nháp và mốc theo đúng trạng thái thật (có thể khác bản nháp nếu Cài đặt vừa đổi khối khác),
+    /// để bước 3 và 4 hiện đúng những gì đang bật.
     func commitDraft() {
         let turnedOff = baseline.subtracting(draft)
         let turnedOn = draft.subtracting(baseline)
         center.apply(center.enabled.subtracting(turnedOff).union(turnedOn))
+        draft = center.enabled
         baseline = draft
     }
 
@@ -197,6 +201,7 @@ struct WelcomePermission: Identifiable {
 struct WelcomeView: View {
     @ObservedObject private var flow = WelcomeModel.shared
     @ObservedObject private var perms = PermissionCenter.shared
+    /// Chỉ để vẽ lại khi khối đổi (bước 4 đọc `flow.center`, trong app chính là `FeatureCenter.shared`).
     @ObservedObject private var features = FeatureCenter.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var illustrationOpen: Bool
@@ -474,9 +479,9 @@ struct WelcomeView: View {
 
     @MainActor
     static func openShortcuts() -> [String] {
+        // `HotkeyCenter.isEnabled` đã bỏ phím của khối đang tắt.
         Tab.permanentTabs.compactMap { tab in
-            guard FeatureCenter.shared.isEnabled(tab: tab),
-                  let action = HotAction(rawValue: tab.rawValue), HotkeyCenter.isEnabled(action) else { return nil }
+            guard let action = HotAction(rawValue: tab.rawValue), HotkeyCenter.isEnabled(action) else { return nil }
             return HotkeyCenter.combo(action)?.display
         }
     }
@@ -659,7 +664,8 @@ struct WelcomeView: View {
     // MARK: Bước 4: sẵn sàng
 
     private var stepReady: some View {
-        let on = Feature.allCases.filter { features.isEnabled($0) }
+        let center = flow.center
+        let on = Feature.allCases.filter { center.isEnabled($0) }
         return VStack(spacing: 0) {
             WelcomeReadyCheck(animates: motion)
             Text(L("Mọi thứ đã sẵn sàng", "You're all set"))
@@ -683,7 +689,7 @@ struct WelcomeView: View {
                         Text(L("Rê chuột lên tai thỏ để mở", "Move your pointer to the notch to open it"))
                     }
                 }
-                if features.isEnabled(.shelf) {
+                if center.isEnabled(.shelf) {
                     tipRow(symbol: "tray.and.arrow.down") {
                         Text(L("Kéo file vào tai thỏ để cất lên Kệ", "Drag files onto the notch to keep them on the Shelf"))
                     }

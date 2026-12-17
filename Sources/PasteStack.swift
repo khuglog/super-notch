@@ -33,7 +33,26 @@ final class PasteStack {
     func setup(model: NotchModel) {
         self.model = model
         refresh()
-        // Người dùng bật quyền Trợ năng lúc app đang chạy: macOS phát thông báo này, gắn lại tap.
+    }
+
+    /// Đang nghe thông báo đổi quyền Trợ năng. Khối Bộ nhớ tạm tắt thì false.
+    var isObservingTrust: Bool { trustObserver != nil }
+
+    /// Gắn / gỡ phần nghe ⌃ hai lần theo Cài đặt, quyền Trợ năng và khối Bộ nhớ tạm (tắt thì không nghe).
+    /// Observer quyền Trợ năng cũng theo khối: tắt thì gỡ, bật lại thì gắn lại (như `FileCutMove`).
+    func refresh() {
+        let on = FeatureCenter.shared.isEnabled(.clipboard)
+        if on && model != nil { installTrustObserver() } else { removeTrustObserver() }
+        if Prefs.stackDoubleControl && Access.trusted && on {
+            installListen()
+        } else {
+            removeListen()
+        }
+    }
+
+    /// Người dùng bật quyền Trợ năng lúc app đang chạy: macOS phát thông báo này, gắn lại tap.
+    private func installTrustObserver() {
+        guard trustObserver == nil else { return }
         trustObserver = DistributedNotificationCenter.default().addObserver(
             forName: NSNotification.Name("com.apple.accessibility.api"), object: nil, queue: .main) { _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -42,13 +61,9 @@ final class PasteStack {
         }
     }
 
-    /// Gắn / gỡ phần nghe ⌃ hai lần theo Cài đặt, quyền Trợ năng và khối Bộ nhớ tạm (tắt thì không nghe).
-    func refresh() {
-        if Prefs.stackDoubleControl && Access.trusted && FeatureCenter.shared.isEnabled(.clipboard) {
-            installListen()
-        } else {
-            removeListen()
-        }
+    private func removeTrustObserver() {
+        if let o = trustObserver { DistributedNotificationCenter.default().removeObserver(o) }
+        trustObserver = nil
     }
 
     // MARK: Bật / tắt

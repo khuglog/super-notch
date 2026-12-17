@@ -657,8 +657,9 @@ final class ClipboardWatcher {
     private var cancellables: Set<AnyCancellable> = []
     /// Khối Bộ nhớ tạm bật: ghi lịch sử. Tắt thì chỉ còn đặt nội dung lên bộ nhớ tạm hệ thống cho các khối khác.
     private(set) var historyEnabled: Bool
-    /// Có ai cần hỏi bộ nhớ tạm không (lịch sử, ảnh chụp hệ thống cho Chụp & Quay, chép qua Handoff). nil = chưa tính.
-    private var pollingWanted: Bool?
+    /// Có ai cần hỏi bộ nhớ tạm không (lịch sử, ảnh chụp hệ thống cho Chụp & Quay, chép qua Handoff).
+    /// Tính lần đầu trong `init`, tính lại ở `updatePolling()`.
+    private var pollingWanted = false
     private var awake = true
     private var plugged = false
     /// Đang hỏi bộ nhớ tạm theo nhịp.
@@ -733,7 +734,7 @@ final class ClipboardWatcher {
         self.plugged = plugged
         timer?.invalidate()
         timer = nil
-        guard awake, pollingWanted == true else { return }
+        guard awake, pollingWanted else { return }
         poll()
         let interval: TimeInterval = plugged ? 0.6 : 1.0
         let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
@@ -1295,6 +1296,8 @@ struct ClipboardHeaderAccessory: View {
 
 struct ClipboardView: View {
     @ObservedObject var m: NotchModel
+    /// Như `LibraryView`: khối Dịch / Kệ file đổi thì dựng lại các `ClipCard` (chúng chép cờ khối lúc khởi tạo).
+    @ObservedObject private var features = FeatureCenter.shared
     // Giữ khung chọn mà không theo dõi nó: kéo khung chỉ vẽ lại phần khung, không vẽ lại cả hàng thẻ.
     @State private var marquee = ClipMarqueeState()
 

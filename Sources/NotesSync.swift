@@ -1119,12 +1119,17 @@ final class NotesSyncManager: ObservableObject {
         }
     }
 
-    func stop() {
+    /// - Parameter flushPendingDelete: true khi tắt khối Ghi chú & Lịch: ghi chú đang chờ Hoàn tác được xoá thật ngay
+    ///   (tôn trọng thao tác xoá của người dùng). Thoát app (mặc định false): ghi chú vừa xoá được giữ nguyên
+    ///   (không xoá trong Apple Notes) vì việc xoá chạy nền không kịp xong trước khi app thoát.
+    func stop(flushPendingDelete: Bool = false) {
         isRunning = false
         debounceWork?.cancel()
         debounceWork = nil
         pendingFollowUpSync = false
-        // Thoát app trong lúc chờ Hoàn tác: ghi chú vừa xoá được giữ nguyên (không xoá trong Apple Notes).
+        if flushPendingDelete, let p = pendingDeletion {
+            commitDeletion(p)
+        }
         deletionTimer?.cancel()
         deletionTimer = nil
         pollTimer?.invalidate()

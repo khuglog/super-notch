@@ -198,10 +198,14 @@ enum ColorPick {
         AppDelegate.shared?.controller.collapse()
         // Chờ tai thỏ thu lại cho khỏi che mép trên màn hình.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            // Khối Chụp & Quay vừa tắt trong lúc chờ: không mở ống hút màu.
+            guard FeatureCenter.shared.isEnabled(.capture) else { return }
             NSColorSampler().show { color in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
-                        guard let c = color?.usingColorSpace(.sRGB) else { return }
+                        // `NSColorSampler` không có cách đóng từ code: khối tắt giữa chừng thì bỏ màu đã chọn.
+                        guard FeatureCenter.shared.isEnabled(.capture),
+                              let c = color?.usingColorSpace(.sRGB) else { return }
                         let hex = ClipParse.hex(c)
                         m.lastColor = hex
                         ClipboardWatcher.shared?.copyText(hex, source: L("Super Notch · Lấy mã màu", "Super Notch · Color Picker"))

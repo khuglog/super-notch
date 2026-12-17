@@ -60,7 +60,7 @@ enum FeatureLifecycle {
         case .timer: on ? startFocus() : stopFocus()
         case .windows: on ? startWindows() : stopWindows()
         case .display: on ? DisplayManager.shared.start() : DisplayManager.shared.tearDown()
-        case .cleaner: AppTrashLeftoverWatcher.shared.refresh()
+        case .cleaner: on ? startCleaner() : stopCleaner()
         case .system:
             // Hệ thống không có việc ngầm: đồng hồ CPU / RAM / mạng (`SystemMonitor`) chỉ chạy khi đang mở mục,
             // mục ẩn đi thì `onDisappear` đã dừng nó. Pin / Bluetooth là lõi, không thuộc khối này.
@@ -125,13 +125,17 @@ enum FeatureLifecycle {
         SystemScreenshotWatcher.shared.start()
     }
 
-    /// Thôi theo dõi ảnh chụp hệ thống. Đang quay thì dừng và lưu như bấm Dừng; đang đếm ngược (quay / chụp) thì huỷ;
-    /// huỷ phiên chụp cuộn dở; đóng khung Webcam nổi (camera) nếu đang mở.
+    /// Thôi theo dõi ảnh chụp hệ thống. Đang quay thì dừng và lưu như bấm Dừng; chưa quay thật (đếm ngược / chuẩn bị) thì huỷ
+    /// sạch; đếm ngược chụp thì huỷ; đóng mọi lớp phủ đang mở qua nhánh huỷ sẵn có (khung chọn vùng / cửa sổ cho chụp,
+    /// OCR và quay, chụp cuộn, thước đo); đóng khung Webcam nổi (camera) nếu đang mở.
+    /// Ống hút màu (`NSColorSampler`) không đóng được từ code: `ColorPick` bỏ qua màu chọn được khi khối đã tắt.
     private static func stopCapture() {
         SystemScreenshotWatcher.shared.stop()
         ScreenRecorderEngine.shared.stopForFeatureOff()
         if CaptureEngine.shared.countdownRemaining > 0 { CaptureEngine.shared.cancelCountdown() }
+        CaptureSelectionOverlay.cancelActive()
         ScrollingCaptureController.shared.cancel()
+        ScreenMeasureOverlay.shared.close()
         WebcamOverlayController.shared.hide()
     }
 
@@ -143,8 +147,9 @@ enum FeatureLifecycle {
     }
 
     /// Gỡ observer + hẹn giờ hỏi Apple Notes, gỡ observer lịch + hẹn giờ báo họp. Ghi chú, lịch, cài đặt giữ nguyên.
+    /// Ghi chú đang chờ Hoàn tác (6 giây) được xoá thật ngay, đúng như người dùng đã chọn xoá.
     private static func stopNotes() {
-        NotesSyncManager.shared.stop()
+        NotesSyncManager.shared.stop(flushPendingDelete: true)
         CalendarReminderStore.shared.stop()
     }
 
@@ -187,6 +192,18 @@ enum FeatureLifecycle {
     /// Đóng khay thả đang mở. Từ giờ mỗi lần bấm chuột không hỏi danh sách cửa sổ (`isEnabled` = false).
     private static func stopWindows() {
         WindowDragSnapController.shared.cancel()
+    }
+
+    // MARK: Dọn dẹp
+
+    /// Chỉ theo dõi Thùng rác khi tuỳ chọn `cleaner.watchAppTrashLeftovers` cũng bật (`refresh()` đọc cả hai).
+    private static func startCleaner() {
+        AppTrashLeftoverWatcher.shared.refresh()
+    }
+
+    /// Thôi theo dõi Thùng rác. Tuỳ chọn và dữ liệu của Dọn dẹp giữ nguyên.
+    private static func stopCleaner() {
+        AppTrashLeftoverWatcher.shared.stop()
     }
 
     // MARK: Tuỳ chọn chạy nền (Handoff, Chấm ghi âm, Tệp thừa khi xoá ứng dụng)

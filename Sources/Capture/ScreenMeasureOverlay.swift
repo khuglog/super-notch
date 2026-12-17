@@ -154,7 +154,8 @@ final class ScreenMeasureOverlay {
                     }
                 }
 
-                guard !buffers.isEmpty else {
+                // Đã đóng, hoặc khối Chụp & Quay vừa tắt trong lúc chụp màn hình: không mở thước đo.
+                guard !buffers.isEmpty, self.isActive, FeatureCenter.shared.isEnabled(.capture) else {
                     self.isActive = false
                     return
                 }

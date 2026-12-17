@@ -467,9 +467,6 @@ struct NotchHeader: View {
 
     // MARK: Menu ⋯
 
-    /// Các khối có thẻ trong Bảng lớn (trùng raw value với `LibraryTab`).
-    private static let libraryFeatures: Set<Feature> = [.clipboard, .shelf, .notes, .translate]
-
     /// Nhãn mục menu dẫn tới một khối: khối đang tắt thì thêm "· Đang tắt".
     private static func blockLabel(_ vi: String, _ en: String, on: Bool) -> String {
         on ? L(vi, en) : L("\(vi) · Đang tắt", "\(en) · Off")
@@ -479,12 +476,11 @@ struct NotchHeader: View {
     /// Không còn thẻ nào bật thì bật khối của thẻ đang chọn rồi mở.
     private static func openLibrary(preferred: LibraryTab) {
         let center = FeatureCenter.shared
-        let on: (LibraryTab) -> Bool = { t in Feature(rawValue: t.rawValue).map { center.isEnabled($0) } ?? false }
-        if !LibraryTab.allCases.contains(where: on), let f = Feature(rawValue: preferred.rawValue) {
+        if LibraryTab.available(enabled: center.enabled).isEmpty {
             // Bật khối kèm hoạt ảnh `micro` như mọi nút "Bật" (DESIGN §4.6).
-            withAnimation(HoverAnim.micro) { center.set(f, enabled: true) }
+            withAnimation(HoverAnim.micro) { center.set(preferred.feature, enabled: true) }
         }
-        let tab = on(preferred) ? preferred : (LibraryTab.allCases.first(where: on) ?? preferred)
+        let tab = LibraryTab.resolve(preferred, enabled: center.enabled) ?? preferred
         AppDelegate.shared?.showLibrary(tab)
     }
 
@@ -518,7 +514,7 @@ struct NotchHeader: View {
             Divider()
         }
         // Lối vào khối đang tắt vẫn hiện, kèm "· Đang tắt": bấm vào thì bật khối đó rồi mở (spec §6.3).
-        let libraryOn = !features.enabled.isDisjoint(with: Self.libraryFeatures)
+        let libraryOn = !LibraryTab.available(enabled: features.enabled).isEmpty
         Button(Self.blockLabel("Mở Bảng lớn…", "Open Big Board…", on: libraryOn)) {
             Self.openLibrary(preferred: m.libraryTab)
         }

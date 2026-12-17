@@ -395,7 +395,8 @@ final class DisplayManager: ObservableObject {
         guard !started, FeatureCenter.shared.isEnabled(.display) else { return }
         started = true
         // Giới hạn làm mờ có thể đã bị hạ lúc khối tắt (`clampExtraDimToLimit` bỏ qua khi chưa chạy): ép lại ngay khi bật.
-        clampExtraDimToLimit()
+        // Chỉ ép giá trị, không đồng bộ: `refreshDisplays` bên dưới dựng lớp phủ và danh sách màn hình một lần.
+        clampExtraDimValues()
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
             object: nil,
@@ -448,16 +449,22 @@ final class DisplayManager: ObservableObject {
 
     func clampExtraDimToLimit() {
         guard started else { return }
+        if clampExtraDimValues() {
+            syncAllOverlays()
+            rebuildDisplayModelsOnly()
+        }
+    }
+
+    /// Hạ các mức làm mờ vượt giới hạn, không đồng bộ lớp phủ. Trả về true nếu có giá trị đổi.
+    @discardableResult
+    private func clampExtraDimValues() -> Bool {
         let cap = DisplaySettings.shared.maxExtraDim
         var changed = false
         for (did, val) in extraDimByDisplay where val > cap {
             extraDimByDisplay[did] = cap
             changed = true
         }
-        if changed {
-            syncAllOverlays()
-            rebuildDisplayModelsOnly()
-        }
+        return changed
     }
 
     func updateBrightnessKeySync() {

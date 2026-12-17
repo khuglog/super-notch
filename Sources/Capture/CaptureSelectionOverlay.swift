@@ -58,6 +58,13 @@ final class CaptureSelectionOverlay {
         overlay.show()
     }
 
+    /// Đóng khung chọn vùng / cửa sổ đang mở (nếu có) qua đúng nhánh huỷ như bấm Esc: completion nhận `.cancelled`.
+    static func cancelActive() {
+        active?.finish(.cancelled)
+    }
+
+    static var isPresented: Bool { active != nil }
+
     private init(
         initialWindowMode: Bool,
         purpose: SelectionOverlayPurpose,
