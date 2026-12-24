@@ -305,11 +305,6 @@ final class CleanerManager: ObservableObject {
                     .message(symbol: "shippingbox.fill", title: L("Đã gỡ ứng dụng", "App Uninstalled"), detail: msg),
                     seconds: 3.5
                 )
-            } else if result.leftoversTrashed > 0 {
-                let msg = L("Đã xoá \(result.leftoversTrashed) file thừa; hãy kéo \(app.name).app vào Thùng rác trong Finder",
-                            "Trashed \(result.leftoversTrashed) leftover(s); drag \(app.name).app to Trash in Finder")
-                flashStatus(msg, duration: 5.0)
-                NSWorkspace.shared.activateFileViewerSelecting([appURL])
             } else {
                 flashStatus(L("macOS yêu cầu kéo \(app.name) vào Thùng rác trong Finder",
                               "macOS requires dragging \(app.name) to Trash in Finder"), duration: 4.5)
@@ -1165,6 +1160,12 @@ final class CleanerManager: ObservableObject {
             if (try? fm.trashItem(at: item.url, resultingItemURL: nil)) != nil {
                 count += 1
                 freed += item.bytes
+                // cfprefsd còn giữ domain trong bộ nhớ: xoá luôn để app không ghi lại cài đặt cũ (bỏ qua lỗi "không tồn tại").
+                if item.kind == .preferences, item.url.pathExtension == "plist",
+                   item.url.deletingLastPathComponent().lastPathComponent == "Preferences" {
+                    _ = runTool(executablePath: "/usr/bin/defaults",
+                                args: ["delete", item.url.deletingPathExtension().lastPathComponent])
+                }
             }
         }
         return (count, freed)
@@ -1175,17 +1176,14 @@ final class CleanerManager: ObservableObject {
         appBytes: Int64,
         leftovers: [AppLeftoverItem]
     ) -> (appTrashed: Bool, leftoversTrashed: Int, freedBytes: Int64) {
-        let fm = FileManager.default
         let appSize = appBytes > 0 ? appBytes : directorySize(at: appURL)
-        let trashed = trashLeftovers(leftovers)
-        var freed = trashed.freedBytes
-
-        var appTrashed = false
-        if !isProtectedPath(appURL), (try? fm.trashItem(at: appURL, resultingItemURL: nil)) != nil {
-            appTrashed = true
-            freed += appSize
+        // Bỏ app vào Thùng rác trước: app của root (App Store, .pkg) thất bại thì giữ nguyên dữ liệu người dùng.
+        guard !isProtectedPath(appURL),
+              (try? FileManager.default.trashItem(at: appURL, resultingItemURL: nil)) != nil else {
+            return (false, 0, 0)
         }
-        return (appTrashed, trashed.trashedCount, freed)
+        let trashed = trashLeftovers(leftovers)
+        return (true, trashed.trashedCount, trashed.freedBytes + appSize)
     }
 
     // MARK: - File lớn & cũ
@@ -1331,7 +1329,8 @@ final class CleanerManager: ObservableObject {
     }
 
     nonisolated private static func applyUserLaunchAgentState(item: StartupAgentItem, enable: Bool) -> Bool {
-        let targetURL = item.plistURL.resolvingSymlinksInPath()
+        // Ghi plist tại chính đường dẫn của nó, không ghi xuyên symlink ra ngoài ~/Library/LaunchAgents.
+        let targetURL = item.plistURL
         guard !isProtectedPath(targetURL) else { return false }
         let uid = getuid()
         let domain = "gui/\(uid)"
@@ -1351,12 +1350,12 @@ final class CleanerManager: ObservableObject {
 
         if enable {
             _ = runLaunchctl(["enable", target])
-            _ = runLaunchctl(["bootstrap", domain, item.plistURL.path])
-        } else {
-            _ = runLaunchctl(["bootout", domain, item.plistURL.path])
-            _ = runLaunchctl(["disable", target])
+            return runTool(executablePath: "/bin/launchctl", args: ["bootstrap", domain, item.plistURL.path]).exitCode == 0
         }
-        return true
+        let bootout = runTool(executablePath: "/bin/launchctl", args: ["bootout", domain, item.plistURL.path]).exitCode
+        _ = runLaunchctl(["disable", target])
+        // 3 = không có tiến trình, 36 = dịch vụ chưa được nạp: đều nghĩa là đã tắt.
+        return [0, 3, 36].contains(bootout)
     }
 
     nonisolated private static func unloadLaunchAgentPlist(at plistURL: URL, label: String) {
@@ -1566,6 +1565,10 @@ final class AppTrashLeftoverWatcher {
                     guard !FileManager.default.fileExists(atPath: meta.url.path) else { return false }
                     let bundleLower = meta.bundleIdentifier.lowercased()
                     if !bundleLower.isEmpty, currentBundleIDs.contains(bundleLower) { return false }
+                    // App chỉ bị chuyển sang thư mục khác (vẫn còn ngoài Thùng rác) thì không phải gỡ cài đặt.
+                    if !meta.bundleIdentifier.isEmpty,
+                       let stillThere = NSWorkspace.shared.urlForApplication(withBundleIdentifier: meta.bundleIdentifier),
+                       !stillThere.path.contains("/.Trash/") { return false }
                     if let t = handledCopy[meta.url.path], now.timeIntervalSince(t) < 20 { return false }
                     return true
                 }
