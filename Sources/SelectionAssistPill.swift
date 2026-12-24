@@ -42,8 +42,11 @@ final class SelectionAssistController: ObservableObject {
     private var globalMouseDownMonitor: Any?
     private var globalMouseUpMonitor: Any?
     private var globalKeyScrollMonitor: Any?
+    private var globalDragMonitor: Any?
     private var mouseDownPoint: NSPoint = .zero
+    /// Khung cửa sổ trước lúc kéo, chỉ đọc ở sự kiện kéo đầu tiên: bấm thường không phải hỏi danh sách cửa sổ.
     private var mouseDownWindowBounds: CGRect? = nil
+    private var needsDragBounds = false
     private var lastMouseUpTime: TimeInterval = 0
     private var manualAXPIDs: Set<pid_t> = []
     /// Số thứ tự lượt đọc: hàng đợi nền hỏi được xem lượt của mình còn mới không.
@@ -151,6 +154,14 @@ final class SelectionAssistController: ObservableObject {
                     self.hide()
                 }
                 self.mouseDownPoint = loc
+                self.mouseDownWindowBounds = nil
+                self.needsDragBounds = true
+            }
+        }
+        globalDragMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDragged) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.needsDragBounds else { return }
+                self.needsDragBounds = false
                 self.mouseDownWindowBounds = Self.frontWindowBounds()
             }
         }
@@ -172,6 +183,7 @@ final class SelectionAssistController: ObservableObject {
     private func teardownMonitors() {
         if let m = globalMouseDownMonitor { NSEvent.removeMonitor(m); globalMouseDownMonitor = nil }
         if let m = globalMouseUpMonitor { NSEvent.removeMonitor(m); globalMouseUpMonitor = nil }
+        if let m = globalDragMonitor { NSEvent.removeMonitor(m); globalDragMonitor = nil }
         if let m = globalKeyScrollMonitor { NSEvent.removeMonitor(m); globalKeyScrollMonitor = nil }
     }
 
@@ -198,6 +210,7 @@ final class SelectionAssistController: ObservableObject {
 
         // Kiểm tra rẻ ở trên trước, rồi mới hỏi danh sách cửa sổ.
         // Bỏ qua nếu người dùng vừa kéo di chuyển / phóng to thu nhỏ cửa sổ (khung cửa sổ đã đổi).
+        // Chỉ có khung lúc đầu khi đã kéo; bấm đúp không kéo thì cửa sổ không thể xê dịch.
         if let startBounds = mouseDownWindowBounds, let nowBounds = Self.frontWindowBounds() {
             if abs(startBounds.minX - nowBounds.minX) > 2 || abs(startBounds.minY - nowBounds.minY) > 2
                 || abs(startBounds.width - nowBounds.width) > 2 || abs(startBounds.height - nowBounds.height) > 2 {
