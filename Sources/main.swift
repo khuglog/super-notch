@@ -6069,41 +6069,77 @@ enum OpenMode: String, CaseIterable {
 }
 
 enum Prefs {
-    private static let d = UserDefaults.standard
-    private static func bool(_ k: String) -> Bool { d.object(forKey: k) as? Bool ?? true }
-    private static func bool(_ k: String, default def: Bool) -> Bool { d.object(forKey: k) as? Bool ?? def }
+    /// Đăng ký mặc định một lần, trước khi có view nào (gọi ở `main()`; lần đọc Prefs đầu tiên cũng tự đăng ký).
+    /// Mỗi giá trị phải trùng mặc định của `@AppStorage` cùng khoá.
+    /// Không đăng ký "defaultTab": `WelcomeFlow.isFreshInstall` coi khoá đó có giá trị là người dùng cũ.
+    private static let d: UserDefaults = {
+        let d = UserDefaults.standard
+        var t: [String: Any] = [
+            "openMode": OpenMode.both.rawValue,
+            "standardNotificationDuration": 4.0,
+            "actionableNotificationDuration": 10.0,
+            "compactNotif.copy": true,
+            "compactNotif.power": false,
+            "compactNotif.bluetooth": false,
+            "compactNotif.displayOSD": true,
+            "compactNotif.color": true,
+            "compactNotif.network": true,
+            "compactNotif.handoff": false,
+            "compactNotif.timer": false,
+            "compactNotif.utility": false,
+            "islandStyle": IslandStyle.pill.rawValue,
+            "islandSize": IslandSize.medium.rawValue,
+            "clipLimit": 50,
+            "linkPreview": false,
+            "updateFrequency": UpdateFrequency.daily.rawValue,
+            "updateMode": UpdateMode.ask.rawValue,
+            "notchCaptureVisibility": NotchCaptureVisibility.visible.rawValue,
+            "hideFloatingFromScreenSharing": false,
+            "dragToNotchSnap": true,
+            "clipboardDirectPaste": true,
+            "clipboardImageOCR": true,
+        ]
+        for k in ["windowHotkeysEnabled", "notchNotificationsEnabled", "keepActionableNotifications", "pauseBannerOnHover", "showCaptureNotifications", "showTimerNotifications",
+                  "showDisplayOSDNotifications", "showColorNotifications", "showUtilityNotifications", "showPermissionNotifications", "showUpdateNotifications", "showNetwork",
+                  "showCopyToast", "handoffEnabled", "handoffClipboard", "handoffNotifications", "handoffDeviceAlerts", "handoffAppActivity",
+                  "showDownloads", "downloadsToShelf", "stackDoubleControl", "finderCutMove", "followMouseScreen", "showIdlePill", "hideInFullscreen",
+                  "showMusic", "showTimer", "showCalendarCompact", "showCalendarNotifications", "showEyeBreakNotifications", "showRecording", "showHeadphones"] {
+            t[k] = true
+        }
+        d.register(defaults: t)
+        return d
+    }()
+    static func registerDefaults() { _ = d }
 
     static var openMode: OpenMode { OpenMode(rawValue: d.string(forKey: "openMode") ?? "") ?? .both }
-    static var windowHotkeysEnabled: Bool { bool("windowHotkeysEnabled") }
-    static var notchNotificationsEnabled: Bool { bool("notchNotificationsEnabled") }
+    static var windowHotkeysEnabled: Bool { d.bool(forKey: "windowHotkeysEnabled") }
+    static var notchNotificationsEnabled: Bool { d.bool(forKey: "notchNotificationsEnabled") }
     static var standardNotificationDuration: Double {
-        let v = d.object(forKey: "standardNotificationDuration") as? Double ?? 4.0
-        return min(max(v, 1.5), 15.0)
+        min(max(d.double(forKey: "standardNotificationDuration"), 1.5), 15.0)
     }
-    static var keepActionableNotifications: Bool { bool("keepActionableNotifications") }
+    static var keepActionableNotifications: Bool { d.bool(forKey: "keepActionableNotifications") }
     static var actionableNotificationDuration: Double {
-        let v = d.object(forKey: "actionableNotificationDuration") as? Double ?? 10.0
-        return min(max(v, 3.0), 60.0)
+        min(max(d.double(forKey: "actionableNotificationDuration"), 3.0), 60.0)
     }
-    static var pauseBannerOnHover: Bool { bool("pauseBannerOnHover") }
-    static var showCaptureNotifications: Bool { bool("showCaptureNotifications") }
-    static var showTimerNotifications: Bool { bool("showTimerNotifications") }
-    static var showDisplayOSDNotifications: Bool { bool("showDisplayOSDNotifications") }
-    static var showColorNotifications: Bool { bool("showColorNotifications") }
-    static var showUtilityNotifications: Bool { bool("showUtilityNotifications") }
-    static var showPermissionNotifications: Bool { bool("showPermissionNotifications") }
-    static var showUpdateNotifications: Bool { bool("showUpdateNotifications") }
+    static var pauseBannerOnHover: Bool { d.bool(forKey: "pauseBannerOnHover") }
+    static var showCaptureNotifications: Bool { d.bool(forKey: "showCaptureNotifications") }
+    static var showTimerNotifications: Bool { d.bool(forKey: "showTimerNotifications") }
+    static var showDisplayOSDNotifications: Bool { d.bool(forKey: "showDisplayOSDNotifications") }
+    static var showColorNotifications: Bool { d.bool(forKey: "showColorNotifications") }
+    static var showUtilityNotifications: Bool { d.bool(forKey: "showUtilityNotifications") }
+    static var showPermissionNotifications: Bool { d.bool(forKey: "showPermissionNotifications") }
+    static var showUpdateNotifications: Bool { d.bool(forKey: "showUpdateNotifications") }
 
     // Chế độ hiển thị gọn 2 bên tai thỏ cho các thông báo không bắt buộc tương tác.
-    static var compactNotifCopy: Bool { bool("compactNotif.copy", default: true) }
-    static var compactNotifPower: Bool { bool("compactNotif.power", default: false) }
-    static var compactNotifBluetooth: Bool { bool("compactNotif.bluetooth", default: false) }
-    static var compactNotifDisplayOSD: Bool { bool("compactNotif.displayOSD", default: true) }
-    static var compactNotifColor: Bool { bool("compactNotif.color", default: true) }
-    static var compactNotifNetwork: Bool { bool("compactNotif.network", default: true) }
-    static var compactNotifHandoff: Bool { bool("compactNotif.handoff", default: false) }
-    static var compactNotifTimer: Bool { bool("compactNotif.timer", default: false) }
-    static var compactNotifUtility: Bool { bool("compactNotif.utility", default: false) }
+    static var compactNotifCopy: Bool { d.bool(forKey: "compactNotif.copy") }
+    static var compactNotifPower: Bool { d.bool(forKey: "compactNotif.power") }
+    static var compactNotifBluetooth: Bool { d.bool(forKey: "compactNotif.bluetooth") }
+    static var compactNotifDisplayOSD: Bool { d.bool(forKey: "compactNotif.displayOSD") }
+    static var compactNotifColor: Bool { d.bool(forKey: "compactNotif.color") }
+    static var compactNotifNetwork: Bool { d.bool(forKey: "compactNotif.network") }
+    static var compactNotifHandoff: Bool { d.bool(forKey: "compactNotif.handoff") }
+    static var compactNotifTimer: Bool { d.bool(forKey: "compactNotif.timer") }
+    static var compactNotifUtility: Bool { d.bool(forKey: "compactNotif.utility") }
 
     static func prefersCompactStyle(for t: Transient) -> Bool {
         switch t {
@@ -6156,38 +6192,38 @@ enum Prefs {
         }
     }
 
-    static var showNetwork: Bool { bool("showNetwork") }
-    static var showCopyToast: Bool { bool("showCopyToast") }
+    static var showNetwork: Bool { d.bool(forKey: "showNetwork") }
+    static var showCopyToast: Bool { d.bool(forKey: "showCopyToast") }
     /// Công tắc tổng của Handoff (mặc định bật): tắt thì dừng hẳn việc theo dõi các máy khác; 4 khoá `handoff*` bên dưới giữ nguyên.
-    static var handoffEnabled: Bool { bool("handoffEnabled") }
-    static var handoffClipboard: Bool { bool("handoffClipboard") }
-    static var handoffNotifications: Bool { bool("handoffNotifications") }
-    static var handoffDeviceAlerts: Bool { bool("handoffDeviceAlerts") }
-    static var handoffAppActivity: Bool { bool("handoffAppActivity") }
-    static var showDownloads: Bool { bool("showDownloads") }
-    static var downloadsToShelf: Bool { bool("downloadsToShelf") }
-    static var stackDoubleControl: Bool { bool("stackDoubleControl") }
-    static var finderCutMove: Bool { bool("finderCutMove") }
-    static var followMouseScreen: Bool { bool("followMouseScreen") }
+    static var handoffEnabled: Bool { d.bool(forKey: "handoffEnabled") }
+    static var handoffClipboard: Bool { d.bool(forKey: "handoffClipboard") }
+    static var handoffNotifications: Bool { d.bool(forKey: "handoffNotifications") }
+    static var handoffDeviceAlerts: Bool { d.bool(forKey: "handoffDeviceAlerts") }
+    static var handoffAppActivity: Bool { d.bool(forKey: "handoffAppActivity") }
+    static var showDownloads: Bool { d.bool(forKey: "showDownloads") }
+    static var downloadsToShelf: Bool { d.bool(forKey: "downloadsToShelf") }
+    static var stackDoubleControl: Bool { d.bool(forKey: "stackDoubleControl") }
+    static var finderCutMove: Bool { d.bool(forKey: "finderCutMove") }
+    static var followMouseScreen: Bool { d.bool(forKey: "followMouseScreen") }
     static var islandStyle: IslandStyle { IslandStyle(rawValue: d.string(forKey: "islandStyle") ?? "") ?? .pill }
     static var islandSize: IslandSize { IslandSize(rawValue: d.string(forKey: "islandSize") ?? "") ?? .medium }
-    static var showIdlePill: Bool { bool("showIdlePill") }
-    static var hideInFullscreen: Bool { bool("hideInFullscreen") }
-    static var clipLimit: Int { max(d.object(forKey: "clipLimit") as? Int ?? 50, 10) }
+    static var showIdlePill: Bool { d.bool(forKey: "showIdlePill") }
+    static var hideInFullscreen: Bool { d.bool(forKey: "hideInFullscreen") }
+    static var clipLimit: Int { max(d.integer(forKey: "clipLimit"), 10) }
     /// Xem trước liên kết phải hỏi trang web: mặc định tắt, ai cần thì bật.
-    static var linkPreview: Bool { d.object(forKey: "linkPreview") as? Bool ?? false }
+    static var linkPreview: Bool { d.bool(forKey: "linkPreview") }
     static var clipExcluded: [String] {
         get { d.stringArray(forKey: "clipExcluded") ?? [] }
         set { d.set(newValue, forKey: "clipExcluded") }
     }
 
-    static var showMusic: Bool { bool("showMusic") }
-    static var showTimer: Bool { bool("showTimer") }
-    static var showCalendarCompact: Bool { bool("showCalendarCompact") }
-    static var showCalendarNotifications: Bool { bool("showCalendarNotifications") }
-    static var showEyeBreakNotifications: Bool { bool("showEyeBreakNotifications") }
-    static var showRecording: Bool { bool("showRecording") }
-    static var showHeadphones: Bool { bool("showHeadphones") }
+    static var showMusic: Bool { d.bool(forKey: "showMusic") }
+    static var showTimer: Bool { d.bool(forKey: "showTimer") }
+    static var showCalendarCompact: Bool { d.bool(forKey: "showCalendarCompact") }
+    static var showCalendarNotifications: Bool { d.bool(forKey: "showCalendarNotifications") }
+    static var showEyeBreakNotifications: Bool { d.bool(forKey: "showEyeBreakNotifications") }
+    static var showRecording: Bool { d.bool(forKey: "showRecording") }
+    static var showHeadphones: Bool { d.bool(forKey: "showHeadphones") }
     /// "last" = mục dùng gần nhất, hoặc tên một mục (Tab.rawValue).
     static var defaultTab: String { d.string(forKey: "defaultTab") ?? "last" }
 
@@ -6219,16 +6255,16 @@ enum Prefs {
         NotchCaptureVisibility(rawValue: d.string(forKey: "notchCaptureVisibility") ?? "") ?? .visible
     }
     static var hideFloatingFromScreenSharing: Bool {
-        d.object(forKey: "hideFloatingFromScreenSharing") as? Bool ?? false
+        d.bool(forKey: "hideFloatingFromScreenSharing")
     }
     static var dragToNotchSnap: Bool {
-        d.object(forKey: "dragToNotchSnap") as? Bool ?? true
+        d.bool(forKey: "dragToNotchSnap")
     }
     static var clipboardDirectPaste: Bool {
-        d.object(forKey: "clipboardDirectPaste") as? Bool ?? true
+        d.bool(forKey: "clipboardDirectPaste")
     }
     static var clipboardImageOCR: Bool {
-        d.object(forKey: "clipboardImageOCR") as? Bool ?? true
+        d.bool(forKey: "clipboardImageOCR")
     }
 }
 
@@ -7948,6 +7984,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct SuperNotchApp {
     @MainActor
     static func main() {
+        Prefs.registerDefaults()
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
