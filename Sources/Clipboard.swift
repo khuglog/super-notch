@@ -26,6 +26,8 @@ final class ClipImage: @unchecked Sendable {
     private let lock = NSLock()
     private var file: URL?
     private var data: Data?
+    /// Đã cất vào Riêng tư: không ghi (hay giữ) file PNG tạm nữa.
+    private var dropped = false
     /// File tạm là của mục này: không còn ai giữ mục thì xoá file.
     private let ownsFile: Bool
 
@@ -85,8 +87,26 @@ final class ClipImage: @unchecked Sendable {
             try? FileManager.default.createDirectory(at: Self.cacheDir, withIntermediateDirectories: true)
             let url = Self.cacheDir.appendingPathComponent(name)
             guard (try? png.write(to: url)) != nil else { return }
-            self.lock.lock(); self.file = url; self.data = nil; self.lock.unlock()
+            self.lock.lock()
+            if self.dropped {
+                self.lock.unlock()
+                try? FileManager.default.removeItem(at: url)
+                return
+            }
+            self.file = url; self.data = nil; self.lock.unlock()
         }
+    }
+
+    /// Cất vào Riêng tư: nạp ảnh vào RAM rồi xoá file PNG tạm, không để bản rõ nằm lại trong Caches.
+    func dropFile() {
+        guard ownsFile else { return }
+        lock.lock(); defer { lock.unlock() }
+        dropped = true
+        guard let f = file else { return }
+        if data == nil { data = try? Data(contentsOf: f) }
+        guard data != nil else { return }
+        try? FileManager.default.removeItem(at: f)
+        file = nil
     }
 
     /// Đổi dữ liệu ảnh bất kỳ (TIFF, JPEG…) thành PNG; sẵn PNG thì giữ nguyên.
@@ -1121,6 +1141,7 @@ final class ClipboardWatcher {
 
     /// Bỏ mọi bản cùng nội dung khỏi lịch sử và Ghim (dùng khi cất vào Riêng tư).
     func purge(_ item: ClipItem) {
+        if let l = lastLocalItem, l.id == item.id || l.sameContent(item) { lastLocalItem = nil }
         m.clips.removeAll { $0.id == item.id || $0.sameContent(item) }
         if m.pins.contains(where: { $0.id == item.id || $0.sameContent(item) }) {
             m.pins.removeAll { $0.id == item.id || $0.sameContent(item) }

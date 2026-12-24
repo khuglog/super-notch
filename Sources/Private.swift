@@ -192,6 +192,7 @@ final class PrivateVault {
             setStatus(L("Không cất được vào Riêng tư", "Couldn\'t store in Private"))
             return
         }
+        if case .image(let ci) = item.kind { ci.dropFile() }
         // Xoá mọi bản cùng nội dung ở lịch sử và Ghim (ghim lưu ra ổ dạng chữ thường), kể cả bản có mã khác.
         ClipboardWatcher.shared?.purge(item)
         model?.hideCopiedTransient()
@@ -215,11 +216,16 @@ final class PrivateVault {
     /// Đưa ra lại Bộ nhớ tạm thường.
     func moveOut(_ item: ClipItem) {
         guard let m = model, m.privateUnlocked else { return }
+        ClipboardWatcher.shared?.reinsert(item)
+        scheduleLock()
+        // Chỉ xoá bản trong két khi mục đã thật sự nằm trong lịch sử (lịch sử có giới hạn, khối có thể đang tắt).
+        guard (m.clips + m.pins).contains(where: { $0.id == item.id }) else {
+            setStatus(L("Không đưa ra được, mục vẫn ở Riêng tư", "Couldn\'t move it out, it stays in Private"))
+            return
+        }
         Self.removeFile(item.id)
         withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { m.privateClips.removeAll { $0.id == item.id } }
         refreshCount()
-        ClipboardWatcher.shared?.reinsert(item)
-        scheduleLock()
     }
 
     func delete(_ item: ClipItem) {
