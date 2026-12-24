@@ -887,6 +887,8 @@ enum NotesAppleBridge {
 struct NotesReconcileResult {
     var merged: [NoteItem]
     var survivingIDs: Set<UUID>
+    /// Ghi chú trên Apple Notes thuộc về một ghi chú đã xoá trong app (lần tạo bị quá giờ): cần xoá bên Apple Notes.
+    var deletedMatches: [(localID: UUID, appleID: String)] = []
 }
 
 @MainActor
@@ -907,6 +909,9 @@ final class NotesSyncManager: ObservableObject {
         let index: Int
     }
     @Published private(set) var pendingDeletion: PendingDeletion?
+    /// Ghi chú chưa lưu được vào Apple Notes đã bị xoá hẳn trong app (giữ trong `adoptWindow`):
+    /// lần tạo quá giờ của nó có thể vẫn hiện ra bên Apple Notes, khi đó phải xoá bản đó chứ không nhận về.
+    private var deletedUnsaved: [(note: NoteItem, at: Date)] = []
 
     /// Đổi được để kiểm thử mà không đụng tới Apple Notes thật.
     var bridge: NotesBridgeClient = .live
@@ -1097,6 +1102,7 @@ final class NotesSyncManager: ObservableObject {
         local: [NoteItem],
         remote: [RemoteAppleNote],
         hiddenAppleIDs: Set<String> = [],
+        deleted: [NoteItem] = [],
         now: Date = Date()
     ) -> NotesReconcileResult {
         var syncedByAppleID: [String: NoteItem] = [:]
@@ -1133,6 +1139,12 @@ final class NotesSyncManager: ObservableObject {
             if !key.isEmpty && unsavedByText[key] == nil { unsavedByText[key] = item.id }
         }
         var adopted = Set<UUID>()
+        var deletedByText: [String: UUID] = [:]
+        for item in deleted where item.appleNoteID == nil && !item.savedToNotes {
+            let key = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !key.isEmpty && deletedByText[key] == nil { deletedByText[key] = item.id }
+        }
+        var deletedMatches: [(localID: UUID, appleID: String)] = []
 
         var merged: [NoteItem] = []
         merged.reserveCapacity(remote.count + keptLocal.count)
@@ -1167,6 +1179,11 @@ final class NotesSyncManager: ObservableObject {
                       let id = unsavedByText.removeValue(forKey: r.text.trimmingCharacters(in: .whitespacesAndNewlines)) {
                 localID = id
                 adopted.insert(id)
+            } else if now.timeIntervalSince(r.modifiedDate) < adoptWindow,
+                      let id = deletedByText.removeValue(forKey: r.text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                // Ghi chú này đã bị xoá trong app: không cho sống lại.
+                deletedMatches.append((id, r.appleID))
+                continue
             } else {
                 localID = UUID()
             }
@@ -1195,7 +1212,7 @@ final class NotesSyncManager: ObservableObject {
         }
 
         merged.sort { $0.date > $1.date }
-        return NotesReconcileResult(merged: merged, survivingIDs: survivingIDs)
+        return NotesReconcileResult(merged: merged, survivingIDs: survivingIDs, deletedMatches: deletedMatches)
     }
 
     /// Danh sách để lưu xuống đĩa: gồm cả ghi chú đang chờ Hoàn tác (nếu thoát app lúc đó ghi chú vẫn còn).
@@ -1639,7 +1656,10 @@ final class NotesSyncManager: ObservableObject {
         guard let m = model else { return }
         m.saveNotes()
 
-        guard let appleID = p.note.appleNoteID else { return }
+        guard let appleID = p.note.appleNoteID else {
+            if !p.note.savedToNotes { deletedUnsaved.append((p.note, Date())) }
+            return
+        }
         deletingAppleIDs.insert(appleID)
         m.notesSyncing = true
         m.noteStatus = L("Đang xoá khỏi Notes…", "Deleting from Notes…")
@@ -1857,7 +1877,15 @@ final class NotesSyncManager: ObservableObject {
         let prevEditingID = m.editingNoteID
         let prevEditingText = prevEditingID.flatMap { eid in m.notes.first(where: { $0.id == eid })?.text }
 
-        var result = Self.reconcileNotes(local: m.notes, remote: snapshot.notes, hiddenAppleIDs: hiddenAppleIDs)
+        let now = Date()
+        deletedUnsaved.removeAll { now.timeIntervalSince($0.at) > Self.adoptWindow }
+        var deleted = deletedUnsaved.map(\.note)
+        if let p = pendingDeletion { deleted.append(p.note) }
+        var result = Self.reconcileNotes(local: m.notes, remote: snapshot.notes, hiddenAppleIDs: hiddenAppleIDs, deleted: deleted, now: now)
+        for match in result.deletedMatches {
+            deletedUnsaved.removeAll { $0.note.id == match.localID }
+            createdAfterDelete(match.localID, appleID: match.appleID)
+        }
         // Giữ kết quả kiểm tra định dạng nếu ghi chú chưa đổi kể từ lúc kiểm tra.
         for i in result.merged.indices {
             guard let aid = result.merged[i].appleNoteID, let v = richVerdicts[aid] else { continue }
