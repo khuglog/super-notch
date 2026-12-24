@@ -2148,58 +2148,30 @@ struct BannerView: View {
     }
 
     func meetingAlertRow(_ event: CalendarEventItem) -> some View {
-        HStack(spacing: 12) {
-            ZStack {
-                Circle().fill(NotchPalette.accent.opacity(0.22)).frame(width: 40, height: 40)
-                Image(systemName: event.meetingProvider?.symbol ?? "calendar")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(NotchPalette.accent)
+        bannerShell(title: event.title, dismiss: { CalendarReminderStore.shared.dismissMeeting(event) }) {
+            bannerIcon(event.meetingProvider?.symbol ?? "calendar", tint: NotchPalette.accent)
+        } detail: {
+            TimelineView(.periodic(from: .now, by: 15)) { ctx in
+                let mins = event.minutesUntilStart(from: ctx.date)
+                let timeHint = mins <= 0
+                    ? L("Cuộc họp đang bắt đầu", "Meeting starting now")
+                    : L("Bắt đầu sau \(mins) phút", "Starts in \(mins) min")
+                Text(event.meetingProvider.map { "\(timeHint) · \($0.title)" } ?? timeHint)
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(event.title)
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                TimelineView(.periodic(from: .now, by: 15)) { ctx in
-                    let mins = event.minutesUntilStart(from: ctx.date)
-                    let timeHint = mins <= 0
-                        ? L("Cuộc họp đang bắt đầu", "Meeting starting now")
-                        : L("Bắt đầu sau \(mins) phút", "Starts in \(mins) min")
-                    HStack(spacing: 5) {
-                        Text(timeHint).monospacedDigit()
-                        if let p = event.meetingProvider {
-                            Text("· \(p.title)")
-                        }
-                    }
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.65))
-                    .lineLimit(1)
-                }
-            }
-            Spacer(minLength: 4)
-            HStack(spacing: 6) {
-                if event.meetingURL != nil {
-                    Button(L("Tham gia", "Join")) {
-                        m.dismissTransient()
-                        CalendarReminderStore.shared.joinMeeting(event)
-                    }
-                    .buttonStyle(NotchButtonStyle(.primary, size: .compact))
-                }
-                Button(L("+5p", "+5m")) {
+        } actions: { _ in
+            if event.meetingURL != nil {
+                Button(L("Tham gia", "Join")) {
                     m.dismissTransient()
-                    CalendarReminderStore.shared.snoozeMeeting(event, minutes: 5)
+                    CalendarReminderStore.shared.joinMeeting(event)
                 }
-                .buttonStyle(NotchButtonStyle(.secondary, size: .compact))
-                NotchMiniIconButton(symbol: "xmark", size: 24, iconSize: 10, help: L("Bỏ qua", "Dismiss")) {
-                    CalendarReminderStore.shared.dismissMeeting(event)
-                    m.dismissTransient()
-                }
+                .buttonStyle(NotchButtonStyle(.primary, size: .compact))
             }
-            .layoutPriority(1)
+            Button(L("+5p", "+5m")) {
+                m.dismissTransient()
+                CalendarReminderStore.shared.snoozeMeeting(event, minutes: 5)
+            }
+            .buttonStyle(NotchButtonStyle(.secondary, size: .compact))
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 6)
-        .frame(minHeight: 54)
     }
 
     func eyeBreakBannerRow() -> some View {
@@ -2210,24 +2182,11 @@ struct BannerView: View {
 
     func powerAlertRow(_ alert: ActiveAlertPresentation) -> some View {
         let tint = Color(hex: alert.accentHex)
-        return HStack(spacing: 14) {
-            ZStack {
-                Circle().fill(tint.opacity(0.18)).frame(width: 42, height: 42)
-                Image(systemName: alert.systemImage)
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(tint)
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(alert.title)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(tint)
-                    .lineLimit(1)
-                Text(alert.message)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.68))
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
+        return bannerShell(tint: tint, title: alert.title, dismiss: alert.isPersistent ? nil : {}) {
+            bannerIcon(alert.systemImage, tint: tint)
+        } detail: {
+            Text(alert.message)
+        } actions: { _ in
             if let pct = alert.percentage {
                 Text("\(pct)%")
                     .font(.system(size: 22, weight: .semibold, design: .rounded))
@@ -2237,22 +2196,8 @@ struct BannerView: View {
             if alert.isPersistent {
                 Button(L("Đóng", "Dismiss")) { m.dismissTransient() }
                     .buttonStyle(PillButton(prominent: true))
-            } else {
-                NotchMiniIconButton(
-                    symbol: "xmark",
-                    size: 22,
-                    iconSize: 10,
-                    foreground: .white.opacity(0.7),
-                    fillOpacity: 0.12,
-                    help: L("Đóng thông báo", "Dismiss alert")
-                ) {
-                    m.dismissTransient()
-                }
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 4)
-        .frame(minHeight: 46)
     }
 
     func copiedRow(item: ClipItem, stackIndex: Int?) -> some View {
@@ -2279,51 +2224,45 @@ struct BannerView: View {
         let canTranslate = linkURL == nil && item.text != nil && FeatureCenter.shared.isEnabled(.translate)
         let hasActions = linkURL != nil || canPin || canTranslate
 
-        return HStack(spacing: 12) {
+        return bannerShell(tint: headerAccent, title: headerTitle, dismiss: nil) {
             copiedPreviewThumb(item: item)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    if item.isHandoff {
-                        Image(systemName: item.handoffSymbol)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(headerAccent)
-                    } else if let icon = AppIcons.icon(item.sourceID) {
-                        Image(nsImage: icon).resizable().frame(width: 14, height: 14)
-                    }
-                    Text(headerTitle)
-                        .font(.system(size: 11, weight: .semibold))
-                        .monospacedDigit()
+        } detail: {
+            // Nguồn chép (app hay thiết bị Handoff) đứng trước nội dung vừa chép.
+            HStack(spacing: 6) {
+                if item.isHandoff {
+                    Image(systemName: item.handoffSymbol)
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(headerAccent)
-                        .lineLimit(1)
+                } else if let icon = AppIcons.icon(item.sourceID) {
+                    Image(nsImage: icon).resizable().frame(width: 14, height: 14)
                 }
-                copiedPreviewText(item: item)
+                copiedPreviewText(item: item).foregroundStyle(.white)
             }
-            Spacer(minLength: 4)
+        } actions: { compact in
             if m.bannerHover && hasActions {
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     if let linkURL {
-                        bannerAction("safari", L("Mở", "Open")) {
+                        bannerAction("safari", L("Mở", "Open"), compact: compact) {
                             m.dismissTransient()
                             NSWorkspace.shared.open(linkURL)
                         }
                     }
                     if canPin {
-                        bannerAction(pinned ? "pin.slash" : "pin", pinned ? L("Bỏ ghim", "Unpin") : L("Ghim", "Pin")) {
+                        bannerAction(pinned ? "pin.slash" : "pin", pinned ? L("Bỏ ghim", "Unpin") : L("Ghim", "Pin"), compact: compact) {
                             m.pinCopied(item)
                         }
                     }
                     if canTranslate {
-                        bannerAction("character.bubble", L("Dịch", "Translate")) {
+                        bannerAction("character.bubble", L("Dịch", "Translate"), compact: compact) {
                             m.translateCopied(item)
                         }
                     }
                     if canPin {
-                        bannerAction("trash", L("Xoá", "Delete"), tier: .destructive) {
+                        bannerAction("trash", L("Xoá", "Delete"), tier: .destructive, compact: compact) {
                             m.deleteCopied(item)
                         }
                     }
                 }
-                .layoutPriority(1)
                 .transition(.opacity.combined(with: .scale(scale: 0.88, anchor: .trailing)))
             } else if item.isHandoff && stackIndex == nil {
                 Image(systemName: item.handoffDeviceSymbol)
@@ -2337,67 +2276,29 @@ struct BannerView: View {
                     .foregroundStyle(badgeAccent)
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 4)
-        .frame(minHeight: 46)
     }
 
     func handoffSyncingRow(deviceName: String?, deviceKind: HandoffDeviceKind) -> some View {
-        let tint = NotchPalette.info
         let detail = deviceName.map {
             L("Đang đồng bộ bộ nhớ tạm từ \($0)", "Syncing clipboard from \($0)")
         } ?? L("Đang đồng bộ từ \(deviceKind.displayLabel)", "Syncing from \(deviceKind.displayLabel)")
-        return HStack(spacing: 12) {
-            ZStack {
-                Circle().fill(tint.opacity(0.18)).frame(width: 40, height: 40)
-                Image(systemName: deviceKind.copySymbol)
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(tint)
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(L("Đang nhận qua Handoff…", "Receiving via Handoff…"))
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(tint)
-                    .lineLimit(1)
-                Text(detail)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.white.opacity(0.65))
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 8)
+        return bannerShell(tint: NotchPalette.info, title: L("Đang nhận qua Handoff…", "Receiving via Handoff…"), dismiss: nil) {
+            bannerIcon(deviceKind.copySymbol, tint: NotchPalette.info)
+        } detail: {
+            Text(detail)
+        } actions: { _ in
             ProgressView()
                 .controlSize(.small)
-                .tint(tint)
+                .tint(NotchPalette.info)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 4)
-        .frame(minHeight: 44)
     }
 
     func handoffDeviceRow(_ event: HandoffDeviceEvent) -> some View {
-        let tint = NotchPalette.info
-        return HStack(spacing: 12) {
-            ZStack {
-                Circle().fill(tint.opacity(0.18)).frame(width: 40, height: 40)
-                Image(systemName: event.symbol)
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(tint)
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(event.title)
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(tint)
-                    .lineLimit(1)
-                Text(event.detail)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.white.opacity(0.68))
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 4)
-        .frame(minHeight: 44)
+        bannerShell(tint: NotchPalette.info, title: event.title, dismiss: nil) {
+            bannerIcon(event.symbol, tint: NotchPalette.info)
+        } detail: {
+            Text(event.detail)
+        } actions: { _ in EmptyView() }
     }
 
     func handoffActivityRow(_ activity: HandoffAppActivity) -> some View {
@@ -2405,43 +2306,23 @@ struct BannerView: View {
         let detail = activity.deviceName.map {
             L("Đang mở trên \($0)", "Active on \($0)")
         } ?? L("Đang mở trên \(activity.deviceKind.displayLabel)", "Active on \(activity.deviceKind.displayLabel)")
-        return HStack(spacing: 12) {
+        return bannerShell(tint: tint, title: "Handoff · \(activity.appName)") {
             if let icon = AppIcons.icon(activity.bundleID) {
                 Image(nsImage: icon)
                     .resizable()
-                    .frame(width: 38, height: 38)
+                    .frame(width: Self.iconSize, height: Self.iconSize)
             } else {
-                ZStack {
-                    Circle().fill(tint.opacity(0.18)).frame(width: 38, height: 38)
-                    Image(systemName: activity.deviceKind.symbol)
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(tint)
-                }
+                bannerIcon(activity.deviceKind.symbol, tint: tint)
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Handoff · \(activity.appName)")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(tint)
-                    .lineLimit(1)
-                Text(detail)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.white.opacity(0.68))
-                    .lineLimit(1)
+        } detail: {
+            Text(detail)
+        } actions: { _ in
+            Button(L("Tiếp tục", "Continue")) {
+                m.dismissTransient()
+                HandoffCenter.shared.openActiveHandoffApp()
             }
-            Spacer(minLength: 6)
-            HStack(spacing: 6) {
-                Button(L("Tiếp tục", "Continue")) {
-                    m.dismissTransient()
-                    HandoffCenter.shared.openActiveHandoffApp()
-                }
-                .buttonStyle(PillButton(prominent: true, tint: tint, compact: true))
-                bannerDismissButton()
-            }
-            .layoutPriority(1)
+            .buttonStyle(PillButton(prominent: true, tint: tint, compact: true))
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 4)
-        .frame(minHeight: 44)
     }
 
     @ViewBuilder
@@ -2486,217 +2367,208 @@ struct BannerView: View {
     }
 
     func screenshotRow(_ shot: CapturedScreenshot) -> some View {
-        HStack(spacing: 10) {
-            Image(nsImage: shot.image)
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-                .frame(width: 48, height: 36)
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.white.opacity(0.25), lineWidth: 1))
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(L("Đã chụp ảnh", "Captured"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(NotchPalette.textPrimary)
-                    .lineLimit(1)
-                Text("\(Int(shot.pixelSize.width)) × \(Int(shot.pixelSize.height))")
-                    .font(.system(size: 10.5))
-                    .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.6))
-                    .lineLimit(1)
+        bannerShell(tint: NotchPalette.textPrimary, title: L("Đã chụp ảnh", "Captured")) {
+            bannerThumb { Image(nsImage: shot.image).resizable().aspectRatio(contentMode: .fill) }
+        } detail: {
+            Text("\(Int(shot.pixelSize.width)) × \(Int(shot.pixelSize.height))")
+        } actions: { compact in
+            bannerAction("pencil", L("Sửa", "Edit"), compact: compact) {
+                m.dismissTransient()
+                ScreenshotEditorManager.shared.open(shot)
             }
-
-            Spacer(minLength: 4)
-
-            HStack(spacing: 5) {
-                bannerAction("pencil", L("Sửa", "Edit")) {
-                    m.dismissTransient()
-                    ScreenshotEditorManager.shared.open(shot)
-                }
-                bannerAction("doc.on.doc", L("Chép", "Copy")) {
-                    CaptureEngine.shared.copyToClipboard(shot)
-                    m.dismissTransient()
-                }
-                bannerAction("pin", L("Ghim", "Pin")) {
-                    PinnedScreenshotManager.shared.pin(shot)
-                    m.dismissTransient()
-                }
-                // Kệ file tắt thì không có nút đưa lên Kệ.
-                if features.isEnabled(.shelf) {
-                    bannerAction("tray.and.arrow.down", L("Kệ", "Shelf")) {
-                        CaptureEngine.shared.addToShelf(shot)
-                        m.dismissTransient()
-                    }
-                }
-                bannerDismissButton()
+            bannerAction("doc.on.doc", L("Chép", "Copy"), compact: compact) {
+                CaptureEngine.shared.copyToClipboard(shot)
+                m.dismissTransient()
             }
-            .layoutPriority(1)
+            bannerAction("pin", L("Ghim", "Pin"), compact: compact) {
+                PinnedScreenshotManager.shared.pin(shot)
+                m.dismissTransient()
+            }
+            // Kệ file tắt thì không có nút đưa lên Kệ.
+            if features.isEnabled(.shelf) {
+                bannerAction("tray.and.arrow.down", L("Kệ", "Shelf"), compact: compact) {
+                    CaptureEngine.shared.addToShelf(shot)
+                    m.dismissTransient()
+                }
+            }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 4)
-        .frame(minHeight: 44)
     }
 
     func recordingRow(_ video: RecordedVideo) -> some View {
-        HStack(spacing: 10) {
-            ZStack {
-                if let thumb = video.thumbnail {
-                    Image(nsImage: thumb)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                } else {
-                    Color.white.opacity(0.08)
-                    Image(systemName: "film")
-                        .font(.system(size: 16))
-                        .foregroundStyle(.white.opacity(0.6))
-                }
-                Image(systemName: "play.fill")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(5)
-                    .background(Circle().fill(Color.black.opacity(0.65)))
-            }
-            .frame(width: 48, height: 36)
-            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.white.opacity(0.25), lineWidth: 1))
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(L("Đã quay xong", "Recorded"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(NotchPalette.textPrimary)
-                    .lineLimit(1)
-                Text("\(formatClock(video.duration.rounded())) · \(Int(video.pixelSize.width))×\(Int(video.pixelSize.height)) · \(video.formattedFileSize)")
-                    .font(.system(size: 10.5))
-                    .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.65))
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 4)
-
-            HStack(spacing: 5) {
-                bannerAction("scissors", L("Cắt / GIF", "Trim / GIF")) {
-                    m.dismissTransient()
-                    RecordingEditorManager.shared.open(video)
-                }
-                bannerAction("doc.on.doc", L("Chép", "Copy")) {
-                    ScreenRecorderEngine.shared.copyVideoToClipboard(video)
-                    m.dismissTransient()
-                }
-                if features.isEnabled(.shelf) {
-                    bannerAction("tray.and.arrow.down", L("Kệ", "Shelf")) {
-                        ScreenRecorderEngine.shared.addToShelf(video)
-                        m.dismissTransient()
+        bannerShell(tint: NotchPalette.textPrimary, title: L("Đã quay xong", "Recorded")) {
+            bannerThumb {
+                ZStack {
+                    if let thumb = video.thumbnail {
+                        Image(nsImage: thumb)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                    } else {
+                        Color.white.opacity(0.08)
+                        Image(systemName: "film")
+                            .font(.system(size: 16))
+                            .foregroundStyle(.white.opacity(0.6))
                     }
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(5)
+                        .background(Circle().fill(Color.black.opacity(0.65)))
                 }
-                bannerAction("folder", "Finder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([video.url])
+            }
+        } detail: {
+            Text("\(formatClock(video.duration.rounded())) · \(Int(video.pixelSize.width))×\(Int(video.pixelSize.height)) · \(video.formattedFileSize)")
+        } actions: { compact in
+            bannerAction("scissors", L("Cắt / GIF", "Trim / GIF"), compact: compact) {
+                m.dismissTransient()
+                RecordingEditorManager.shared.open(video)
+            }
+            bannerAction("doc.on.doc", L("Chép", "Copy"), compact: compact) {
+                ScreenRecorderEngine.shared.copyVideoToClipboard(video)
+                m.dismissTransient()
+            }
+            if features.isEnabled(.shelf) {
+                bannerAction("tray.and.arrow.down", L("Kệ", "Shelf"), compact: compact) {
+                    ScreenRecorderEngine.shared.addToShelf(video)
                     m.dismissTransient()
                 }
-                bannerDismissButton()
             }
-            .layoutPriority(1)
+            bannerAction("folder", "Finder", compact: compact) {
+                NSWorkspace.shared.activateFileViewerSelecting([video.url])
+                m.dismissTransient()
+            }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 4)
-        .frame(minHeight: 44)
     }
 
     func permissionRow(_ kind: PermissionKind) -> some View {
         let supportsReset = (kind == .screenRecording || kind == .accessibility)
-        return HStack(spacing: 10) {
-            Image(systemName: kind.symbol)
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(Color.orange)
-                .frame(width: 34, height: 34)
-                .background(Circle().fill(Color.orange.opacity(0.18)))
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(L("Cần quyền \(kind.title)", "\(kind.title) Required"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.orange)
-                    .lineLimit(1)
-                Text(supportsReset
-                     ? L("Nếu công tắc trong Cài đặt đã bật sẵn, hãy bấm \"Đặt lại & cấp\"",
-                         "If already enabled in Settings, click \"Reset & Grant\"")
-                     : L("Bấm để mở Cài đặt hệ thống và bật Super Notch",
-                         "Click to open System Settings and enable Super Notch"))
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.white.opacity(0.65))
-                    .lineLimit(2)
-            }
-
-            Spacer(minLength: 4)
-
-            HStack(spacing: 5) {
-                if supportsReset {
-                    Button(L("Đặt lại & cấp", "Reset & Grant")) {
-                        m.dismissTransient()
-                        if kind == .screenRecording {
-                            PermissionCenter.shared.resetScreenRecordingAndPrompt()
-                        } else {
-                            PermissionCenter.shared.resetAccessibilityAndPrompt()
-                        }
+        return bannerShell(tint: .orange, title: L("Cần quyền \(kind.title)", "\(kind.title) Required")) {
+            bannerIcon(kind.symbol, tint: .orange)
+        } detail: {
+            Text(supportsReset
+                 ? L("Nếu công tắc trong Cài đặt đã bật sẵn, hãy bấm \"Đặt lại & cấp\"",
+                     "If already enabled in Settings, click \"Reset & Grant\"")
+                 : L("Bấm để mở Cài đặt hệ thống và bật Super Notch",
+                     "Click to open System Settings and enable Super Notch"))
+                .lineLimit(2)
+        } actions: { _ in
+            if supportsReset {
+                Button(L("Đặt lại & cấp", "Reset & Grant")) {
+                    m.dismissTransient()
+                    if kind == .screenRecording {
+                        PermissionCenter.shared.resetScreenRecordingAndPrompt()
+                    } else {
+                        PermissionCenter.shared.resetAccessibilityAndPrompt()
                     }
-                    .buttonStyle(PillButton(prominent: true, tint: .orange))
-
-                    Button(L("Mở Cài đặt", "Settings")) {
-                        m.dismissTransient()
-                        PermissionCenter.shared.openSettings(for: kind)
-                    }
-                    .buttonStyle(PillButton())
-                } else {
-                    Button(L("Mở Cài đặt", "Open Settings")) {
-                        m.dismissTransient()
-                        PermissionCenter.shared.openSettings(for: kind)
-                    }
-                    .buttonStyle(PillButton(prominent: true, tint: .orange))
                 }
-                bannerDismissButton()
+                .buttonStyle(PillButton(prominent: true, tint: .orange))
+
+                Button(L("Mở Cài đặt", "Settings")) {
+                    m.dismissTransient()
+                    PermissionCenter.shared.openSettings(for: kind)
+                }
+                .buttonStyle(PillButton())
+            } else {
+                Button(L("Mở Cài đặt", "Open Settings")) {
+                    m.dismissTransient()
+                    PermissionCenter.shared.openSettings(for: kind)
+                }
+                .buttonStyle(PillButton(prominent: true, tint: .orange))
             }
-            .layoutPriority(1)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 4)
-        .frame(minHeight: 46)
     }
 
     func appLeftoversRow(_ note: AppLeftoverNotification) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: "shippingbox.and.arrow.backward.fill")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(NotchPalette.textPrimary)
-                .frame(width: 34, height: 34)
-                .background(Circle().fill(Color.white.opacity(0.12)))
+        bannerShell(title: L("Đã xoá \(note.appName)", "App Moved to Trash: \(note.appName)")) {
+            bannerIcon("shippingbox.and.arrow.backward.fill", tint: NotchPalette.textPrimary)
+        } detail: {
+            Text(L("Còn \(note.leftovers.count) tệp thừa (\(CleanerFormat.bytes(note.totalBytes))) trong ~/Library",
+                   "\(note.leftovers.count) leftover(s) (\(CleanerFormat.bytes(note.totalBytes))) remain in ~/Library"))
+        } actions: { _ in
+            Button(L("Xem", "Inspect")) {
+                m.dismissTransient()
+                NSWorkspace.shared.activateFileViewerSelecting(Array(note.leftovers.prefix(8).map(\.url)))
+            }
+            .buttonStyle(PillButton(compact: true))
 
+            Button(L("Dọn thừa", "Clean")) {
+                CleanerManager.shared.cleanAppLeftoverNotification(note)
+            }
+            .buttonStyle(PillButton(prominent: true, compact: true))
+        }
+    }
+
+    func updateAvailableRow(_ rel: Updater.Release) -> some View {
+        bannerShell(title: L("Có bản cập nhật mới v\(rel.version)", "Super Notch v\(rel.version) Available")) {
+            bannerIcon("arrow.down.circle.fill", tint: NotchPalette.info)
+        } detail: {
+            Text(L("Hiện tại v\(AppInfo.version) → v\(rel.version) · Bấm để xem hoặc cài",
+                   "Current v\(AppInfo.version) → v\(rel.version) · Click to view or install"))
+        } actions: { _ in
+            Button(L("Chi tiết", "Details")) {
+                m.dismissTransient()
+                AppDelegate.shared?.showUpdateWindowOnly()
+            }
+            .buttonStyle(PillButton(compact: true))
+
+            if rel.canAutoInstall {
+                Button(L("Cập nhật", "Update")) {
+                    m.dismissTransient()
+                    AppDelegate.shared?.updatePanel.show(attention: true)
+                    AppDelegate.shared?.updater.install(rel)
+                }
+                .buttonStyle(PillButton(prominent: true, tint: NotchPalette.info, compact: true))
+            } else {
+                Button(L("Tải về", "Download")) {
+                    m.dismissTransient()
+                    NSWorkspace.shared.open(rel.directDownloadURL)
+                }
+                .buttonStyle(PillButton(prominent: true, tint: NotchPalette.info, compact: true))
+            }
+        }
+    }
+
+    // MARK: Khung chung của thông báo
+
+    /// Cỡ ô biểu tượng bên trái của mọi thông báo dùng `bannerShell`.
+    private static let iconSize: CGFloat = 34
+
+    /// Khung chung: biểu tượng · tên + dòng phụ · (khoảng trống) · các nút + nút đóng.
+    /// Nút không đủ chỗ thì `actions(true)` được gọi để chỉ hiện biểu tượng, tên và dòng phụ không bị cắt mất.
+    /// `dismiss`: việc làm thêm trước khi đóng (mặc định không có gì); `nil` thì không có nút đóng.
+    private func bannerShell<Icon: View, Detail: View, Actions: View>(
+        tint: Color = .white,
+        title: String,
+        dismiss: (() -> Void)? = {},
+        @ViewBuilder icon: () -> Icon,
+        @ViewBuilder detail: () -> Detail,
+        @ViewBuilder actions: (_ compact: Bool) -> Actions
+    ) -> some View {
+        let full = actions(false)
+        let compact = actions(true)
+        return HStack(spacing: 12) {
+            icon()
             VStack(alignment: .leading, spacing: 2) {
-                Text(L("Đã xoá \(note.appName)", "App Moved to Trash: \(note.appName)"))
+                Text(title)
                     .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(tint)
                     .lineLimit(1)
-                Text(L("Còn \(note.leftovers.count) tệp thừa (\(CleanerFormat.bytes(note.totalBytes))) trong ~/Library",
-                       "\(note.leftovers.count) leftover(s) (\(CleanerFormat.bytes(note.totalBytes))) remain in ~/Library"))
+                detail()
                     .font(.system(size: 10.5))
-                    .monospacedDigit()
                     .foregroundStyle(.white.opacity(0.65))
                     .lineLimit(1)
             }
-
+            .monospacedDigit()
+            .frame(minWidth: 80, alignment: .leading)
             Spacer(minLength: 4)
-
-            HStack(spacing: 5) {
-                Button(L("Xem", "Inspect")) {
-                    m.dismissTransient()
-                    NSWorkspace.shared.activateFileViewerSelecting(Array(note.leftovers.prefix(8).map(\.url)))
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 5) {
+                    full
+                    if let dismiss { bannerDismissButton(dismiss) }
                 }
-                .buttonStyle(PillButton(compact: true))
-
-                Button(L("Dọn thừa", "Clean")) {
-                    CleanerManager.shared.cleanAppLeftoverNotification(note)
+                HStack(spacing: 5) {
+                    compact
+                    if let dismiss { bannerDismissButton(dismiss) }
                 }
-                .buttonStyle(PillButton(prominent: true, compact: true))
-
-                bannerDismissButton()
             }
             .layoutPriority(1)
         }
@@ -2705,62 +2577,24 @@ struct BannerView: View {
         .frame(minHeight: 44)
     }
 
-    func updateAvailableRow(_ rel: Updater.Release) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: "arrow.down.circle.fill")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(NotchPalette.info)
-                .frame(width: 34, height: 34)
-                .background(Circle().fill(NotchPalette.info.opacity(0.18)))
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(L("Có bản cập nhật mới v\(rel.version)", "Super Notch v\(rel.version) Available"))
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                Text(L("Hiện tại v\(AppInfo.version) → v\(rel.version) · Bấm để xem hoặc cài",
-                       "Current v\(AppInfo.version) → v\(rel.version) · Click to view or install"))
-                    .font(.system(size: 10.5))
-                    .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.65))
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 4)
-
-            HStack(spacing: 5) {
-                Button(L("Chi tiết", "Details")) {
-                    m.dismissTransient()
-                    AppDelegate.shared?.showUpdateWindowOnly()
-                }
-                .buttonStyle(PillButton(compact: true))
-
-                if rel.canAutoInstall {
-                    Button(L("Cập nhật", "Update")) {
-                        m.dismissTransient()
-                        AppDelegate.shared?.updatePanel.show(attention: true)
-                        AppDelegate.shared?.updater.install(rel)
-                    }
-                    .buttonStyle(PillButton(prominent: true, tint: NotchPalette.info, compact: true))
-                } else {
-                    Button(L("Tải về", "Download")) {
-                        m.dismissTransient()
-                        NSWorkspace.shared.open(rel.directDownloadURL)
-                    }
-                    .buttonStyle(PillButton(prominent: true, tint: NotchPalette.info, compact: true))
-                }
-
-                bannerDismissButton()
-            }
-            .layoutPriority(1)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 4)
-        .frame(minHeight: 46)
+    /// Biểu tượng tròn bên trái thông báo: nền màu nhạt, ký hiệu cùng màu.
+    private func bannerIcon(_ symbol: String, tint: Color) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 18, weight: .semibold))
+            .foregroundStyle(tint)
+            .frame(width: Self.iconSize, height: Self.iconSize)
+            .background(Circle().fill(tint.opacity(0.18)))
     }
 
-    private func bannerDismissButton() -> some View {
+    /// Ảnh xem trước 48 × 36 bo góc (ảnh chụp, bản quay).
+    private func bannerThumb<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        content()
+            .frame(width: 48, height: 36)
+            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.white.opacity(0.25), lineWidth: 1))
+    }
+
+    private func bannerDismissButton(_ before: @escaping () -> Void = {}) -> some View {
         NotchMiniIconButton(
             symbol: "xmark",
             size: 24,
@@ -2769,18 +2603,22 @@ struct BannerView: View {
             fillOpacity: 0.14,
             help: L("Đóng thông báo", "Dismiss alert")
         ) {
+            before()
             m.dismissTransient()
         }
     }
 
-    private func bannerAction(_ symbol: String, _ title: String, tier: NotchButtonTier = .secondary, tint: Color? = nil, run: @escaping () -> Void) -> some View {
+    /// Nút có biểu tượng và tên; `compact` thì chỉ còn biểu tượng (tên vẫn có ở chú thích và VoiceOver).
+    private func bannerAction(_ symbol: String, _ title: String, tier: NotchButtonTier = .secondary, tint: Color? = nil, compact: Bool = false, run: @escaping () -> Void) -> some View {
         Button(action: run) {
             HStack(spacing: 4) {
                 Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
-                Text(title)
+                if !compact { Text(title) }
             }
         }
         .buttonStyle(NotchButtonStyle(tier, tint: tint, size: .compact))
+        .help(title)
+        .accessibilityLabel(title)
     }
 
     private func displayOSDRow(symbol: String, title: String, valueText: String, fraction: Double, tintHex: String) -> some View {
