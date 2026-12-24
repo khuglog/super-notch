@@ -341,6 +341,8 @@ enum NaturalTaskParser {
         case noon
         case afternoon
         case evening
+        /// "đêm": 1–5 giờ là rạng sáng, 6–11 giờ là buổi tối, 12 giờ là nửa đêm.
+        case night
         case am
         case pm
 
@@ -349,7 +351,7 @@ enum NaturalTaskParser {
             case .morning, .am: return 9
             case .noon: return 12
             case .afternoon: return 14
-            case .evening, .pm: return 19
+            case .evening, .night, .pm: return 19
             }
         }
 
@@ -359,6 +361,10 @@ enum NaturalTaskParser {
                 // "12 giờ tối" là nửa đêm, không phải trưa.
                 if hour == 12 { return 0 }
                 if (1...11).contains(hour) { return hour + 12 }
+                return hour
+            case .night:
+                if hour == 12 { return 0 }
+                if (6...11).contains(hour) { return hour + 12 }
                 return hour
             case .afternoon, .pm:
                 if (1...11).contains(hour) { return hour + 12 }
@@ -479,7 +485,7 @@ enum NaturalTaskParser {
 
     private nonisolated static func extractTime(from text: String) -> TimeMatch? {
         // 1. Vietnamese period BEFORE time: "tối 9h", "sáng 8h30", "chiều 2:30", "trưa 12 giờ"
-        let periodBeforePattern = #"(?<![\p{L}\d])(?:(?:vào\s+)?lúc\s+)?(sáng|sang|trưa|trua|chiều|chieu|tối|toi|đêm|dem)\s+(?:lúc\s+)?(\d{1,2})(?:(?:\s*(?:giờ|gio)\s*([0-5]?\d)?(?:\s*(?:phút|phut|p))?)|(?:h([0-5]?\d)?)|(?::([0-5]\d)))(?![\p{L}\d:])"#
+        let periodBeforePattern = #"(?<![\p{L}\d])(?:(?:vào\s+)?lúc\s+)?(sáng\s+sớm|sang\s+som|sáng|sang|trưa|trua|chiều|chieu|tối|toi|đêm|dem)\s+(?:lúc\s+)?(\d{1,2})(?:(?:\s*(?:giờ|gio)\s*([0-5]?\d)?(?:\s*(?:phút|phut|p))?)|(?:h([0-5]?\d)?)|(?::([0-5]\d)))(?![\p{L}\d:])"#
         if let m = firstMatch(pattern: periodBeforePattern, in: text) {
             let periodStr = group(1, in: m, text: text)
             if let hour = Int(group(2, in: m, text: text) ?? ""), (0...23).contains(hour) {
@@ -494,7 +500,7 @@ enum NaturalTaskParser {
         }
 
         // 2. Vietnamese "giờ" format: "9 giờ tối", "9 giờ 30 sáng", "14 giờ 15", "lúc 8 giờ"
-        let gioPattern = #"(?<![\p{L}\d])(?:(?:vào\s+)?lúc\s+|at\s+)?(\d{1,2})\s*(?:giờ|gio)(?:\s*([0-5]?\d)(?:\s*(?:phút|phut|p))?)?(?:\s*(sáng|sang|trưa|trua|chiều|chieu|tối|toi|đêm|dem|am|pm))?(?![\p{L}\d])"#
+        let gioPattern = #"(?<![\p{L}\d])(?:(?:vào\s+)?lúc\s+|at\s+)?(\d{1,2})\s*(?:giờ|gio)(?:\s*([0-5]?\d)(?:\s*(?:phút|phut|p))?)?(?:\s*(sáng\s+sớm|sang\s+som|sáng|sang|trưa|trua|chiều|chieu|tối|toi|đêm|dem|am|pm))?(?![\p{L}\d])"#
         if let m = firstMatch(pattern: gioPattern, in: text) {
             if let hour = Int(group(1, in: m, text: text) ?? ""), (0...23).contains(hour) {
                 let minute = group(2, in: m, text: text).flatMap(Int.init) ?? 0
@@ -508,7 +514,7 @@ enum NaturalTaskParser {
         }
 
         // 3. Compact "h" format: "9h30 tối", "9h sáng", "14h30", "lúc 8h"
-        let hPattern = #"(?<![\p{L}\d])(?:(?:vào\s+)?lúc\s+|at\s+)?(\d{1,2})h([0-5]?\d)?(?:\s*(sáng|sang|trưa|trua|chiều|chieu|tối|toi|đêm|dem|am|pm))?(?![\p{L}\d])"#
+        let hPattern = #"(?<![\p{L}\d])(?:(?:vào\s+)?lúc\s+|at\s+)?(\d{1,2})h([0-5]?\d)?(?:\s*(sáng\s+sớm|sang\s+som|sáng|sang|trưa|trua|chiều|chieu|tối|toi|đêm|dem|am|pm))?(?![\p{L}\d])"#
         if let m = firstMatch(pattern: hPattern, in: text) {
             if let hour = Int(group(1, in: m, text: text) ?? ""), (0...23).contains(hour) {
                 let minute = group(2, in: m, text: text).flatMap(Int.init) ?? 0
@@ -522,7 +528,7 @@ enum NaturalTaskParser {
         }
 
         // 4. Colon time format: "14:30", "9:30 pm", "3:15am", "at 9:00", "lúc 9:00 tối"
-        let colonPattern = #"(?<![\p{L}\d:])(?:(?:vào\s+)?lúc\s+|at\s+)?(\d{1,2}):([0-5]\d)(?:\s*(am|pm|a\.m\.|p\.m\.|sáng|sang|trưa|trua|chiều|chieu|tối|toi|đêm|dem))?(?![\p{L}\d:])"#
+        let colonPattern = #"(?<![\p{L}\d:])(?:(?:vào\s+)?lúc\s+|at\s+)?(\d{1,2}):([0-5]\d)(?:\s*(am|pm|a\.m\.|p\.m\.|sáng\s+sớm|sang\s+som|sáng|sang|trưa|trua|chiều|chieu|tối|toi|đêm|dem))?(?![\p{L}\d:])"#
         if let m = firstMatch(pattern: colonPattern, in: text) {
             if let hour = Int(group(1, in: m, text: text) ?? ""),
                let minute = Int(group(2, in: m, text: text) ?? ""),
@@ -875,8 +881,9 @@ enum NaturalTaskParser {
             resolvedMinute = 0
         }
 
-        // "12h đêm mai" / "tối nay 12h": nửa đêm sau ngày đã nói, tức 00:00 của ngày kế tiếp.
-        let extraDay = resolvedHour == 0 && effectivePeriod == .evening ? 1 : 0
+        // "12h đêm mai" / "tối nay 12h" / "2h đêm mai": nửa đêm hay rạng sáng sau ngày đã nói, tức ngày kế tiếp.
+        let afterMidnight = (effectivePeriod == .evening && resolvedHour == 0) || (effectivePeriod == .night && resolvedHour <= 5)
+        let extraDay = afterMidnight ? 1 : 0
 
         // Resolve target calendar day
         let todayStart = calendar.startOfDay(for: now)
@@ -972,11 +979,13 @@ enum NaturalTaskParser {
 
     private nonisolated static func parsePeriod(_ raw: String?) -> DayPeriod? {
         guard let s = raw?.lowercased() else { return nil }
+        // "sáng sớm" (có thể nhiều dấu cách) cũng là buổi sáng.
+        if s.hasPrefix("sáng") || s.hasPrefix("sang") { return .morning }
         switch s {
-        case "sáng", "sang": return .morning
         case "trưa", "trua": return .noon
         case "chiều", "chieu": return .afternoon
-        case "tối", "toi", "đêm", "dem": return .evening
+        case "tối", "toi": return .evening
+        case "đêm", "dem": return .night
         case "am", "a.m.": return .am
         case "pm", "p.m.": return .pm
         default: return nil
