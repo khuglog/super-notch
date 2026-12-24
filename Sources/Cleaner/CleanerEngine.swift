@@ -1350,7 +1350,12 @@ final class CleanerManager: ObservableObject {
 
         if enable {
             _ = runLaunchctl(["enable", target])
-            return runTool(executablePath: "/bin/launchctl", args: ["bootstrap", domain, item.plistURL.path]).exitCode == 0
+            // Đã nạp sẵn thì coi như bật xong: bootstrap lại sẽ báo lỗi dù dịch vụ vẫn chạy.
+            if runTool(executablePath: "/bin/launchctl", args: ["print", target]).exitCode == 0 { return true }
+            let res = runTool(executablePath: "/bin/launchctl", args: ["bootstrap", domain, item.plistURL.path])
+            let already = res.errorOutput.localizedCaseInsensitiveContains("already")
+            // 37 = đang chạy rồi; 5 kèm "already bootstrapped/loaded" = đã nạp.
+            return res.exitCode == 0 || res.exitCode == 37 || (res.exitCode == 5 && already)
         }
         let bootout = runTool(executablePath: "/bin/launchctl", args: ["bootout", domain, item.plistURL.path]).exitCode
         _ = runLaunchctl(["disable", target])
@@ -1427,21 +1432,10 @@ final class CleanerManager: ObservableObject {
         runTool(executablePath: "/bin/launchctl", args: args).output
     }
 
-    nonisolated private static func runTool(executablePath: String, args: [String]) -> (exitCode: Int32, output: String) {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: executablePath)
-        p.arguments = args
-        let pipe = Pipe()
-        p.standardOutput = pipe
-        p.standardError = FileHandle.nullDevice
-        do {
-            try p.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            p.waitUntilExit()
-            return (p.terminationStatus, String(data: data, encoding: .utf8) ?? "")
-        } catch {
-            return (-1, "")
-        }
+    nonisolated private static func runTool(executablePath: String, args: [String]) -> (exitCode: Int32, output: String, errorOutput: String) {
+        // lsregister dựng lại chỉ mục có thể mất vài phút.
+        guard let r = try? ProcessRunner.run(executable: executablePath, arguments: args, timeout: 180) else { return (-1, "", "") }
+        return (r.timedOut ? -1 : r.status, r.stdoutString, r.stderrString)
     }
 }
 

@@ -5181,23 +5181,17 @@ final class AppMusicBridge {
 
     nonisolated static func osa(_ lines: [String], completion: @escaping @Sendable (String?, String?) -> Void) {
         DispatchQueue.global(qos: .utility).async {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-            p.arguments = lines.flatMap { ["-e", $0] }
-            let out = Pipe(), err = Pipe()
-            p.standardOutput = out
-            p.standardError = err
-            do { try p.run() } catch {
+            let r: ProcessOutput
+            do {
+                // Hạn rộng: lần đầu macOS có thể hỏi quyền Tự động hoá trong lúc osascript đang chạy.
+                r = try ProcessRunner.run(executable: "/usr/bin/osascript", arguments: lines.flatMap { ["-e", $0] }, timeout: 60)
+            } catch {
                 completion(nil, error.localizedDescription)
                 return
             }
-            // Đọc hết trước khi chờ thoát, tránh kẹt khi kết quả lớn (ảnh bìa).
-            let od = out.fileHandleForReading.readDataToEndOfFile()
-            let ed = err.fileHandleForReading.readDataToEndOfFile()
-            p.waitUntilExit()
-            let o = String(data: od, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let e = String(data: ed, encoding: .utf8)
-            completion(o?.isEmpty == true ? nil : o, e?.isEmpty == true ? nil : e)
+            let o = r.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+            let e = r.timedOut ? "timeout" : r.stderrString
+            completion(o.isEmpty ? nil : o, e.isEmpty ? nil : e)
         }
     }
 }
@@ -7367,12 +7361,8 @@ enum Installer {
             let zip = dir.appendingPathComponent("update.zip")
             try zipData.write(to: zip)
             let out = dir.appendingPathComponent("unpacked")
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-            p.arguments = ["-x", "-k", zip.path, out.path]
-            try p.run()
-            p.waitUntilExit()
-            guard p.terminationStatus == 0 else { throw UpdateError.failed("ditto \(p.terminationStatus)") }
+            let r = try ProcessRunner.run(executable: "/usr/bin/ditto", arguments: ["-x", "-k", zip.path, out.path], timeout: 120)
+            guard r.status == 0, !r.timedOut else { throw UpdateError.failed("ditto \(r.status)") }
             let app = out.appendingPathComponent("SuperNotch.app")
             guard fm.fileExists(atPath: app.path) else { throw UpdateError.badApp }
             return (app, dir)

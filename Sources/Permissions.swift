@@ -548,13 +548,7 @@ final class PermissionCenter: ObservableObject {
         let bundleID = Bundle.main.bundleIdentifier
         Task.detached(priority: .userInitiated) {
             if let id = bundleID {
-                let p = Process()
-                p.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
-                p.arguments = ["reset", service, id]
-                p.standardOutput = FileHandle.nullDevice
-                p.standardError = FileHandle.nullDevice
-                try? p.run()
-                p.waitUntilExit()
+                _ = try? ProcessRunner.run(executable: "/usr/bin/tccutil", arguments: ["reset", service, id], timeout: 10)
             }
             await MainActor.run {
                 completion()

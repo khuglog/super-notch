@@ -927,23 +927,12 @@ final class BluetoothBatteryService: NSObject {
     }
 
     private nonisolated static func runSystemProfilerBluetooth() -> [BluetoothDeviceBattery] {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler")
-        process.arguments = ["SPBluetoothDataType", "-json"]
-
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-
-        do {
-            try process.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            guard process.terminationStatus == 0 else { return [] }
-            return BluetoothBatteryParser.parseSystemProfilerJSON(data)
-        } catch {
-            return []
-        }
+        guard let result = try? ProcessRunner.run(
+            executable: "/usr/sbin/system_profiler",
+            arguments: ["SPBluetoothDataType", "-json"],
+            timeout: 20
+        ), result.status == 0, !result.timedOut else { return [] }
+        return BluetoothBatteryParser.parseSystemProfilerJSON(result.stdout)
     }
 }
 
@@ -1646,19 +1635,8 @@ final class MacSystemIntegrationService {
     }
 
     private nonisolated static func runPrivilegedPmsetLowPowerMode(_ value: Int) -> Bool {
-        let scriptSource = "do shell script \"/usr/bin/pmset -a lowpowermode \(value)\" with administrator privileges"
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", scriptSource]
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-            process.waitUntilExit()
-            return process.terminationStatus == 0
-        } catch {
-            return false
-        }
+        let prompt = L("Super Notch cần quyền quản trị để đổi Chế độ nguồn điện thấp.", "Super Notch needs administrator access to change Low Power Mode.")
+        return HiDPIPrivileged.run(shell: "/usr/bin/pmset -a lowpowermode \(value)", prompt: prompt) == .success
     }
 
     private static let displayServicesHandle = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_LAZY)

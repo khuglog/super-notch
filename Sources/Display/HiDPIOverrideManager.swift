@@ -464,20 +464,15 @@ enum HiDPIPrivileged {
     /// Chạy đồng bộ (gọi ngoài luồng chính). Người dùng bấm Huỷ ở hộp mật khẩu → lỗi -128 → `.cancelled`.
     static func run(shell: String, prompt: String) -> HiDPIPrivilegedOutcome {
         let script = "do shell script \(appleScriptString(shell)) with prompt \(appleScriptString(prompt)) with administrator privileges"
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        p.arguments = ["-e", script]
-        let err = Pipe()
-        p.standardError = err
-        p.standardOutput = FileHandle.nullDevice
+        let result: ProcessOutput
         do {
-            try p.run()
+            // Hộp mật khẩu có thể chờ người dùng rất lâu: hạn 1 giờ coi như không giới hạn.
+            result = try ProcessRunner.run(executable: "/usr/bin/osascript", arguments: ["-e", script], timeout: 3600)
         } catch {
             return .failed(error.localizedDescription)
         }
-        p.waitUntilExit()
-        let msg = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        if p.terminationStatus == 0 { return .success }
+        let msg = result.stderrString
+        if result.status == 0 && !result.timedOut { return .success }
         if msg.contains("-128") { return .cancelled }
         var clean = msg.trimmingCharacters(in: .whitespacesAndNewlines)
         if let r = clean.range(of: "execution error: ") { clean = String(clean[r.upperBound...]) }
