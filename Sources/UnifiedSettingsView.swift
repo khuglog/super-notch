@@ -2950,10 +2950,7 @@ struct SettingsView: View {
             if let copyID {
                 let isCopied = copiedField == copyID
                 Button {
-                    let pb = NSPasteboard.general
-                    pb.clearContents()
-                    pb.setString(value, forType: .string)
-                    ClipboardWatcher.shared?.ignore(pb.changeCount)
+                    ClipboardWatcher.writeQuietly(string: value)
                     copiedField = copyID
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                         if copiedField == copyID { copiedField = nil }

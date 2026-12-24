@@ -6992,10 +6992,7 @@ struct BugReportView: View {
                         .glassButton(fullWidth: true)
 
                         Button {
-                            let pb = NSPasteboard.general
-                            pb.clearContents()
-                            pb.setString(info + "\n\n" + BugReport.log, forType: .string)
-                            ClipboardWatcher.shared?.ignore(pb.changeCount)
+                            ClipboardWatcher.writeQuietly(string: info + "\n\n" + BugReport.log)
                             copied = true
                         } label: {
                             Text(copied ? L("Đã sao chép", "Copied") : L("Sao chép kèm nhật ký", "Copy with log"))
@@ -7943,11 +7940,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func copyDiag() {
-        let text = AppInfo.diagnostics + "\n\n" + BugReport.log
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(text, forType: .string)
-        ClipboardWatcher.shared?.ignore(pb.changeCount)
+        ClipboardWatcher.writeQuietly(string: AppInfo.diagnostics + "\n\n" + BugReport.log)
     }
 }
 

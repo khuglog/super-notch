@@ -233,21 +233,24 @@ enum Selection {
         FileCutMove.shared.clipboardRestored(from: run.before, to: pb.changeCount)
     }
 
-    static func snapshot(_ pb: NSPasteboard) -> [[NSPasteboard.PasteboardType: Data]] {
+    /// Chụp mọi kiểu dữ liệu của bộ nhớ tạm (tối đa 25 MB; có PNG thì bỏ TIFF).
+    /// `forStack` (Copy liên tục): bỏ các dấu `org.nspasteboard.*` và quá 25 MB thì bỏ cả bản chụp (trả rỗng).
+    /// Trả lại bộ nhớ tạm thì giữ các dấu đó, để mật khẩu (ConcealedType) vẫn được app khác bỏ qua.
+    static func snapshot(_ pb: NSPasteboard, forStack: Bool = false) -> [[NSPasteboard.PasteboardType: Data]] {
         let maxTotal = 25 * 1024 * 1024
         var total = 0
         var out: [[NSPasteboard.PasteboardType: Data]] = []
         for item in pb.pasteboardItems ?? [] {
             var d: [NSPasteboard.PasteboardType: Data] = [:]
-            var hasPNG = false
-            for t in item.types {
-                if t.rawValue.hasPrefix("dyn.") { continue }
-                if t == .png { hasPNG = true }
-            }
-            for t in item.types {
-                if t.rawValue.hasPrefix("dyn.") { continue }
-                if hasPNG && t == .tiff { continue }
-                guard let data = item.data(forType: t), total + data.count <= maxTotal else { continue }
+            let types = item.types
+            for t in types {
+                if t.rawValue.hasPrefix("dyn.") || (forStack && t.rawValue.hasPrefix("org.nspasteboard.")) { continue }
+                if t == .tiff && types.contains(.png) { continue }
+                guard let data = item.data(forType: t) else { continue }
+                if total + data.count > maxTotal {
+                    if forStack { return [] }
+                    continue
+                }
                 total += data.count
                 d[t] = data
             }
@@ -497,10 +500,7 @@ final class TranslateModel: ObservableObject {
     private func pasteReplace() {
         let pb = NSPasteboard.general
         let saved = Selection.snapshot(pb)
-        pb.clearContents()
-        pb.setString(output, forType: .string)
-        let injectedChange = pb.changeCount
-        ClipboardWatcher.shared?.ignore(injectedChange)
+        let injectedChange = ClipboardWatcher.writeQuietly(string: output)
         AppDelegate.shared?.controller.collapse()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
             // Tai thỏ còn giữ phím thì ⌘V sẽ rơi vào Super Notch: thôi, để bản dịch trong bộ nhớ tạm cho người dùng tự dán.

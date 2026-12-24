@@ -1027,6 +1027,16 @@ final class ClipboardWatcher {
         ignore(pb.changeCount)
     }
 
+    /// Đặt chữ lên bộ nhớ tạm mà không ghi vào lịch sử (chạy được cả khi khối Bộ nhớ tạm tắt). Trả về số đếm mới.
+    @discardableResult
+    static func writeQuietly(string s: String) -> Int {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(s, forType: .string)
+        shared?.ignore(pb.changeCount)
+        return pb.changeCount
+    }
+
     /// Đưa một mục (vừa lấy ra khỏi Riêng tư) về đầu lịch sử.
     func reinsert(_ item: ClipItem) { add(item) }
 

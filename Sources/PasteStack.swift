@@ -135,7 +135,8 @@ final class PasteStack {
         guard let m = model, m.stack != nil else { return }
         m.stack?.append(item)
         // Giới hạn RAM: tổng bản chụp tối đa ~150 MB; vượt thì mục đó dán dạng thường (chữ / ảnh / file).
-        if let snap = Self.snapshot() {
+        let snap = Selection.snapshot(.general, forStack: true)
+        if !snap.isEmpty {
             let size = snap.reduce(0) { $0 + $1.values.reduce(0) { $0 + $1.count } }
             if snapshotBytes + size <= 150_000_000 {
                 snapshots[item.id] = snap
@@ -149,29 +150,6 @@ final class PasteStack {
     /// Bản chụp đầy đủ bộ nhớ tạm lúc copy (chữ có định dạng, link, ảnh…), chỉ giữ trong RAM khi Copy liên tục đang bật.
     private var snapshots: [UUID: [[NSPasteboard.PasteboardType: Data]]] = [:]
 
-    /// Chụp mọi kiểu dữ liệu của bộ nhớ tạm hiện tại (giới hạn 25 MB để không ngốn RAM với ảnh lớn).
-    private static func snapshot() -> [[NSPasteboard.PasteboardType: Data]]? {
-        guard let items = NSPasteboard.general.pasteboardItems, !items.isEmpty else { return nil }
-        var total = 0
-        var out: [[NSPasteboard.PasteboardType: Data]] = []
-        for it in items {
-            var dict: [NSPasteboard.PasteboardType: Data] = [:]
-            let types = it.types
-            for t in types {
-                // Có PNG thì bỏ TIFF (thường nặng gấp nhiều lần, chưa nén).
-                if t == .tiff && types.contains(.png) { continue }
-                // Bỏ các kiểu đánh dấu tạm của hệ thống / trình quản lý bộ nhớ tạm.
-                if t.rawValue.hasPrefix("dyn.") || t.rawValue.hasPrefix("org.nspasteboard.") { continue }
-                guard let d = it.data(forType: t) else { continue }
-                total += d.count
-                if total > 25_000_000 { return nil }
-                dict[t] = d
-            }
-            if !dict.isEmpty { out.append(dict) }
-        }
-        return out.isEmpty ? nil : out
-    }
-
     /// Dán lại đúng như lúc copy (giữ định dạng). Không có bản chụp thì dán phần chữ / ảnh / file như cũ.
     private func write(_ item: ClipItem) {
         guard let snap = snapshots[item.id] else {
@@ -179,13 +157,7 @@ final class PasteStack {
             return
         }
         let pb = NSPasteboard.general
-        pb.clearContents()
-        let items: [NSPasteboardItem] = snap.map { dict in
-            let pi = NSPasteboardItem()
-            for (t, d) in dict { pi.setData(d, forType: t) }
-            return pi
-        }
-        pb.writeObjects(items)
+        Selection.restore(pb, snap)
         ClipboardWatcher.shared?.ignore(pb.changeCount)
     }
 
