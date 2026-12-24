@@ -570,7 +570,37 @@ struct AppEnergyUsage: Identifiable, Equatable, Sendable {
     let pid: pid_t
     let name: String
     let bundleIdentifier: String?
-    let cpuPercent: Double
+    /// Công suất trung bình (W) trong cửa sổ đo, gồm cả các tiến trình con / tiến trình làm hộ của app.
+    let averageWatts: Double
+
+    /// 0.9995 W trở lên làm tròn thành "1.0 W", tránh hiện "1000 mW".
+    var wattsText: String {
+        averageWatts >= 0.9995 ? String(format: "%.1f W", averageWatts) : String(format: "%.0f mW", averageWatts * 1000)
+    }
+}
+
+/// Danh sách app tiêu tốn năng lượng, đo bằng điện năng thật trong cửa sổ tối đa 60 phút.
+struct EnergyConsumersReport: Equatable, Sendable {
+    var apps: [AppEnergyUsage] = []
+    /// Độ dài thật của cửa sổ đo (giây); 0 khi chưa có lần chụp nào để so.
+    var windowSeconds: TimeInterval = 0
+    /// false khi macOS không báo điện năng theo tiến trình (ví dụ Mac Intel).
+    var isMeasurable = true
+
+    /// Cửa sổ dưới 2 phút (vừa mở app) thì số liệu còn non.
+    var isCollecting: Bool { windowSeconds < 120 }
+    var windowMinutes: Int { max(1, Int((windowSeconds / 60).rounded())) }
+
+    var caption: String {
+        isCollecting ? L("Đang thu thập số liệu…", "Collecting data…")
+            : L("Trung bình \(windowMinutes) phút qua", "Average over the last \(windowMinutes) min")
+    }
+
+    var emptyText: String {
+        if !isMeasurable { return L("Máy Mac này không báo điện năng theo từng app.", "This Mac does not report energy per app.") }
+        if isCollecting { return L("Đang thu thập số liệu…", "Collecting data…") }
+        return L("Không có app tiêu tốn nhiều năng lượng.", "No apps using significant energy.")
+    }
 }
 
 // MARK: - Charge Limit & Override

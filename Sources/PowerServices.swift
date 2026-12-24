@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import AVFoundation
+import Combine
 import CoreBluetooth
 import Darwin
 import Foundation
@@ -297,190 +298,256 @@ final class JSONBatteryHistoryStore {
 
 // MARK: - Top Energy Consuming Apps
 
+/// Một lần chụp điện năng đã dùng (cộng dồn từ lúc khởi động) của mọi tiến trình đọc được.
+struct EnergySnapshot: Sendable {
+    struct Process: Sendable, Equatable {
+        /// Điện năng ròng (nJ): CPU của chính nó + phần tiến trình khác làm hộ nó − phần nó làm hộ tiến trình khác.
+        let nanojoules: Int64
+        /// Mốc khởi động (`ri_proc_start_abstime`), để PID bị dùng lại không bị coi là cùng tiến trình.
+        let startAbsTime: UInt64
+    }
+
+    let timestamp: Date
+    /// `mach_absolute_time()` lúc bắt đầu chụp, cùng thang với `startAbsTime`.
+    let machTime: UInt64
+    let processes: [pid_t: Process]
+}
+
+/// Đo điện năng thật (`proc_pid_rusage`) trong cửa sổ dài tới 60 phút, để việc mở danh sách ra xem
+/// (lúc Super Notch đang vẽ) không làm lệch kết quả.
 @MainActor
 final class ProcessEnergyConsumerService {
-    private struct Snapshot: Sendable {
-        let timestamp: Date
-        let cpuTicksByPID: [pid_t: UInt64]
+    typealias AppTable = [pid_t: (name: String, bundleID: String?)]
+
+    nonisolated static let ringInterval: TimeInterval = 600
+    nonisolated static let windowLength: TimeInterval = 3600
+    /// Bộ hẹn giờ được trễ tới 60 giây, nên lần chụp 60 phút trước vẫn được giữ.
+    nonisolated static let windowSlack: TimeInterval = 90
+    private static let maxSnapshots = 7
+    private static let viewRefreshInterval: TimeInterval = 30
+
+    private var ring: [EnergySnapshot] = []
+    private var ringTimer: Timer?
+    private var viewTimer: Timer?
+    private var awakeObserver: AnyCancellable?
+    private var refreshTask: Task<Void, Never>?
+    private var isRecording = false
+
+    /// Chụp mỗi 10 phút khi bật cài đặt và dịch vụ Pin đang chạy; dừng khi màn hình ngủ / khoá.
+    func startRecording() {
+        guard !isRecording else { return }
+        isRecording = true
+        awakeObserver = ScreenActivity.shared.$isAwake
+            .removeDuplicates()
+            .sink { [weak self] awake in
+                MainActor.assumeIsolated { self?.setScreenAwake(awake) }
+            }
     }
 
-    private struct AppDescriptor: Sendable {
-        let pid: pid_t
-        let name: String
-        let bundleID: String?
+    func stopRecording() {
+        stopViewing()
+        isRecording = false
+        awakeObserver = nil
+        ringTimer?.invalidate()
+        ringTimer = nil
+        refreshTask?.cancel()
+        refreshTask = nil
+        ring.removeAll()
     }
 
-    private var previousSample: Snapshot?
-    private var timer: Timer?
-    private var sampleTask: Task<Void, Never>?
-    private var isSampling = false
-
-    func startMonitoring(onUpdate: @escaping @MainActor ([AppEnergyUsage]) -> Void) {
-        stopMonitoring()
+    /// Danh sách đang hiện: làm mới ngay rồi mỗi 30 giây (một lần chụp, vài ms).
+    func startViewing(onUpdate: @escaping @MainActor (EnergyConsumersReport) -> Void) {
+        guard isRecording, viewTimer == nil else { return }
         refreshNow(completion: onUpdate)
-        timer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
+        let timer = Timer(timeInterval: Self.viewRefreshInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard ScreenActivity.shared.isAwake else { return }
                 self?.refreshNow(completion: onUpdate)
             }
         }
+        timer.tolerance = 5
+        RunLoop.main.add(timer, forMode: .common)
+        viewTimer = timer
     }
 
-    func stopMonitoring() {
-        timer?.invalidate()
-        timer = nil
-        sampleTask?.cancel()
-        sampleTask = nil
-        isSampling = false
+    func stopViewing() {
+        viewTimer?.invalidate()
+        viewTimer = nil
     }
 
-    func refreshNow(completion: (@MainActor ([AppEnergyUsage]) -> Void)? = nil) {
-        guard !isSampling else { return }
-        isSampling = true
-
-        let baseline = previousSample
-        let runningApps: [AppDescriptor] = NSWorkspace.shared.runningApplications.compactMap { app in
-            guard app.activationPolicy != .prohibited else { return nil }
-            let name = app.localizedName ?? app.bundleIdentifier ?? "App"
-            return AppDescriptor(pid: app.processIdentifier, name: name, bundleID: app.bundleIdentifier)
-        }
-
-        sampleTask?.cancel()
-        sampleTask = Task { @MainActor [weak self] in
-            let (current, consumers) = await Task.detached(priority: .utility) { () -> (Snapshot, [AppEnergyUsage]) in
-                let first = baseline ?? Self.captureSnapshot()
-                if baseline == nil {
-                    try? await Task.sleep(for: .milliseconds(500))
-                }
-                guard !Task.isCancelled else {
-                    return (Snapshot(timestamp: Date(), cpuTicksByPID: [:]), [])
-                }
+    /// So một lần chụp mới với lần chụp CŨ NHẤT còn trong cửa sổ 60 phút.
+    func refreshNow(completion: @escaping @MainActor (EnergyConsumersReport) -> Void) {
+        guard isRecording else { return }
+        let ring = self.ring
+        let apps = Self.runningApps()
+        refreshTask?.cancel()
+        refreshTask = Task { @MainActor [weak self] in
+            let (current, report) = await Task.detached(priority: .utility) { () -> (EnergySnapshot, EnergyConsumersReport?) in
                 let current = Self.captureSnapshot()
-                let consumers = Self.computeTopConsumers(from: first, to: current, runningApps: runningApps)
-                return (current, consumers)
+                let oldest = ring.first { current.timestamp.timeIntervalSince($0.timestamp) <= Self.windowLength + Self.windowSlack }
+                guard let oldest else { return (current, nil) }
+                return (current, Self.makeReport(from: oldest, to: current, appPIDs: apps) { Self.appOwner(of: $0, appPIDs: apps) })
             }.value
-
-            guard let self else { return }
-            self.isSampling = false
-            guard !Task.isCancelled else { return }
-            self.previousSample = current
-            completion?(consumers)
+            guard let self, !Task.isCancelled else { return }
+            // Chưa có lần chụp nào trong cửa sổ: lần này làm mốc cho lần sau.
+            if report == nil { self.append(current) }
+            completion(report ?? EnergyConsumersReport())
         }
     }
 
-    nonisolated static func computeTopConsumers(
-        from baseline: (timestamp: Date, cpuTicksByPID: [pid_t: UInt64]),
-        to current: (timestamp: Date, cpuTicksByPID: [pid_t: UInt64]),
-        parentByPID: [pid_t: pid_t],
-        appPIDs: [pid_t: (name: String, bundleID: String?)],
-        machTimebase: mach_timebase_info_data_t
-    ) -> [AppEnergyUsage] {
-        let elapsedSeconds = current.timestamp.timeIntervalSince(baseline.timestamp)
-        guard elapsedSeconds > 0.05 else { return [] }
+    private func setScreenAwake(_ awake: Bool) {
+        ringTimer?.invalidate()
+        ringTimer = nil
+        guard awake else { return }
+        // Vừa thức: chụp ngay. Khoảng ngủ vẫn tính theo giờ thực, chia đều vào công suất trung bình.
+        recordSnapshot()
+        let timer = Timer(timeInterval: Self.ringInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.recordSnapshot() }
+        }
+        timer.tolerance = 60
+        RunLoop.main.add(timer, forMode: .common)
+        ringTimer = timer
+    }
 
-        let denom = max(UInt64(machTimebase.denom), 1)
-        let numer = UInt64(machTimebase.numer)
-        var cpuPercentByAppPID: [pid_t: Double] = [:]
+    private func recordSnapshot() {
+        Task { @MainActor [weak self] in
+            let snapshot = await Task.detached(priority: .utility) { Self.captureSnapshot() }.value
+            self?.append(snapshot)
+        }
+    }
 
-        for (pid, currentTicks) in current.cpuTicksByPID {
-            guard let oldTicks = baseline.cpuTicksByPID[pid], currentTicks >= oldTicks else { continue }
-            let deltaTicks = currentTicks - oldTicks
-            guard deltaTicks > 0 else { continue }
+    private func append(_ snapshot: EnergySnapshot) {
+        guard isRecording else { return }
+        ring.append(snapshot)
+        ring.sort { $0.timestamp < $1.timestamp }
+        let newest = ring[ring.count - 1].timestamp
+        ring.removeAll { newest.timeIntervalSince($0.timestamp) > Self.windowLength + Self.windowSlack }
+        // Lần chụp lúc thức dậy có thể làm vượt 7: bỏ lần ở giữa, giữ lần cũ nhất làm mốc cửa sổ.
+        while ring.count > Self.maxSnapshots { ring.remove(at: 1) }
+    }
 
-            let deltaSeconds = (Double(deltaTicks) * Double(numer) / Double(denom)) / 1_000_000_000.0
-            let cpuPercent = (deltaSeconds / elapsedSeconds) * 100.0
-            guard cpuPercent >= 0.2 else { continue }
+    static func runningApps() -> AppTable {
+        var table: AppTable = [:]
+        for app in NSWorkspace.shared.runningApplications where app.activationPolicy != .prohibited {
+            table[app.processIdentifier] = (app.localizedName ?? app.bundleIdentifier ?? "App", app.bundleIdentifier)
+        }
+        return table
+    }
 
-            var cursor = pid
+    // MARK: Phép tính (thuần, có kiểm thử)
+
+    /// Điện năng mỗi tiến trình dùng trong khoảng [old, new] (nJ).
+    nonisolated static func energyDeltas(from old: EnergySnapshot, to new: EnergySnapshot) -> [pid_t: Int64] {
+        var deltas: [pid_t: Int64] = [:]
+        for (pid, current) in new.processes {
+            if let previous = old.processes[pid], previous.startAbsTime == current.startAbsTime {
+                deltas[pid] = max(0, current.nanojoules - previous.nanojoules)
+            } else if current.startAbsTime >= old.machTime {
+                // Khởi động sau lần chụp cũ (kể cả PID bị dùng lại): tính từ lúc nó khởi động.
+                deltas[pid] = max(0, current.nanojoules)
+            }
+            // Còn lại: chạy từ trước nhưng lần chụp cũ không đọc được, không có mốc nên bỏ qua.
+        }
+        return deltas
+    }
+
+    /// App chịu trách nhiệm cho tiến trình: đi từ tiến trình "chịu trách nhiệm" (như Activity Monitor),
+    /// không được thì lần theo tiến trình cha, tối đa 5 bậc.
+    nonisolated static func owner(
+        of pid: pid_t,
+        responsible: pid_t?,
+        parentOf: (pid_t) -> pid_t?,
+        isApp: (pid_t) -> Bool
+    ) -> pid_t? {
+        func walk(from start: pid_t) -> pid_t? {
+            var cursor = start
             var depth = 0
-            while appPIDs[cursor] == nil && depth < 5 {
-                guard let parent = parentByPID[cursor], parent > 1, parent != cursor else { break }
+            while !isApp(cursor) && depth < 5 {
+                guard let parent = parentOf(cursor), parent > 1, parent != cursor else { break }
                 cursor = parent
                 depth += 1
             }
+            return isApp(cursor) ? cursor : nil
+        }
+        if let responsible, responsible > 0, responsible != pid, let app = walk(from: responsible) { return app }
+        return walk(from: pid)
+    }
 
-            if appPIDs[cursor] != nil {
-                cpuPercentByAppPID[cursor, default: 0] += cpuPercent
-            }
+    nonisolated static func makeReport(
+        from old: EnergySnapshot,
+        to new: EnergySnapshot,
+        appPIDs: AppTable,
+        ownerOf: (pid_t) -> pid_t?
+    ) -> EnergyConsumersReport {
+        let seconds = new.timestamp.timeIntervalSince(old.timestamp)
+        guard seconds >= 1 else { return EnergyConsumersReport() }
+
+        var total: Int64 = 0
+        var byApp: [pid_t: Int64] = [:]
+        for (pid, nanojoules) in energyDeltas(from: old, to: new) where nanojoules > 0 {
+            total += nanojoules
+            if let app = ownerOf(pid) { byApp[app, default: 0] += nanojoules }
         }
 
-        return cpuPercentByAppPID
-            .compactMap { pid, totalCPU -> AppEnergyUsage? in
-                guard totalCPU >= 1.0, let meta = appPIDs[pid] else { return nil }
-                return AppEnergyUsage(
-                    id: "\(pid)",
-                    pid: pid,
-                    name: meta.name,
-                    bundleIdentifier: meta.bundleID,
-                    cpuPercent: totalCPU
-                )
+        let apps = byApp
+            .compactMap { pid, nanojoules -> AppEnergyUsage? in
+                let watts = Double(nanojoules) / 1_000_000_000 / seconds
+                guard watts >= 0.05, let meta = appPIDs[pid] else { return nil }
+                return AppEnergyUsage(id: "\(pid)", pid: pid, name: meta.name, bundleIdentifier: meta.bundleID, averageWatts: watts)
             }
-            .sorted { $0.cpuPercent > $1.cpuPercent }
+            .sorted { $0.averageWatts > $1.averageWatts }
             .prefix(5)
-            .map { $0 }
+        return EnergyConsumersReport(apps: Array(apps), windowSeconds: seconds, isMeasurable: total > 0)
     }
 
-    private nonisolated static func computeTopConsumers(
-        from baseline: Snapshot,
-        to current: Snapshot,
-        runningApps: [AppDescriptor]
-    ) -> [AppEnergyUsage] {
-        var timebase = mach_timebase_info_data_t()
-        mach_timebase_info(&timebase)
+    // MARK: Đọc từ hệ thống
 
-        let parentMap = captureParentPIDMap(for: Array(current.cpuTicksByPID.keys))
-        var appMap: [pid_t: (name: String, bundleID: String?)] = [:]
-        for app in runningApps {
-            appMap[app.pid] = (app.name, app.bundleID)
-        }
+    private typealias ResponsiblePIDFunction = @convention(c) (pid_t) -> pid_t
 
-        return computeTopConsumers(
-            from: (baseline.timestamp, baseline.cpuTicksByPID),
-            to: (current.timestamp, current.cpuTicksByPID),
-            parentByPID: parentMap,
-            appPIDs: appMap,
-            machTimebase: timebase
-        )
+    /// API riêng của macOS (Activity Monitor dùng): WebKit.WebContent → Safari, Chrome Helper → Chrome…
+    private nonisolated static let responsiblePIDFunction: ResponsiblePIDFunction? = {
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid") else { return nil }
+        return unsafeBitCast(symbol, to: ResponsiblePIDFunction.self)
+    }()
+
+    nonisolated static func appOwner(of pid: pid_t, appPIDs: AppTable) -> pid_t? {
+        owner(of: pid, responsible: responsiblePIDFunction?(pid), parentOf: parentPID, isApp: { appPIDs[$0] != nil })
     }
 
-    private nonisolated static func captureSnapshot() -> Snapshot {
+    nonisolated static func captureSnapshot() -> EnergySnapshot {
+        // Lấy mốc trước khi duyệt: tiến trình khởi động giữa chừng có start ≥ machTime nên lần sau tính từ 0.
+        let timestamp = Date()
+        let machTime = mach_absolute_time()
         let bufferCount = proc_listallpids(nil, 0)
-        guard bufferCount > 0 else { return Snapshot(timestamp: Date(), cpuTicksByPID: [:]) }
+        guard bufferCount > 0 else { return EnergySnapshot(timestamp: timestamp, machTime: machTime, processes: [:]) }
 
         var pids = [pid_t](repeating: 0, count: Int(bufferCount) + 32)
-        let bytesReturned = pids.withUnsafeMutableBytes { rawBuffer in
+        // Khác proc_listpids: proc_listallpids trả về SỐ PID chứ không phải số byte.
+        let pidCount = pids.withUnsafeMutableBytes { rawBuffer in
             proc_listallpids(rawBuffer.baseAddress, Int32(rawBuffer.count))
         }
-        guard bytesReturned > 0 else { return Snapshot(timestamp: Date(), cpuTicksByPID: [:]) }
+        guard pidCount > 0 else { return EnergySnapshot(timestamp: timestamp, machTime: machTime, processes: [:]) }
 
-        let count = Int(bytesReturned) / MemoryLayout<pid_t>.stride
-        var ticksByPID: [pid_t: UInt64] = [:]
-        ticksByPID.reserveCapacity(count)
-
-        let taskInfoSize = Int32(MemoryLayout<proc_taskinfo>.stride)
-        for i in 0..<count {
-            let pid = pids[i]
-            guard pid > 1 else { continue }
-            var info = proc_taskinfo()
-            let res = proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, taskInfoSize)
-            if res == taskInfoSize {
-                ticksByPID[pid] = info.pti_total_user &+ info.pti_total_system
+        let count = min(Int(pidCount), pids.count)
+        var processes: [pid_t: EnergySnapshot.Process] = [:]
+        processes.reserveCapacity(count)
+        for pid in pids.prefix(count) where pid > 1 {
+            var info = rusage_info_v6()
+            let result = withUnsafeMutablePointer(to: &info) { pointer in
+                pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V6, $0) }
             }
+            // EPERM: tiến trình của root / người dùng khác, không phải app của người dùng.
+            guard result == 0 else { continue }
+            let net = Int64(clamping: info.ri_energy_nj) + Int64(clamping: info.ri_billed_energy) - Int64(clamping: info.ri_serviced_energy)
+            processes[pid] = .init(nanojoules: net, startAbsTime: info.ri_proc_start_abstime)
         }
-        return Snapshot(timestamp: Date(), cpuTicksByPID: ticksByPID)
+        return EnergySnapshot(timestamp: timestamp, machTime: machTime, processes: processes)
     }
 
-    private nonisolated static func captureParentPIDMap(for pids: [pid_t]) -> [pid_t: pid_t] {
-        var parents: [pid_t: pid_t] = [:]
-        parents.reserveCapacity(pids.count)
-        let bsdSize = Int32(MemoryLayout<proc_bsdinfo>.stride)
-        for pid in pids {
-            var bsd = proc_bsdinfo()
-            let res = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, bsdSize)
-            if res == bsdSize {
-                parents[pid] = pid_t(bsd.pbi_ppid)
-            }
-        }
-        return parents
+    private nonisolated static func parentPID(_ pid: pid_t) -> pid_t? {
+        var bsd = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.stride)
+        return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, size) == size ? pid_t(bsd.pbi_ppid) : nil
     }
 }
 

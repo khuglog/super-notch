@@ -179,7 +179,6 @@ final class PowerMenuBarController: NSObject, NSPopoverDelegate {
         power.refreshBattery()
         power.refreshChargeLimitStatus()
         power.refreshBluetooth()
-        power.refreshEnergyConsumers()
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         NSApp.activate()
 
@@ -578,7 +577,9 @@ struct PowerMenuBarPopoverView: View {
         VStack(spacing: 10) {
             batteryHeaderCard
             expandableBatteryInfoCard
-            expandableEnergyAppsCard
+            if settings.showEnergyConsumers {
+                expandableEnergyAppsCard
+            }
             connectedDevicesCard
             // Giữ thức thuộc khối Tập trung: khối tắt thì ẩn thẻ (Chế độ Thuyết trình vẫn tự giữ thức).
             if features.enabled.contains(.timer) {
@@ -741,7 +742,6 @@ struct PowerMenuBarPopoverView: View {
             Button {
                 withAnimation(.easeInOut(duration: 0.18)) {
                     isEnergyAppsExpanded.toggle()
-                    if isEnergyAppsExpanded { power.refreshEnergyConsumers() }
                 }
             } label: {
                 HStack(spacing: 8) {
@@ -759,14 +759,14 @@ struct PowerMenuBarPopoverView: View {
 
             if isEnergyAppsExpanded {
                 Divider().padding(.horizontal, 12)
-                if power.topEnergyApps.isEmpty {
-                    Text(L("Không có app tiêu tốn nhiều năng lượng lúc này.", "No apps using significant energy right now."))
+                if power.energyReport.apps.isEmpty {
+                    Text(power.energyReport.emptyText)
                         .font(.caption).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
                 } else {
                     VStack(spacing: 8) {
-                        ForEach(power.topEnergyApps) { app in
+                        ForEach(power.energyReport.apps) { app in
                             HStack(spacing: 8) {
                                 if let nsIcon = NSRunningApplication(processIdentifier: app.pid)?.icon {
                                     Image(nsImage: nsIcon).resizable().frame(width: 16, height: 16)
@@ -775,11 +775,15 @@ struct PowerMenuBarPopoverView: View {
                                 }
                                 Text(app.name).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
                                 Spacer()
-                                Text(String(format: "%.0f%%", app.cpuPercent))
+                                Text(app.wattsText)
                                     .font(.caption.weight(.semibold)).monospacedDigit()
-                                    .foregroundStyle(app.cpuPercent >= 35 ? .red : (app.cpuPercent >= 10 ? .orange : .secondary))
+                                    .foregroundStyle(app.averageWatts >= 5 ? .red : (app.averageWatts >= 1.5 ? .orange : .secondary))
                             }
                         }
+                        Text(power.energyReport.caption)
+                            .font(.caption2).monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .padding(12)
                 }
@@ -787,7 +791,7 @@ struct PowerMenuBarPopoverView: View {
         }
         .background(cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        // Đo CPU từng app định kỳ chỉ khi danh sách đang mở và popover đang hiện.
+        // Làm mới mỗi 30 giây chỉ khi danh sách đang mở và popover đang hiện.
         .onAppear { if isEnergyAppsExpanded { power.setEnergyConsumersVisible(true) } }
         .onDisappear { if isEnergyAppsExpanded { power.setEnergyConsumersVisible(false) } }
         .onChange(of: isEnergyAppsExpanded) { _, expanded in power.setEnergyConsumersVisible(expanded) }

@@ -19,7 +19,7 @@ final class PowerManager: ObservableObject {
 
     @Published private(set) var battery: BatteryInfo = .empty
     @Published private(set) var bluetoothDevices: [BluetoothDeviceBattery] = []
-    @Published private(set) var topEnergyApps: [AppEnergyUsage] = []
+    @Published private(set) var energyReport = EnergyConsumersReport()
     @Published private(set) var historySamples: [BatteryHistorySample] = []
 
     @Published private(set) var chargeLimitStatus: ChargeLimitStatus = .unsupported
@@ -56,7 +56,6 @@ final class PowerManager: ObservableObject {
     private var audioListenerBlock: AudioObjectPropertyListenerBlock?
     private var started = false
     private var energyViewers = 0
-    private var energyMonitoring = false
 
     private let chargeOverrideDefaultsKey = "pm.chargeOverrideState"
 
@@ -114,8 +113,7 @@ final class PowerManager: ObservableObject {
         started = false
         batteryService.stopMonitoring()
         bluetoothService.stopMonitoring()
-        energyService.stopMonitoring()
-        energyMonitoring = false
+        energyService.stopRecording()
         systemService.stopLowPowerObserver()
         systemService.stopNotificationDismisser()
         SystemSoundPlayer.shared.stop()
@@ -213,27 +211,30 @@ final class PowerManager: ObservableObject {
 
     func setEnergyConsumersEnabled(_ enabled: Bool) {
         settings.showEnergyConsumers = enabled
-        if !enabled { topEnergyApps = [] }
+        if !enabled { energyReport = EnergyConsumersReport() }
         syncEnergyMonitoring()
     }
 
     /// Danh sách app tiêu tốn năng lượng hiện / ẩn (popover Thanh Menu, thẻ Pin trên tai thỏ).
-    /// Quét toàn bộ tiến trình mỗi 10 giây chỉ chạy khi có ít nhất một danh sách đang hiện.
+    /// Đang hiện thì làm mới mỗi 30 giây.
     func setEnergyConsumersVisible(_ visible: Bool) {
         energyViewers = max(0, energyViewers + (visible ? 1 : -1))
         syncEnergyMonitoring()
     }
 
+    /// Chụp điện năng 10 phút/lần chỉ khi bật cài đặt và dịch vụ Pin đang chạy.
     private func syncEnergyMonitoring() {
-        let wanted = started && settings.showEnergyConsumers && energyViewers > 0
-        guard wanted != energyMonitoring else { return }
-        energyMonitoring = wanted
-        if wanted {
-            energyService.startMonitoring { [weak self] apps in
-                self?.topEnergyApps = apps
+        guard started && settings.showEnergyConsumers else {
+            energyService.stopRecording()
+            return
+        }
+        energyService.startRecording()
+        if energyViewers > 0 {
+            energyService.startViewing { [weak self] report in
+                self?.energyReport = report
             }
         } else {
-            energyService.stopMonitoring()
+            energyService.stopViewing()
         }
     }
 
@@ -670,8 +671,8 @@ final class PowerManager: ObservableObject {
     // MARK: - Top Energy Apps
 
     func refreshEnergyConsumers() {
-        energyService.refreshNow { [weak self] apps in
-            self?.topEnergyApps = apps
+        energyService.refreshNow { [weak self] report in
+            self?.energyReport = report
         }
     }
 }

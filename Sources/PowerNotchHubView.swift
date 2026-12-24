@@ -115,10 +115,7 @@ struct PowerSystemHubView: View {
             }
             .frame(maxWidth: .infinity, alignment: .top)
         }
-        .onAppear {
-            mon.start()
-            power.refreshEnergyConsumers()
-        }
+        .onAppear { mon.start() }
         .onDisappear { mon.stop() }
     }
 
@@ -398,14 +395,14 @@ struct PowerSystemHubView: View {
                     }
                 }
                 ScrollView(.vertical, showsIndicators: true) {
-                    if power.topEnergyApps.isEmpty {
-                        Text(L("Đang đo mức CPU của các app…", "Sampling app energy impact…"))
+                    if power.energyReport.apps.isEmpty || !settings.showEnergyConsumers {
+                        Text(settings.showEnergyConsumers ? power.energyReport.emptyText : L("Đã tắt theo dõi trong Cài đặt.", "Monitoring is off in Settings."))
                             .font(.system(size: 11))
                             .foregroundStyle(.white.opacity(0.45))
                             .padding(.top, 16)
                     } else {
                         VStack(spacing: 5) {
-                            ForEach(power.topEnergyApps) { app in
+                            ForEach(power.energyReport.apps) { app in
                                 HStack(spacing: 8) {
                                     if let bid = app.bundleIdentifier, let icon = AppIcons.icon(bid) {
                                         Image(nsImage: icon).resizable().frame(width: 16, height: 16)
@@ -414,10 +411,10 @@ struct PowerSystemHubView: View {
                                     }
                                     Text(app.name).font(.system(size: 11.5, weight: .medium)).lineLimit(1)
                                     Spacer(minLength: 0)
-                                    Text(String(format: "%.0f%%", app.cpuPercent))
+                                    Text(app.wattsText)
                                         .font(.system(size: 11, weight: .bold))
                                         .monospacedDigit()
-                                        .foregroundStyle(app.cpuPercent >= 50 ? NotchPalette.destructive : (app.cpuPercent >= 20 ? NotchPalette.warning : Color.white.opacity(0.82)))
+                                        .foregroundStyle(app.averageWatts >= 5 ? NotchPalette.destructive : (app.averageWatts >= 1.5 ? NotchPalette.warning : Color.white.opacity(0.82)))
                                 }
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)
@@ -426,12 +423,21 @@ struct PowerSystemHubView: View {
                         }
                     }
                 }
-                .frame(height: 118)
+                // 118 − (dòng chú thích 12 + khoảng cách 6): giữ nguyên chiều cao thẻ.
+                .frame(height: 100)
+                if settings.showEnergyConsumers && !power.energyReport.apps.isEmpty {
+                    Text(power.energyReport.caption)
+                        .font(.system(size: 10))
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.5))
+                        .lineLimit(1)
+                        .frame(height: 12)
+                }
             }
             .padding(10)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.07)))
-            // Chỉ đo CPU từng app khi danh sách này đang hiện trên màn hình.
+            // Danh sách đang hiện thì làm mới mỗi 30 giây.
             .onAppear { power.setEnergyConsumersVisible(true) }
             .onDisappear { power.setEnergyConsumersVisible(false) }
         }
