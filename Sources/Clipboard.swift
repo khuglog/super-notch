@@ -1651,7 +1651,7 @@ struct ClipCard: View, Equatable {
                 .contentShape(Rectangle())  // phần ảnh tràn ra không được giành chuột của thẻ bên cạnh
         case .files(let urls):
             VStack(spacing: 6) {
-                FileThumb(url: urls[0]).frame(width: 60, height: 46)
+                FileCardThumb(url: urls[0], size: CGSize(width: 60, height: 46), fill: false)
                 Text(urls.count == 1 ? urls[0].lastPathComponent : L("\(urls.count) file", "\(urls.count) files"))
                     .font(.system(size: 10.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
             }

@@ -2565,7 +2565,7 @@ struct BannerView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(NotchPalette.textPrimary)
                     .lineLimit(1)
-                Text("\(video.formattedDuration) · \(Int(video.pixelSize.width))×\(Int(video.pixelSize.height)) · \(video.formattedFileSize)")
+                Text("\(formatClock(video.duration.rounded())) · \(Int(video.pixelSize.width))×\(Int(video.pixelSize.height)) · \(video.formattedFileSize)")
                     .font(.system(size: 10.5))
                     .monospacedDigit()
                     .foregroundStyle(.white.opacity(0.65))
@@ -3708,10 +3708,6 @@ final class SystemMonitor: ObservableObject {
         battery = b.hasBattery ? b.percentage : nil
     }
 
-    static func speed(_ bps: Double) -> String {
-        if bps >= 1_000_000 { return String(format: "%.1f MB/s", bps / 1_000_000) }
-        return String(format: "%.0f KB/s", bps / 1_000)
-    }
     static func gb(_ b: Double) -> String { String(format: "%.1f", b / 1_073_741_824) }
 }
 
@@ -4237,37 +4233,6 @@ final class ClosureMenuItem: NSMenuItem {
     }
     required init(coder: NSCoder) { fatalError() }
     @objc private func run() { handler() }
-}
-
-/// Ảnh xem trước của file (ảnh, video, PDF…) qua QuickLook; chưa có thì dùng icon file.
-struct FileThumb: View {
-    let url: URL
-    @State private var thumb: NSImage?
-
-    var body: some View {
-        Group {
-            if let thumb {
-                Image(nsImage: thumb)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .shadow(color: .black.opacity(0.4), radius: 3, y: 1)
-            } else {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-            }
-        }
-        .task(id: url) {
-            let scale = NSScreen.main?.backingScaleFactor ?? 2
-            let req = QLThumbnailGenerator.Request(
-                fileAt: url, size: CGSize(width: 64, height: 50), scale: scale, representationTypes: .thumbnail
-            )
-            if let rep = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: req) {
-                thumb = rep.nsImage
-            }
-        }
-    }
 }
 
 // MARK: - Hành động chung

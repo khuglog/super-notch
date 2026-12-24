@@ -964,18 +964,9 @@ struct ActiveAlertPresentation: Identifiable, Equatable, Sendable {
 }
 
 extension Color {
+    /// Mã "#RRGGBB" đọc bằng `ClipParse.color`; mã sai thì ra xanh hệ thống #0A84FF.
     init(hex: String) {
-        let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-        var int: UInt64 = 0
-        Scanner(string: cleaned).scanHexInt64(&int)
-        let r, g, b: UInt64
-        switch cleaned.count {
-        case 6:
-            (r, g, b) = (int >> 16, int >> 8 & 0xFF, int & 0xFF)
-        default:
-            (r, g, b) = (10, 132, 255)
-        }
-        self.init(.sRGB, red: Double(r) / 255.0, green: Double(g) / 255.0, blue: Double(b) / 255.0, opacity: 1.0)
+        self.init(nsColor: ClipParse.color(hex) ?? NSColor(srgbRed: 10 / 255, green: 132 / 255, blue: 1, alpha: 1))
     }
 }
 

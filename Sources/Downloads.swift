@@ -368,12 +368,12 @@ final class DownloadWatcher {
         let f = ByteCountFormatter()
         f.countStyle = .file
         f.allowedUnits = [.useKB, .useMB, .useGB]
+        f.allowsNonnumericFormatting = false  // "0 KB/s", không phải "Zero KB/s"
         return f
     }()
 
     static func speedText(_ bps: Double) -> String {
-        guard bps > 0 else { return "" }
-        return speedFormatter.string(fromByteCount: Int64(bps)) + "/s"
+        speedFormatter.string(fromByteCount: Int64(max(0, bps))) + "/s"
     }
 }
 

@@ -147,13 +147,6 @@ struct RecordedVideo: Identifiable, Equatable {
             && lhs.fileSizeBytes == rhs.fileSizeBytes
     }
 
-    var formattedDuration: String {
-        let total = max(0, Int(duration.rounded()))
-        let m = total / 60
-        let s = total % 60
-        return String(format: "%02d:%02d", m, s)
-    }
-
     var formattedFileSize: String {
         ByteCountFormatter.string(fromByteCount: max(0, fileSizeBytes), countStyle: .file)
     }

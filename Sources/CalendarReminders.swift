@@ -1600,16 +1600,8 @@ final class CalendarReminderStore: ObservableObject {
     }
 
     private nonisolated static func hexString(from cgColor: CGColor?) -> String {
-        guard let cgColor,
-              let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
-              let converted = cgColor.converted(to: sRGB, intent: .defaultIntent, options: nil),
-              let comps = converted.components, comps.count >= 3 else {
-            return "#0A84FF"
-        }
-        let r = Int(round(max(0, min(1, comps[0])) * 255))
-        let g = Int(round(max(0, min(1, comps[1])) * 255))
-        let b = Int(round(max(0, min(1, comps[2])) * 255))
-        return String(format: "#%02X%02X%02X", r, g, b)
+        guard let cgColor, let c = NSColor(cgColor: cgColor)?.usingColorSpace(.sRGB) else { return "#0A84FF" }
+        return ClipParse.hex(c)
     }
 
     // MARK: Actions

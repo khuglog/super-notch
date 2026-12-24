@@ -147,7 +147,7 @@ struct NumericReadout: View {
     let template: String
     var alignment: Alignment = .trailing
 
-    /// Mẫu chung cho tốc độ dạng `ByteCountFormatter` / `SystemMonitor.speed` ("950 KB/s", "123,4 MB/s").
+    /// Mẫu chung cho tốc độ dạng `DownloadWatcher.speedText` ("950 KB/s", "123,4 MB/s").
     static let speedTemplate = "888.8 MB/s"
     static let percentTemplate = "100%"
 

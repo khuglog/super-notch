@@ -85,22 +85,28 @@ struct ShelfChips: View {
     }
 }
 
-/// Ảnh xem trước to cho thẻ file: ảnh, video, PDF phủ kín thẻ; file không xem trước được thì hiện icon.
+/// Ảnh xem trước cho thẻ file: ảnh, video, PDF phủ kín thẻ (`fill`) hoặc nằm gọn bên trong, bo góc;
+/// file không xem trước được thì hiện icon.
 struct FileCardThumb: View {
     let url: URL
     let size: CGSize
+    var fill = true
     @State private var thumb: NSImage?
 
     var body: some View {
         ZStack {
-            Color.white.opacity(0.06)
-            if let thumb {
+            if fill { Color.white.opacity(0.06) }
+            if let thumb, fill {
                 Image(nsImage: thumb).resizable().aspectRatio(contentMode: .fill)
                     .frame(width: size.width, height: size.height).clipped()
                     .contentShape(Rectangle())
+            } else if let thumb {
+                Image(nsImage: thumb).resizable().aspectRatio(contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .shadow(color: .black.opacity(0.4), radius: 3, y: 1)
             } else {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().aspectRatio(contentMode: .fit)
-                    .padding(size.height * 0.16)
+                    .padding(fill ? size.height * 0.16 : 0)
             }
         }
         .frame(width: size.width, height: size.height)

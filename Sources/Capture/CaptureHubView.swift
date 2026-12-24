@@ -82,7 +82,7 @@ struct CaptureHeaderAccessory: View {
                         Circle()
                             .fill(recorder.isPaused ? NotchPalette.warning : NotchPalette.destructive)
                             .frame(width: 7, height: 7)
-                        Text(CaptureHubView.formatDuration(recorder.elapsedSeconds))
+                        Text(formatClock(recorder.elapsedSeconds))
                             .font(.system(size: 11, weight: .bold))
                             .monospacedDigit()
                             .foregroundStyle(recorder.isPaused ? NotchPalette.warning : NotchPalette.destructive)
@@ -443,10 +443,5 @@ struct CaptureHubView: View {
         .frame(height: 70)
         .background(RoundedRectangle(cornerRadius: NotchTokens.cardCornerRadius).fill(Color.white.opacity(0.07)))
         .hoverCard(tint: tint)
-    }
-
-    static func formatDuration(_ sec: TimeInterval) -> String {
-        let total = max(0, Int(sec.rounded(.down)))
-        return String(format: "%02d:%02d", total / 60, total % 60)
     }
 }

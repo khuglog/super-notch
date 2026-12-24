@@ -264,11 +264,11 @@ struct PowerSystemHubView: View {
                     .foregroundStyle(.white.opacity(0.55))
                     .lineLimit(1)
                 VStack(alignment: .leading, spacing: 3) {
-                    Label(SystemMonitor.speed(mon.down), systemImage: "arrow.down.circle.fill")
+                    Label(DownloadWatcher.speedText(mon.down), systemImage: "arrow.down.circle.fill")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(Color.white.opacity(0.88))
                         .lineLimit(1)
-                    Label(SystemMonitor.speed(mon.up), systemImage: "arrow.up.circle.fill")
+                    Label(DownloadWatcher.speedText(mon.up), systemImage: "arrow.up.circle.fill")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(NotchPalette.textSecondary)
                         .lineLimit(1)
