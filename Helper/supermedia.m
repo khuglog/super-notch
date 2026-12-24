@@ -140,9 +140,9 @@ void sn_main(void *unused1, void *unused2) {
                                                       usingBlock:^(NSNotification *note) { (void)note; emit(); }];
     }
 
-    // Dự phòng: hỏi lại mỗi 3 giây phòng khi thông báo bị lỡ.
+    // Dự phòng: hỏi lại mỗi 30 giây (lệch tối đa 5 giây) phòng khi thông báo bị lỡ, khỏi đánh thức máy liên tục.
     dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), 3 * NSEC_PER_SEC, NSEC_PER_SEC / 2);
+    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC), 30 * NSEC_PER_SEC, 5 * NSEC_PER_SEC);
     dispatch_source_set_event_handler(timer, ^{ emit(); });
     dispatch_resume(timer);
 

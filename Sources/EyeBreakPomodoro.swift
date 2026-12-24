@@ -723,10 +723,11 @@ final class EyeBreakEngine: ObservableObject {
     private func startTickTimer() {
         guard tickTimer == nil else { return }
         lastTickAt = Date()
-        let timer = Timer(timeInterval: 2.0, repeats: true) { [weak self] _ in
+        // 5 giây là đủ: dt đã chặn 6 giây nên vẫn đếm đúng, mà ít lần dò phần cứng hơn.
+        let timer = Timer(timeInterval: 5.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
-        timer.tolerance = 0.4
+        timer.tolerance = 1.0
         RunLoop.main.add(timer, forMode: .common)
         tickTimer = timer
     }
@@ -741,8 +742,15 @@ final class EyeBreakEngine: ObservableObject {
         breakTimer = nil
     }
 
+    /// Hết ngủ / mở khoá thì chạy lại nhịp đếm (nếu đang bật và đã setup).
+    private func resumeTickAfterRest() {
+        if enabled && isSetUp { startTickTimer() }
+    }
+
     private func handleSystemRestStart(asleep: Bool) {
         isSystemAsleepFlag = asleep
+        // Máy ngủ / màn hình tắt: dừng nhịp đếm cho khỏi thức dậy vô ích.
+        stopTickTimer()
         if isBreakActive {
             finishBreak(completed: false)
         }
@@ -753,11 +761,13 @@ final class EyeBreakEngine: ObservableObject {
         isSystemAsleepFlag = asleep
         lastTickAt = Date()
         refreshDayRollover()
+        resumeTickAfterRest()
     }
 
     private func handleScreenLockChanged(locked: Bool) {
         isScreenLockedFlag = locked
         if locked {
+            stopTickTimer()
             if isBreakActive {
                 finishBreak(completed: false)
             }
@@ -765,6 +775,7 @@ final class EyeBreakEngine: ObservableObject {
         } else {
             lastTickAt = Date()
             refreshDayRollover()
+            resumeTickAfterRest()
         }
     }
 

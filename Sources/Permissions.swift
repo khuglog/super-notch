@@ -151,6 +151,8 @@ final class PermissionCenter: ObservableObject {
     private var automationCheckGen = 0
     private var lastAutomationCheck: Date?
     private var verifiedScreenRecordingThisSession = false
+    /// App đang ở trước gần nhất: chỉ làm mới quyền khi chuyển vào / ra Cài đặt hệ thống.
+    private var lastActiveBundleID: String?
 
     private init() {
         accessibilityTrusted = AXIsProcessTrusted()
@@ -188,8 +190,13 @@ final class PermissionCenter: ObservableObject {
         ) { [weak self] note in
             let bundleID = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier
             MainActor.assumeIsolated {
-                self?.refresh()
-                if bundleID == "com.apple.systempreferences" {
+                guard let self else { return }
+                let settingsID = "com.apple.systempreferences"
+                let previous = self.lastActiveBundleID
+                self.lastActiveBundleID = bundleID
+                // Quyền chỉ đổi trong Cài đặt hệ thống: khỏi dò lại mọi quyền mỗi lần chuyển app.
+                if bundleID == settingsID || previous == settingsID { self.refresh() }
+                if bundleID == settingsID {
                     AppMusicBridge.shared?.clearDenied()
                 }
             }
@@ -327,7 +334,11 @@ final class PermissionCenter: ObservableObject {
         if axChanged || newAX {
             FileCutMove.shared.syncTrust()
             PasteStack.shared.refresh()
-            if axChanged { DisplayManager.shared.updateBrightnessKeySync() }
+            if axChanged {
+                DisplayManager.shared.updateBrightnessKeySync()
+                // Cấp Trợ năng sau khi mở app thì Handoff bật luôn phần dò app đang mở trên thiết bị khác.
+                HandoffCenter.shared.refreshObservers()
+            }
         }
         if newAX {
             TranslateModel.shared.needsPermission = false

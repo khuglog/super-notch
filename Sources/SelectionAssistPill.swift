@@ -188,14 +188,6 @@ final class SelectionAssistController: ObservableObject {
               front.processIdentifier != getpid() else { return }
         if let bid = front.bundleIdentifier, Self.defaultIgnoredBundleIDs.contains(bid) { return }
 
-        // Bỏ qua nếu người dùng vừa kéo di chuyển / phóng to thu nhỏ cửa sổ (khung cửa sổ đã đổi).
-        if let startBounds = mouseDownWindowBounds, let nowBounds = Self.frontWindowBounds() {
-            if abs(startBounds.minX - nowBounds.minX) > 2 || abs(startBounds.minY - nowBounds.minY) > 2
-                || abs(startBounds.width - nowBounds.width) > 2 || abs(startBounds.height - nowBounds.height) > 2 {
-                return
-            }
-        }
-
         let upPoint = NSEvent.mouseLocation
         let dx = upPoint.x - mouseDownPoint.x
         let dy = upPoint.y - mouseDownPoint.y
@@ -206,6 +198,15 @@ final class SelectionAssistController: ObservableObject {
         lastMouseUpTime = now
 
         guard dragged || isMultiClick || quickDouble else { return }
+
+        // Kiểm tra rẻ ở trên trước, rồi mới hỏi danh sách cửa sổ.
+        // Bỏ qua nếu người dùng vừa kéo di chuyển / phóng to thu nhỏ cửa sổ (khung cửa sổ đã đổi).
+        if let startBounds = mouseDownWindowBounds, let nowBounds = Self.frontWindowBounds() {
+            if abs(startBounds.minX - nowBounds.minX) > 2 || abs(startBounds.minY - nowBounds.minY) > 2
+                || abs(startBounds.width - nowBounds.width) > 2 || abs(startBounds.height - nowBounds.height) > 2 {
+                return
+            }
+        }
 
         let pid = front.processIdentifier
         let bundleID = front.bundleIdentifier ?? ""

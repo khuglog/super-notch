@@ -169,15 +169,15 @@ final class HandoffCenter: ObservableObject {
 
     func refreshObservers() {
         guard started else { return }
-        // Màn hình tắt / khoá máy thì không ai thấy thông báo Handoff: thôi hỏi Dock qua Accessibility mỗi 2,5 giây.
+        // Màn hình tắt / khoá máy thì không ai thấy thông báo Handoff: thôi hỏi Dock qua Accessibility mỗi 10 giây.
         let wantsDock = Prefs.handoffNotifications && Prefs.handoffAppActivity && PermissionCenter.shared.accessibilityTrusted
             && ScreenActivity.shared.isAwake
         if wantsDock {
             if dockTimer == nil {
-                let t = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { [weak self] _ in
+                let t = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
                     MainActor.assumeIsolated { self?.pollDockHandoff() }
                 }
-                t.tolerance = 0.5
+                t.tolerance = 2
                 dockTimer = t
                 pollDockHandoff()
             }

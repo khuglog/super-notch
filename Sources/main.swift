@@ -817,10 +817,6 @@ final class NotchModel: ObservableObject {
             if case .powerAlert = transient { return true }
             return false
         }()
-        let wasEyeBreak: Bool = {
-            if case .eyeBreak = transient { return true }
-            return false
-        }()
         transientTimer?.invalidate()
         transientTimer = nil
         transientPersistent = false
@@ -829,9 +825,6 @@ final class NotchModel: ObservableObject {
         if wasAlert {
             SystemSoundPlayer.shared.stop()
             BorderGlowController.shared.hide()
-        }
-        if wasEyeBreak && !EyeBreakEngine.shared.isBreakActive && EyeBreakEngine.shared.pendingPrompt {
-            EyeBreakEngine.shared.skipBreak()
         }
         AppDelegate.shared?.controller.transientChanged()
     }
@@ -4454,8 +4447,11 @@ final class RecordingWatcher {
         // recording mà micro đã tắt: hỏi thêm một lần để ghi nhận app vừa nhả micro.
         let query = micActive || recording
         check(query: query)
-        // Micro rảnh và không có phiên: thông báo của CoreAudio lo việc đánh thức, nhịp 30 giây chỉ để phòng hờ.
-        let next: TimeInterval = micActive ? 0.5 : (session != nil ? 1 : 30)
+        // Micro rảnh và không có phiên (hoặc phiên đã tạm dừng quá lâu, không còn hiện trên tai thỏ): thông báo của
+        // CoreAudio lo việc đánh thức, nhịp 30 giây chỉ để phòng hờ. Nhịp 1 giây chỉ khi đang ghi hoặc vừa tạm dừng.
+        let now = Date()
+        let fresh = session.map { !$0.paused || now.timeIntervalSince($0.pausedAt ?? now) < pausedVisible } ?? false
+        let next: TimeInterval = micActive ? 0.5 : (fresh ? 1 : 30)
         guard next != interval || timer == nil else { return }
         interval = next
         timer?.invalidate()
@@ -4654,11 +4650,19 @@ final class MediaWatcher {
     private(set) var statusText: String?
     /// Đang bật (đã `start()`, chưa `stop()`). Khối Nhạc tắt thì false: không có tiến trình perl, không tự chạy lại.
     private(set) var isRunning = false
+    private var screenSub: AnyCancellable?
 
     init(model: NotchModel) {
         m = model
         // Khối Nhạc đang tắt lúc mở app thì không chạy trình đọc, dù chỉ một chút.
         if FeatureCenter.shared.isEnabled(.media) { start() }
+        // Tắt màn hình / khoá máy thì dừng trình đọc cho khỏi thức dậy vô ích; mở lại thì chạy lại nếu khối Nhạc bật.
+        screenSub = ScreenActivity.shared.$isAwake.removeDuplicates().dropFirst().sink { [weak self] awake in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if !awake { self.stop() } else if FeatureCenter.shared.isEnabled(.media) { self.start() }
+            }
+        }
     }
 
     func start() {
@@ -5929,7 +5933,6 @@ final class NotchController {
     func expand(tab: Tab?, byKeyboard: Bool = false) {
         guard model.keyboardLockUntil == nil else { return }
         ensurePanelVisible()
-        PermissionCenter.shared.refresh()
         collapseWork?.cancel()
         // Mục của khối đang tắt không bao giờ được mở: thay bằng mục dự phòng (mục lần trước → mục bật đầu tiên).
         let enabled = FeatureCenter.shared.enabled
@@ -7178,7 +7181,6 @@ final class Updater: ObservableObject {
     @Published private(set) var state: State = .idle
     var onChange: (@MainActor () -> Void)?
     var onFoundInBackground: (@MainActor (Release) -> Void)?
-    var onInstallFailed: (@MainActor () -> Void)?
 
     var available: Release? {
         switch state {
@@ -7275,7 +7277,8 @@ final class Updater: ObservableObject {
                     Prefs.lastUpdateCheck = Date()
                 }
                 lastFound = rel
-                if background, let a = available, a.version == rel.version, a.canAutoInstall == rel.canAutoInstall { return }
+                // Chỉ bỏ qua khi đang báo đúng bản này; cài lỗi (.installFailed) thì lần kiểm tra sau thử lại.
+                if background, case let .available(a) = state, a.version == rel.version, a.canAutoInstall == rel.canAutoInstall { return }
                 state = .available(rel)
                 onChange?()
                 if background { onFoundInBackground?(rel) }
@@ -7319,15 +7322,20 @@ final class Updater: ObservableObject {
                   UpdateSecurity.verify(zipData, signature: signature) else { throw UpdateError.badSignature }
             state = .installing(rel)
             let expectedBundleID = Bundle.main.bundleIdentifier
+            let wantVersion = rel.version, runningVersion = AppInfo.version
             let (newApp, tempRoot, trusted) = try await Task.detached { () throws -> (URL, URL, Bool) in
                 let (app, root) = try Installer.unpackWithRoot(zipData)
                 let idOK = Installer.bundleID(of: app) == expectedBundleID
-                let sigOK = idOK && UpdateSecurity.newAppIsTrusted(app)
+                // Chữ ký gói không gắn số phiên bản: bắt app trong gói đúng bản đang cài và mới hơn bản đang chạy,
+                // để không cài lại được một gói cũ đã ký (hạ cấp).
+                let version = Bundle(url: app)?.infoDictionary?["CFBundleShortVersionString"] as? String
+                let versionOK = version == wantVersion && Updater.isNewer(wantVersion, than: runningVersion)
+                let sigOK = idOK && versionOK && UpdateSecurity.newAppIsTrusted(app)
                 return (app, root, sigOK)
             }.value
             unpackedTempRoot = tempRoot
             guard trusted else { throw UpdateError.badApp }
-            try Installer.replaceAndRelaunch(with: newApp)
+            try Installer.replaceAndRelaunch(with: newApp, tempRoot: tempRoot)
         } catch let e as UpdateError {
             if let unpackedTempRoot { try? FileManager.default.removeItem(at: unpackedTempRoot) }
             state = .installFailed(rel, e.message)
@@ -7336,7 +7344,6 @@ final class Updater: ObservableObject {
             state = .installFailed(rel, UpdateError.failed(error.localizedDescription).message)
         }
         onChange?()
-        onInstallFailed?()
     }
 
     nonisolated static func isNewer(_ a: String, than b: String) -> Bool {
@@ -7378,7 +7385,7 @@ enum Installer {
     static func bundleID(of app: URL) -> String? { Bundle(url: app)?.bundleIdentifier }
 
     @MainActor
-    static func replaceAndRelaunch(with newApp: URL) throws {
+    static func replaceAndRelaunch(with newApp: URL, tempRoot: URL) throws {
         let fm = FileManager.default
         let current = Bundle.main.bundleURL
         let parent = current.deletingLastPathComponent()
@@ -7391,14 +7398,14 @@ enum Installer {
         while /bin/kill -0 \(pid) 2>/dev/null; do /bin/sleep 0.2; done
         /bin/rm -rf "$1.old"
         if /bin/mv "$1" "$1.old"; then
-          if /bin/mv "$2" "$1"; then /bin/rm -rf "$1.old"; else /bin/mv "$1.old" "$1"; fi
+          if /bin/mv "$2" "$1"; then /bin/rm -rf "$1.old" "$3"; else /bin/mv "$1.old" "$1"; fi
         fi
         /usr/bin/xattr -dr com.apple.quarantine "$1" 2>/dev/null
         /usr/bin/open "$1"
         """
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", script, "supernotch-update", current.path, newApp.path]
+        p.arguments = ["-c", script, "supernotch-update", current.path, newApp.path, tempRoot.path]
         do {
             try p.run()
         } catch {
@@ -7903,7 +7910,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.model.showUpdateBanner(rel)
             }
         }
-        updater.onInstallFailed = { [weak self] in self?.updatePanel.show(attention: true) }
         let justUpdated = updater.noteJustUpdated()
         // Máy mới cài thì mở màn chào; người vừa lên bản có Mẹo dùng thì mở Mẹo dùng một lần.
         // Lúc đó không mở thêm cửa sổ Cập nhật.

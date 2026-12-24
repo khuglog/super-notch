@@ -61,7 +61,9 @@ jobs:
           print("::add-mask::" + b["update_key"])
           with open(os.environ["GITHUB_ENV"], "a") as env:
               env.write("P12_PASSWORD=" + b["p12_password"] + "\n")
-              env.write("UPDATE_KEY=" + b["update_key"] + "\n")
+              # Khóa cập nhật chỉ ký bản release, không ký bản build thử
+              if os.environ.get("GITHUB_EVENT_NAME") == "release":
+                  env.write("UPDATE_KEY=" + b["update_key"] + "\n")
           PY
 
       - name: Nạp chứng chỉ vào keychain tạm

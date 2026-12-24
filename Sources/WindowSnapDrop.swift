@@ -67,6 +67,8 @@ final class WindowDragSnapController: ObservableObject {
     private var startBounds: CGRect = .zero
     private var latestBounds: CGRect? = nil
     private var mouseDownLoc: NSPoint = .zero
+    /// Đã bấm chuột, chưa kéo đủ xa để dò cửa sổ.
+    private var pendingLookup = false
     private var confirmedWindowDrag: Bool = false
     private var lastCheckTime: TimeInterval = 0
     /// Lúc con trỏ bắt đầu chạm vùng tai thỏ (kéo cửa sổ). Đủ `SnapTrayRules.notchDwell` giây mới mở khay.
@@ -95,7 +97,14 @@ final class WindowDragSnapController: ObservableObject {
         hideTray(immediate: true)
 
         guard isEnabled, Access.trusted else { return }
+        // Mỗi cú bấm chỉ ghi chỗ bấm; danh sách cửa sổ chỉ hỏi khi chuột thật sự kéo đi (xem `lookUpWindow`).
+        mouseDownLoc = mouseLoc
+        pendingLookup = true
+    }
 
+    /// Tìm cửa sổ dưới con trỏ lúc vừa kéo quá ngưỡng. Kéo cửa sổ thì cửa sổ đi theo con trỏ nên dò ở chỗ con trỏ hiện tại
+    /// (chỗ bấm có thể đã nằm ngoài cửa sổ), và lấy chỗ này làm mốc so độ dịch chuyển cho khớp với vị trí cửa sổ vừa đọc.
+    private func lookUpWindow(at mouseLoc: NSPoint) {
         let primaryMaxY = NSScreen.screens.first?.frame.maxY ?? 0
         let quartzPt = CGPoint(x: mouseLoc.x, y: primaryMaxY - mouseLoc.y)
 
@@ -123,16 +132,19 @@ final class WindowDragSnapController: ObservableObject {
             startBounds = bounds
             latestBounds = bounds
             mouseDownLoc = mouseLoc
-            confirmedWindowDrag = false
-            lastCheckTime = 0
             return
         }
     }
 
     func handleMouseDragged(at mouseLoc: NSPoint, notchRect: CGRect, screen: NSScreen, model: NotchModel) {
         guard isEnabled, !model.expanded else {
-            if trackedWindowID != 0 || isShowingTray { cancel() }
+            if trackedWindowID != 0 || pendingLookup || isShowingTray { cancel() }
             return
+        }
+        if pendingLookup {
+            guard hypot(mouseLoc.x - mouseDownLoc.x, mouseLoc.y - mouseDownLoc.y) >= 6 else { return }
+            pendingLookup = false
+            lookUpWindow(at: mouseLoc)
         }
         guard trackedWindowID != 0 else { return }
         guard (NSEvent.pressedMouseButtons & 1) != 0 else {
@@ -246,6 +258,7 @@ final class WindowDragSnapController: ObservableObject {
         startBounds = .zero
         latestBounds = nil
         mouseDownLoc = .zero
+        pendingLookup = false
         confirmedWindowDrag = false
         lastCheckTime = 0
         clearDwell()
@@ -406,6 +419,8 @@ final class WindowDragSnapController: ObservableObject {
     }
 
     private func hideTray(immediate: Bool) {
+        // Khay chưa hiện thì khỏi làm gì: mỗi cú bấm chuột (và `cancel()` lúc tai thỏ ẩn) đều gọi tới đây.
+        guard isShowingTray || trayPanel?.isVisible == true else { return }
         trayAnimToken += 1
         let token = trayAnimToken
 

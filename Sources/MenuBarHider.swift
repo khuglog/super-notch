@@ -830,7 +830,8 @@ final class PresentationModeController: NSObject, ObservableObject {
         if on {
             guard !isActive else { return }
             previousHidden = model.hidden
-            previousKeepAwakeActive = PowerManager.shared.isKeepAwakeActive
+            // Giữ thức hẹn giờ có thể hết giữa buổi thuyết trình: coi như chưa bật, thuyết trình bật vô thời hạn rồi tắt khi thoát.
+            previousKeepAwakeActive = PowerManager.shared.isKeepAwakeActive && PowerManager.shared.keepAwakeEndsAt == nil
             previousKeepAwakeDuration = PowerSettings.shared.keepAwakeDuration
             activeModel = model
             isActive = true
