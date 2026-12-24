@@ -4378,8 +4378,6 @@ final class RecordingWatcher {
 
     /// Đang nghe CoreAudio (thiết bị thu / micro chạy). Tắt "Chấm ghi âm" thì false.
     private(set) var isListening = false
-    /// Có hẹn giờ xem lại micro. Tắt "Chấm ghi âm" thì false.
-    var isTicking: Bool { timer != nil }
 
     init(model: NotchModel) {
         m = model

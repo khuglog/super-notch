@@ -47,15 +47,6 @@ struct KeyCombo: Equatable {
         return m
     }
 
-    static func cocoaMods(_ m: UInt32) -> NSEvent.ModifierFlags {
-        var f: NSEvent.ModifierFlags = []
-        if m & UInt32(cmdKey) != 0 { f.insert(.command) }
-        if m & UInt32(optionKey) != 0 { f.insert(.option) }
-        if m & UInt32(controlKey) != 0 { f.insert(.control) }
-        if m & UInt32(shiftKey) != 0 { f.insert(.shift) }
-        return f
-    }
-
     static func label(for e: NSEvent) -> String {
         switch Int(e.keyCode) {
         case kVK_Space: return "Space"
@@ -308,9 +299,6 @@ enum HotkeyCenter {
     static private(set) var failed: Set<HotAction> = []
     /// Theo dõi bật / tắt khối chức năng để đăng ký lại phím. Chỉ đăng ký một lần, trong `install()`.
     private static var featureSub: AnyCancellable?
-
-    /// Các phím đã thử đăng ký ở lần `registerAll()` gần nhất (đăng ký được, hoặc bị app khác giữ).
-    static var attempted: Set<HotAction> { Set(refs.keys).union(failed) }
 
     private static func key(_ a: HotAction) -> String { "hotkey.\(a.rawValue)" }
 

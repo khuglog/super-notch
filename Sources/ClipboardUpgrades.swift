@@ -18,17 +18,6 @@ struct ClipBoard: Identifiable, Codable, Equatable, Hashable, Sendable {
     static var defaultBoard: ClipBoard {
         ClipBoard(id: defaultID, name: L("Ghim", "Pinned"), symbol: "pin.fill")
     }
-
-    static let presetSymbols: [String] = [
-        "pin.fill",
-        "briefcase.fill",
-        "person.fill",
-        "star.fill",
-        "chevron.left.forwardslash.chevron.right",
-        "paintbrush.fill",
-        "bookmark.fill",
-        "bolt.fill"
-    ]
 }
 
 @MainActor
@@ -81,14 +70,6 @@ final class ClipBoardManager: ObservableObject {
         boards.append(board)
         save()
         return board
-    }
-
-    func renameBoard(id: String, name: String) {
-        guard id != ClipBoard.defaultID else { return }
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let idx = boards.firstIndex(where: { $0.id == id }) else { return }
-        boards[idx].name = trimmed
-        save()
     }
 
     func deleteBoard(id: String, model: NotchModel) {

@@ -151,7 +151,6 @@ private final class StreamWriterCoordinator: NSObject, SCStreamOutput, SCStreamD
     }
 
     var sampleQueue: DispatchQueue { writerQueue }
-    var hasMicSession: Bool { micSession != nil }
 
     func currentRecordingTimestamp() -> TimeInterval? {
         let snap = timingLock.withLock { $0 }

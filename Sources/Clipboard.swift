@@ -682,8 +682,6 @@ final class ClipboardWatcher {
     private var pollingWanted = false
     private var awake = true
     private var plugged = false
-    /// Đang hỏi bộ nhớ tạm theo nhịp.
-    var isPolling: Bool { timer != nil }
 
     private static let remoteClipboardType = "com.apple.is-remote-clipboard"
     private let remoteQueue = DispatchQueue(label: "com.hungnguyen719.supernotch.handoff-pasteboard", qos: .userInitiated)

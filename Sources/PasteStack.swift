@@ -35,9 +35,6 @@ final class PasteStack {
         refresh()
     }
 
-    /// Đang nghe thông báo đổi quyền Trợ năng. Khối Bộ nhớ tạm tắt thì false.
-    var isObservingTrust: Bool { trustObserver != nil }
-
     /// Gắn / gỡ phần nghe ⌃ hai lần theo Cài đặt, quyền Trợ năng và khối Bộ nhớ tạm (tắt thì không nghe).
     /// Observer quyền Trợ năng cũng theo khối: tắt thì gỡ, bật lại thì gắn lại (như `FileCutMove`).
     func refresh() {

@@ -18,7 +18,6 @@ enum NotchPalette {
 
     static let accent = Color.accentColor
     static let info = Color.accentColor
-    static let windowAccent = Color.accentColor
     static let positive = Color(red: 0.19, green: 0.82, blue: 0.35)
     static let warning = Color(red: 1.0, green: 0.62, blue: 0.04)
     static let destructive = Color(red: 1.0, green: 0.27, blue: 0.23)
@@ -62,7 +61,6 @@ enum NotchTokens {
     static let pillPressedFill: Double = 0.26
     static let pillHoverStroke: Double = 0.20
     static let pillHoverScale: CGFloat = 1.03
-    static let pillCompactHoverScale: CGFloat = 1.025
     static let pillPressedScale: CGFloat = 0.96
 
     static let cardHoverScale: CGFloat = 1.01

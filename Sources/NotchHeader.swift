@@ -12,7 +12,6 @@ struct NotchWingLayout: Equatable {
     static let sidePadding: CGFloat = 16
     static let notchGap: CGFloat = 8
     static let maxSlot: CGFloat = 36
-    static let minSlot: CGFloat = 28
     /// Chỗ dành cho ⚙ và ⋯ ở cuối cánh phải (2 ô 30 pt + khe).
     static let utilityReserve: CGFloat = 62
     static let utilityWidth: CGFloat = 30
@@ -71,13 +70,6 @@ struct NotchWingLayout: Equatable {
     /// Khe giữa dải cánh và hàng tiêu đề.
     var rowGap: CGFloat { physical ? 4 : 3 }
     var height: CGFloat { stripHeight + rowGap + Self.pillHeight }
-
-    var fits: Bool {
-        slot >= Self.minSlot
-            && CGFloat(Self.leftSlots) * slot <= wing + 0.001
-            && CGFloat(Self.rightTabs) * slot + utilityBlock <= wing + 0.001
-            && 2 * wing + centerGap <= contentWidth + 0.001
-    }
 
     /// Chia các mục cố định ra hai cánh sao cho cân nhau.
     /// Cánh trái có `k` mục (+1 ô Nhạc nếu có), cánh phải có `n − k` mục + ⚙ ⋯. Chọn `k` trong `max(0, n−4)…min(6, n)`

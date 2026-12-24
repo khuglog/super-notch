@@ -119,9 +119,6 @@ final class SelectionAssistController: ObservableObject {
         self.enabled = UserDefaults.standard.object(forKey: "selectionAssistEnabled") as? Bool ?? false
     }
 
-    /// Đang nghe chuột / phím toàn hệ thống. Khối Dịch nhanh tắt, hoặc tắt tuỳ chọn nút nổi, thì false.
-    var isMonitoring: Bool { globalMouseDownMonitor != nil }
-
     /// Gắn monitor theo tuỳ chọn `selectionAssistEnabled`. Khối Dịch nhanh đang tắt thì không gắn gì cả.
     func setup() {
         if enabled && FeatureCenter.shared.isEnabled(.translate) { installMonitors() }

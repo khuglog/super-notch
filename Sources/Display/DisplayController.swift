@@ -117,8 +117,6 @@ private final class DisplayOverlayController {
             remove(displayID: did)
         }
     }
-
-    var count: Int { panels.count }
 }
 
 // MARK: - CoreBrightness & MonitorPanel Runtime Bridges
@@ -387,8 +385,6 @@ final class DisplayManager: ObservableObject {
 
     /// Đang chạy (đã `start()`, chưa `tearDown()`). Khối Màn hình tắt thì false.
     var isRunning: Bool { started }
-    /// Số lớp phủ giảm sáng / màu ấm đang hiện (khối Màn hình tắt thì luôn 0).
-    var overlayCount: Int { overlayController.count }
 
     /// Gọi lại khi đang chạy thì không làm gì. Khối Màn hình đang tắt thì không gắn gì cả.
     func start() {

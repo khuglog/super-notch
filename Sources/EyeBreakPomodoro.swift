@@ -222,11 +222,6 @@ final class PomodoroEngine: ObservableObject {
         rescheduleTimers()
     }
 
-    func setLinkedTask(_ title: String?) {
-        let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines)
-        linkedTaskTitle = (trimmed?.isEmpty == false) ? trimmed : nil
-    }
-
     func clearLinkedTask() {
         linkedTaskTitle = nil
     }
@@ -584,9 +579,6 @@ final class EyeBreakEngine: ObservableObject {
     }
 
     // MARK: Lifecycle
-
-    /// Đang gắn observer ngủ / khoá màn hình (đã `setup()`, chưa `stop()`). Khối Tập trung tắt thì false.
-    var isObserving: Bool { !workspaceObservers.isEmpty || !distributedObservers.isEmpty }
 
     /// Khối Tập trung đang tắt thì không gắn observer, không chạy nhịp đếm. Gọi lại khi đã chạy chỉ làm mới nhịp đếm.
     func setup() {

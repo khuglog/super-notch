@@ -154,5 +154,4 @@ final class FeatureCenter: ObservableObject {
     }
 
     var enabledCount: Int { enabled.count }
-    var permanentEnabledCount: Int { enabled.filter { $0 != .media }.count }
 }

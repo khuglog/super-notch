@@ -1937,14 +1937,6 @@ final class NotesSyncManager: ObservableObject {
     }
 }
 
-/// Giữ alias tương thích `NotesSaver.save(m)` cho các lệnh gọi cũ.
-enum NotesSaver {
-    @MainActor
-    static func save(_ m: NotchModel) {
-        NotesSyncManager.shared.saveCurrentDraft()
-    }
-}
-
 // MARK: - Giao diện Ghi chú trên Tai thỏ
 
 /// Hàng nổi bật của Ghi chú: 2 mục con (Ghi chú / Lịch & Việc) và huy hiệu lịch khi đang ở Lịch & Việc.
