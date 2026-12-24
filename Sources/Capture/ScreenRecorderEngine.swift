@@ -18,6 +18,8 @@ private final class StreamWriterCoordinator: NSObject, SCStreamOutput, SCStreamD
         let hasVideoFrames: Bool
         let needsDualAudioMerge: Bool
         let error: Error?
+        /// AVAssetWriter kết thúc ở trạng thái `.failed`: file không mở được, không được coi là video tốt.
+        var writerFailed = false
     }
 
     private let writerQueue = DispatchQueue(label: "com.supernotch.screenrecorder.writer", qos: .userInitiated)
@@ -48,6 +50,7 @@ private final class StreamWriterCoordinator: NSObject, SCStreamOutput, SCStreamD
     private var lastMicAudioPTS: CMTime = .invalid
     private var finished = false
     private var streamError: Error?
+    private var reportedWriterFailure = false
 
     var onStreamStoppedWithError: (@Sendable (Error) -> Void)?
 
@@ -149,7 +152,6 @@ private final class StreamWriterCoordinator: NSObject, SCStreamOutput, SCStreamD
 
     var sampleQueue: DispatchQueue { writerQueue }
     var hasMicSession: Bool { micSession != nil }
-    var targetOutputURL: URL { outputURL }
 
     func currentRecordingTimestamp() -> TimeInterval? {
         let snap = timingLock.withLock { $0 }
@@ -173,7 +175,15 @@ private final class StreamWriterCoordinator: NSObject, SCStreamOutput, SCStreamD
     }
 
     func finishSync(timeout: TimeInterval) -> FinishResult? {
-        final class ResultBox: @unchecked Sendable { var value: FinishResult? }
+        // Hết giờ chờ thì hàng đợi ghi vẫn có thể gán kết quả sau: khoá để đọc/ghi không đua nhau.
+        final class ResultBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var stored: FinishResult?
+            var value: FinishResult? {
+                get { lock.withLock { stored } }
+                set { lock.withLock { stored = newValue } }
+            }
+        }
         let sem = DispatchSemaphore(value: 0)
         let box = ResultBox()
         writerQueue.async { [weak self] in
@@ -204,7 +214,8 @@ private final class StreamWriterCoordinator: NSObject, SCStreamOutput, SCStreamD
                     outputURL: outURL,
                     hasVideoFrames: self?.hasVideoFrames ?? capturedFrames,
                     needsDualAudioMerge: dual,
-                    error: self?.assetWriter.error ?? streamErr
+                    error: self?.assetWriter.error ?? streamErr,
+                    writerFailed: self?.assetWriter.status == .failed
                 )
                 sem.signal()
             }
@@ -284,7 +295,8 @@ private final class StreamWriterCoordinator: NSObject, SCStreamOutput, SCStreamD
                         outputURL: outURL,
                         hasVideoFrames: hasFrames,
                         needsDualAudioMerge: dual,
-                        error: writerErr
+                        error: writerErr,
+                        writerFailed: self?.assetWriter.status == .failed
                     ))
                 }
             }
@@ -332,6 +344,14 @@ private final class StreamWriterCoordinator: NSObject, SCStreamOutput, SCStreamD
     }
 
     private func handleSCBuffer(_ sampleBuffer: CMSampleBuffer, type: SCStreamOutputType) {
+        // Bộ ghi hỏng giữa chừng: báo một lần để dừng quay ngay, thay vì quay tiếp vào file hỏng.
+        if !finished, assetWriter.status == .failed {
+            if !reportedWriterFailure {
+                reportedWriterFailure = true
+                onStreamStoppedWithError?(assetWriter.error ?? AVError(.unknown))
+            }
+            return
+        }
         guard !finished, !isPaused,
               assetWriter.status == .writing,
               CMSampleBufferIsValid(sampleBuffer),
@@ -626,6 +646,12 @@ final class ScreenRecorderEngine: ObservableObject {
                 return
             }
             let result = await coord.finish()
+            if result.writerFailed {
+                // Giữ file để có thể cứu dữ liệu, nhưng không mở như một video tốt.
+                self.resetRecordingState()
+                self.handlePermissionOrError(result.error ?? AVError(.unknown))
+                return
+            }
             if !result.hasVideoFrames {
                 try? FileManager.default.removeItem(at: result.outputURL)
                 self.resetRecordingState()
@@ -700,14 +726,15 @@ final class ScreenRecorderEngine: ObservableObject {
             _ = sem.wait(timeout: .now() + 0.8)
         }
         if let coord {
-            if let res = coord.finishSync(timeout: 1.5), res.hasVideoFrames {
-                if res.needsDualAudioMerge, let finalURL, res.outputURL != finalURL {
+            // Hết giờ (nil) thì bộ ghi vẫn đang hoàn tất: để nguyên file, chỉ xoá khi chắc chắn không có khung hình.
+            if let res = coord.finishSync(timeout: 1.5) {
+                if !res.hasVideoFrames {
+                    try? FileManager.default.removeItem(at: res.outputURL)
+                } else if res.needsDualAudioMerge, let finalURL, res.outputURL != finalURL {
                     let fallbackMOV = finalURL.deletingPathExtension().appendingPathExtension("mov")
                     try? FileManager.default.removeItem(at: fallbackMOV)
                     try? FileManager.default.moveItem(at: res.outputURL, to: fallbackMOV)
                 }
-            } else {
-                try? FileManager.default.removeItem(at: coord.targetOutputURL)
             }
         }
         state = .idle

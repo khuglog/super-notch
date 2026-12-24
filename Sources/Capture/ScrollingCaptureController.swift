@@ -212,12 +212,12 @@ final class ScrollingImageStitcher: @unchecked Sendable {
         // Cắt đúng phần nội dung mới xuất hiện ở cạnh dưới vùng thân động
         let cropY = searchBottom - bestDy
         let stripRect = CGRect(x: 0, y: cropY, width: width, height: appendHeight)
-        guard let strip = cg.cropping(to: stripRect) else {
+        guard let strip = Self.copyCrop(cg, stripRect) else {
             return .lowConfidence
         }
 
         if pendingStickyBottomTrim > 0, strips.count == 1,
-           let trimmed = strips[0].cropping(to: CGRect(x: 0, y: 0, width: width, height: frameHeight - pendingStickyBottomTrim)) {
+           let trimmed = Self.copyCrop(strips[0], CGRect(x: 0, y: 0, width: width, height: frameHeight - pendingStickyBottomTrim)) {
             strips[0] = trimmed
             totalStitchedHeight -= pendingStickyBottomTrim
         }
@@ -442,6 +442,23 @@ final class ScrollingImageStitcher: @unchecked Sendable {
 
         guard weightSum > 0 else { return (999, 0, 0) }
         return (weightedErr / weightSum, validRows, texRows)
+    }
+
+    /// Chép phần cắt sang bitmap riêng: `cropping(to:)` giữ cả khung hình gốc sống theo từng dải.
+    nonisolated static func copyCrop(_ image: CGImage, _ rect: CGRect) -> CGImage? {
+        guard let crop = image.cropping(to: rect),
+              let ctx = CGContext(
+                  data: nil,
+                  width: crop.width,
+                  height: crop.height,
+                  bitsPerComponent: 8,
+                  bytesPerRow: crop.width * 4,
+                  space: CGColorSpaceCreateDeviceRGB(),
+                  bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+              ) else { return nil }
+        ctx.interpolationQuality = .none
+        ctx.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
+        return ctx.makeImage()
     }
 
     nonisolated private static func isScrolledUp(

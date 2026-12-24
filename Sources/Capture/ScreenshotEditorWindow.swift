@@ -36,7 +36,8 @@ enum ScreenshotRenderer {
         return (CGSize(width: canvasW.rounded(), height: canvasH.rounded()), imgRect)
     }
 
-    static func applyBlurRegions(on cg: CGImage, items: [AnnotationItem]) -> CGImage {
+    /// Trả `nil` khi không dựng được ảnh đã che: không bao giờ rơi về điểm ảnh chưa che.
+    static func applyBlurRegions(on cg: CGImage, items: [AnnotationItem]) -> CGImage? {
         let blurs = items.filter { $0.tool == .blur && $0.normalizedRect.width >= 4 && $0.normalizedRect.height >= 4 }
         guard !blurs.isEmpty else { return cg }
 
@@ -70,7 +71,7 @@ enum ScreenshotRenderer {
                 acc = patch.composited(over: acc)
             }
         }
-        return ciContext.createCGImage(acc, from: extent) ?? cg
+        return ciContext.createCGImage(acc, from: extent)
     }
 
     static func render(
@@ -78,8 +79,8 @@ enum ScreenshotRenderer {
         annotations: [AnnotationItem],
         beautify: BeautifyStyle,
         scale: CGFloat
-    ) -> NSImage {
-        let blurredCG = applyBlurRegions(on: baseImage, items: annotations)
+    ) -> NSImage? {
+        guard let blurredCG = applyBlurRegions(on: baseImage, items: annotations) else { return nil }
         let w = CGFloat(blurredCG.width)
         let h = CGFloat(blurredCG.height)
 
@@ -478,9 +479,21 @@ final class ScreenshotEditorState: ObservableObject {
     private var cachedBlurredCG: CGImage?
     private var statusWork: DispatchWorkItem?
     private var noticeWork: DispatchWorkItem?
+    /// File gốc đã tự lưu lúc chụp; còn chưa bị ghi đè bằng bản đã che thì nhắc người dùng.
+    private let autoSavedOriginal: URL?
+    @Published private var originalReplaced = false
+
+    var showsUnredactedOriginalNote: Bool {
+        autoSavedOriginal != nil && !originalReplaced && annotations.contains { $0.tool == .blur }
+    }
+
+    private func noteSaved(_ url: URL) {
+        if url == autoSavedOriginal { originalReplaced = true }
+    }
 
     init(shot: CapturedScreenshot) {
         self.shot = shot
+        self.autoSavedOriginal = shot.savedURL
         let cg = CaptureEngine.cgImage(from: shot.image) ?? Self.fallbackCG(size: shot.image.size)
         self.baseCG = cg
         self.imageScale = CaptureEngine.inferredScale(image: shot.image, cg: cg)
@@ -499,7 +512,8 @@ final class ScreenshotEditorState: ObservableObject {
         if cachedBlurInputSignature == blurs, let cached = cachedBlurredCG {
             return cached
         }
-        let rendered = ScreenshotRenderer.applyBlurRegions(on: baseCG, items: annotations)
+        // Chỉ để xem trên màn hình: dựng lỗi thì hiện ảnh nền, không lưu cache để lần sau thử lại.
+        guard let rendered = ScreenshotRenderer.applyBlurRegions(on: baseCG, items: annotations) else { return baseCG }
         cachedBlurInputSignature = blurs
         cachedBlurredCG = rendered
         return rendered
@@ -671,13 +685,16 @@ final class ScreenshotEditorState: ObservableObject {
         flashStatus(L("Đã cắt ảnh (\(Int(clamped.width))×\(Int(clamped.height)))", "Cropped (\(Int(clamped.width))×\(Int(clamped.height)))"))
     }
 
-    func renderedImage() -> NSImage {
-        ScreenshotRenderer.render(baseImage: baseCG, annotations: annotations, beautify: beautify, scale: imageScale)
+    func renderedImage() -> NSImage? {
+        guard let img = ScreenshotRenderer.render(baseImage: baseCG, annotations: annotations, beautify: beautify, scale: imageScale) else {
+            flashNotice(L("Không che được vùng làm mờ · chưa xuất ảnh", "Couldn't apply the redaction · nothing was exported"))
+            return nil
+        }
+        return img
     }
 
-    @discardableResult
-    func syncEditedShot() -> CapturedScreenshot {
-        let img = renderedImage()
+    func syncEditedShot() -> CapturedScreenshot? {
+        guard let img = renderedImage() else { return nil }
         let updated = CaptureEngine.shared.updateScreenshot(shot, newImage: img, pixelSize: exportPixelSize)
         shot = updated
         PinnedScreenshotManager.shared.updateIfPinned(updated)
@@ -685,7 +702,7 @@ final class ScreenshotEditorState: ObservableObject {
     }
 
     func copyRendered() {
-        let updated = syncEditedShot()
+        guard let updated = syncEditedShot() else { return }
         CaptureEngine.shared.copyToClipboard(updated)
         flashStatus(L("Đã sao chép ảnh vào Bộ nhớ tạm", "Copied to Clipboard"))
     }
@@ -699,11 +716,12 @@ final class ScreenshotEditorState: ObservableObject {
     }
 
     func saveRendered(saveAs: Bool) {
-        let updated = syncEditedShot()
+        guard let updated = syncEditedShot() else { return }
         let defaultFmt = CaptureSettings.shared.imageFormat
         if !saveAs, let existing = updated.savedURL {
             let fmt = Self.format(for: existing, fallback: defaultFmt)
             if CaptureEngine.shared.saveToDisk(updated, customURL: existing, format: fmt) != nil {
+                noteSaved(existing)
                 flashStatus(L("Đã lưu \(existing.lastPathComponent)", "Saved \(existing.lastPathComponent)"))
             }
             return
@@ -723,13 +741,14 @@ final class ScreenshotEditorState: ObservableObject {
             let fmt = Self.format(for: url, fallback: defaultFmt)
             if CaptureEngine.shared.saveToDisk(updated, customURL: url, format: fmt) != nil {
                 shot.savedURL = url
+                noteSaved(url)
                 flashStatus(L("Đã lưu \(url.lastPathComponent)", "Saved \(url.lastPathComponent)"))
             }
         }
     }
 
     func addToShelf() {
-        let updated = syncEditedShot()
+        guard let updated = syncEditedShot() else { return }
         let fmt: CaptureFormat
         if let existing = updated.savedURL {
             fmt = Self.format(for: existing, fallback: CaptureSettings.shared.imageFormat)
@@ -738,13 +757,14 @@ final class ScreenshotEditorState: ObservableObject {
         }
         if let url = CaptureEngine.shared.saveToDisk(updated, customURL: updated.savedURL, format: fmt) {
             shot.savedURL = url
+            noteSaved(url)
             AppDelegate.shared?.model.addToShelf([url])
             flashStatus(L("Đã đưa vào Kệ file", "Added to File Shelf"))
         }
     }
 
     func pinFloating() {
-        let updated = syncEditedShot()
+        guard let updated = syncEditedShot() else { return }
         PinnedScreenshotManager.shared.pin(updated)
         flashStatus(L("Đã ghim nổi trên màn hình", "Pinned on screen"))
     }
@@ -1440,59 +1460,68 @@ private struct ScreenshotEditorRootView: View {
 
     private var bottomBar: some View {
         let px = state.exportPixelSize
-        return HStack(spacing: 6) {
-            Text("\(Int(px.width)) × \(Int(px.height)) px")
-                .font(.system(size: 11.5, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .fixedSize()
-
-            if let msg = state.statusMessage {
-                Text("·  \(msg)")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.green)
+        return VStack(alignment: .leading, spacing: 6) {
+            if state.showsUnredactedOriginalNote {
+                Label(L("Bản gốc đã tự lưu vẫn chưa che", "The auto-saved original is not redacted"), systemImage: "info.circle")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .truncationMode(.tail)
-                    .transition(.opacity)
+                    .fixedSize()
             }
+            HStack(spacing: 6) {
+                Text("\(Int(px.width)) × \(Int(px.height)) px")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
 
-            Spacer(minLength: 0)
-
-            Label(L("Kéo ảnh", "Drag"), systemImage: "hand.draw")
-                .font(.system(size: 11.5, weight: .semibold))
-                .lineLimit(1)
-                .fixedSize()
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.08)))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.14), lineWidth: 1))
-                .hoverOutline(cornerRadius: 8)
-                .onDrag {
-                    let img = state.renderedImage()
-                    if let url = CaptureEngine.shared.temporaryDragFile(for: img) {
-                        return NSItemProvider(object: url as NSURL)
-                    }
-                    return NSItemProvider(object: img)
+                if let msg = state.statusMessage {
+                    Text("·  \(msg)")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.green)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .transition(.opacity)
                 }
-                .help(L("Kéo thả trực tiếp ảnh đang sửa vào ứng dụng khác", "Drag edited image directly to another app"))
 
-            Button { state.pinFloating() } label: { Label(L("Ghim nổi", "Pin"), systemImage: "pin") }
-                .glassButton()
+                Spacer(minLength: 0)
 
-            if features.isEnabled(.shelf) {
-                Button { state.addToShelf() } label: { Label(L("Kệ file", "Shelf"), systemImage: "tray.and.arrow.down") }
+                Label(L("Kéo ảnh", "Drag"), systemImage: "hand.draw")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.08)))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.14), lineWidth: 1))
+                    .hoverOutline(cornerRadius: 8)
+                    .onDrag {
+                        guard let img = state.renderedImage() else { return NSItemProvider() }
+                        if let url = CaptureEngine.shared.temporaryDragFile(for: img) {
+                            return NSItemProvider(object: url as NSURL)
+                        }
+                        return NSItemProvider(object: img)
+                    }
+                    .help(L("Kéo thả trực tiếp ảnh đang sửa vào ứng dụng khác", "Drag edited image directly to another app"))
+
+                Button { state.pinFloating() } label: { Label(L("Ghim nổi", "Pin"), systemImage: "pin") }
                     .glassButton()
+
+                if features.isEnabled(.shelf) {
+                    Button { state.addToShelf() } label: { Label(L("Kệ file", "Shelf"), systemImage: "tray.and.arrow.down") }
+                        .glassButton()
+                }
+
+                Button { state.saveRendered(saveAs: true) } label: { Text(L("Lưu thành…", "Save As…")) }
+                    .glassButton()
+
+                Button { state.saveRendered(saveAs: false) } label: { Label(L("Lưu (⌘S)", "Save (⌘S)"), systemImage: "square.and.arrow.down") }
+                    .glassButton()
+
+                Button { state.copyRendered() } label: { Label(L("Sao chép (⌘C)", "Copy (⌘C)"), systemImage: "doc.on.doc") }
+                    .glassButton(prominent: true)
             }
-
-            Button { state.saveRendered(saveAs: true) } label: { Text(L("Lưu thành…", "Save As…")) }
-                .glassButton()
-
-            Button { state.saveRendered(saveAs: false) } label: { Label(L("Lưu (⌘S)", "Save (⌘S)"), systemImage: "square.and.arrow.down") }
-                .glassButton()
-
-            Button { state.copyRendered() } label: { Label(L("Sao chép (⌘C)", "Copy (⌘C)"), systemImage: "doc.on.doc") }
-                .glassButton(prominent: true)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
