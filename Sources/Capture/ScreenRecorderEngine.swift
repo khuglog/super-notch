@@ -646,7 +646,8 @@ final class ScreenRecorderEngine: ObservableObject {
             }
             let result = await coord.finish()
             if result.writerFailed {
-                // Giữ file để có thể cứu dữ liệu, nhưng không mở như một video tốt.
+                // Có khung hình thì giữ file để có thể cứu dữ liệu (không mở như một video tốt); không có thì file hỏng, xoá.
+                if !result.hasVideoFrames { try? FileManager.default.removeItem(at: result.outputURL) }
                 self.resetRecordingState()
                 self.handlePermissionOrError(result.error ?? AVError(.unknown))
                 return

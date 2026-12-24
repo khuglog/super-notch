@@ -4700,7 +4700,7 @@ final class MediaHub {
     }
 
     /// Cùng bài, cùng trạng thái, vị trí đang phát lệch dưới 1,5 giây: chỉ khác mốc thời gian (trình đọc hỏi lại
-    /// mỗi 3 giây, app không gửi mốc thì lấy giờ hiện tại). Bỏ qua để cả tai thỏ khỏi vẽ lại mỗi 3 giây.
+    /// mỗi 30 giây, app không gửi mốc thì lấy giờ hiện tại). Bỏ qua để cả tai thỏ khỏi vẽ lại mỗi 30 giây.
     private static func sameMoment(_ a: NowPlaying?, _ b: NowPlaying?) -> Bool {
         guard let a, let b, a.title == b.title, a.artist == b.artist, a.album == b.album, a.duration == b.duration,
               a.rate == b.rate, a.playing == b.playing, a.pid == b.pid else { return false }
@@ -7035,6 +7035,8 @@ final class Updater: ObservableObject {
     private var retryVersion = ""
     /// Bản mới tìm thấy gần nhất: lần hỏi lại bị lỗi mạng thì vẫn giữ để người dùng cài được.
     private var lastFound: Release?
+    /// Lần cài lỗi gần nhất (chỉ trong bộ nhớ): kiểm tra nền chỉ thử lại bản đó mỗi ngày một lần.
+    private var failedInstall: (version: String, at: Date)?
 
     /// Hỏi lại sau 3 phút khi bản mới chưa có đủ gói cài (tối đa 6 lần cho mỗi bản, khỏi tốn lượt hỏi GitHub).
     /// Trả về false khi đã hết lượt chờ.
@@ -7097,8 +7099,10 @@ final class Updater: ObservableObject {
                     Prefs.lastUpdateCheck = Date()
                 }
                 lastFound = rel
-                // Chỉ bỏ qua khi đang báo đúng bản này; cài lỗi (.installFailed) thì lần kiểm tra sau thử lại.
+                // Chỉ bỏ qua khi đang báo đúng bản này; cài lỗi (.installFailed) thì kiểm tra nền thử lại, mỗi ngày một lần.
                 if background, case let .available(a) = state, a.version == rel.version, a.canAutoInstall == rel.canAutoInstall { return }
+                // Không tải lại gói của bản vừa cài lỗi ở mỗi lần kiểm tra nền.
+                if background, let f = failedInstall, f.version == rel.version, Date().timeIntervalSince(f.at) < 86_400 { return }
                 state = .available(rel)
                 onChange?()
                 if background { onFoundInBackground?(rel) }
@@ -7158,9 +7162,11 @@ final class Updater: ObservableObject {
             try Installer.replaceAndRelaunch(with: newApp, tempRoot: tempRoot)
         } catch let e as UpdateError {
             if let unpackedTempRoot { try? FileManager.default.removeItem(at: unpackedTempRoot) }
+            failedInstall = (rel.version, Date())
             state = .installFailed(rel, e.message)
         } catch {
             if let unpackedTempRoot { try? FileManager.default.removeItem(at: unpackedTempRoot) }
+            failedInstall = (rel.version, Date())
             state = .installFailed(rel, UpdateError.failed(error.localizedDescription).message)
         }
         onChange?()

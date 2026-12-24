@@ -1351,10 +1351,10 @@ final class CleanerManager: ObservableObject {
             // 37 = đang chạy rồi; 5 kèm "already bootstrapped/loaded" = đã nạp.
             return res.exitCode == 0 || res.exitCode == 37 || (res.exitCode == 5 && already)
         }
-        let bootout = runTool(executablePath: "/bin/launchctl", args: ["bootout", domain, item.plistURL.path]).exitCode
+        _ = runTool(executablePath: "/bin/launchctl", args: ["bootout", domain, item.plistURL.path])
         _ = runLaunchctl(["disable", target])
-        // 3 = không có tiến trình, 36 = dịch vụ chưa được nạp: đều nghĩa là đã tắt.
-        return [0, 3, 36].contains(bootout)
+        // Không còn nạp nữa là đã tắt, mã thoát của bootout thì tuỳ trường hợp (chưa nạp, không có tiến trình…).
+        return runTool(executablePath: "/bin/launchctl", args: ["print", target]).exitCode != 0
     }
 
     nonisolated private static func unloadLaunchAgentPlist(at plistURL: URL, label: String) {
@@ -1556,7 +1556,8 @@ final class AppTrashLeftoverWatcher {
                     // App chỉ bị chuyển sang thư mục khác (vẫn còn ngoài Thùng rác) thì không phải gỡ cài đặt.
                     if !meta.bundleIdentifier.isEmpty,
                        let stillThere = NSWorkspace.shared.urlForApplication(withBundleIdentifier: meta.bundleIdentifier),
-                       !stillThere.path.contains("/.Trash/") { return false }
+                       !stillThere.path.contains("/.Trash/"),
+                       FileManager.default.fileExists(atPath: stillThere.path) { return false }
                     if let t = handledCopy[meta.url.path], now.timeIntervalSince(t) < 20 { return false }
                     return true
                 }

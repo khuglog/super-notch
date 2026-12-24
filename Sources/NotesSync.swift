@@ -22,10 +22,13 @@ struct NoteItem: Identifiable, Codable, Equatable {
     var pendingBaseMs: Double? = nil
     /// Ghi chú có định dạng (danh sách, ảnh, liên kết…) nên chỉ xem. Không lưu xuống đĩa, kiểm tra lại khi mở.
     var isRich: Bool = false
+    /// Bản sửa bị tách ra thành ghi chú mới (xung đột / định dạng / tệp / khoá): chỉ nằm trong app,
+    /// không tự tạo bên Apple Notes cho tới khi người dùng tự sửa và lưu nó.
+    var appOnly: Bool = false
 
     enum CodingKeys: String, CodingKey {
         case id, appleNoteID, text, date, savedToNotes, folderName, isLocked, hasAttachments
-        case pendingUpdate, pendingBaseText, pendingBaseMs
+        case pendingUpdate, pendingBaseText, pendingBaseMs, appOnly
     }
 
     init(
@@ -69,6 +72,7 @@ struct NoteItem: Identifiable, Codable, Equatable {
         pendingUpdate = try c.decodeIfPresent(Bool.self, forKey: .pendingUpdate) ?? false
         pendingBaseText = try c.decodeIfPresent(String.self, forKey: .pendingBaseText)
         pendingBaseMs = try c.decodeIfPresent(Double.self, forKey: .pendingBaseMs)
+        appOnly = try c.decodeIfPresent(Bool.self, forKey: .appOnly) ?? false
     }
 
     /// Dòng tiêu đề (dòng đầu tiên không rỗng) để hiển thị trong danh sách Gần đây.
@@ -900,7 +904,7 @@ final class NotesSyncManager: ObservableObject {
     nonisolated static let persistedSyncedCap = 200
     /// Thời gian cho phép bấm Hoàn tác sau khi xoá.
     nonisolated static let deleteUndoSeconds: TimeInterval = 6
-    /// Ghi chú Apple Notes sửa trong khoảng này mới được ghép với ghi chú chưa lưu cùng chữ (xem reconcileNotes).
+    /// Ghi chú Apple Notes sửa trong khoảng này mới được ghép với ghi chú chưa lưu đã bị xoá trong app (xem reconcileNotes).
     nonisolated static let adoptWindow: TimeInterval = 10 * 60
 
     /// Ghi chú vừa xoá, đang chờ hết thời gian Hoàn tác mới xoá thật trong Apple Notes.
@@ -912,6 +916,9 @@ final class NotesSyncManager: ObservableObject {
     /// Ghi chú chưa lưu được vào Apple Notes đã bị xoá hẳn trong app (giữ trong `adoptWindow`):
     /// lần tạo quá giờ của nó có thể vẫn hiện ra bên Apple Notes, khi đó phải xoá bản đó chứ không nhận về.
     private var deletedUnsaved: [(note: NoteItem, at: Date)] = []
+    /// Ghi chú có lần tạo bị quá giờ (Apple Notes có thể vẫn tạo xong). Chỉ những ghi chú này mới được
+    /// ghép theo chữ khi bị xoá, để không xoá nhầm ghi chú người dùng tự dán vào Notes. Chỉ giữ trong bộ nhớ.
+    private var timedOutCreates: Set<UUID> = []
 
     /// Đổi được để kiểm thử mà không đụng tới Apple Notes thật.
     var bridge: NotesBridgeClient = .live
@@ -1133,10 +1140,10 @@ final class NotesSyncManager: ObservableObject {
 
         // Ghi chú chưa lưu mà Apple Notes vừa có ghi chú cùng chữ: lần tạo bị quá giờ nhưng thật ra đã xong.
         // Nhận mã đó thay vì hiện hai bản (và thay vì tạo thêm bản nữa khi thử lại).
-        var unsavedByText: [String: UUID] = [:]
+        var unsavedByText: [String: NoteItem] = [:]
         for item in keptLocal where item.appleNoteID == nil {
             let key = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !key.isEmpty && unsavedByText[key] == nil { unsavedByText[key] = item.id }
+            if !key.isEmpty && unsavedByText[key] == nil { unsavedByText[key] = item }
         }
         var adopted = Set<UUID>()
         var deletedByText: [String: UUID] = [:]
@@ -1170,17 +1177,20 @@ final class NotesSyncManager: ObservableObject {
                 survivingIDs.insert(pending.id)
                 continue
             }
+            let key = r.text.trimmingCharacters(in: .whitespacesAndNewlines)
             let localID: UUID
             if let existing = syncedByAppleID[r.appleID] {
                 localID = existing.id
-            } else if let legacy = legacySavedByText.removeValue(forKey: r.text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            } else if let legacy = legacySavedByText.removeValue(forKey: key) {
                 localID = legacy.id
+            } else if let unsaved = unsavedByText[key],
+                      // So với giờ của ghi chú trong app (không phải giờ hiện tại): lần đồng bộ kế có thể tới muộn.
+                      r.modifiedDate >= unsaved.date.addingTimeInterval(-60) {
+                unsavedByText[key] = nil
+                localID = unsaved.id
+                adopted.insert(unsaved.id)
             } else if now.timeIntervalSince(r.modifiedDate) < adoptWindow,
-                      let id = unsavedByText.removeValue(forKey: r.text.trimmingCharacters(in: .whitespacesAndNewlines)) {
-                localID = id
-                adopted.insert(id)
-            } else if now.timeIntervalSince(r.modifiedDate) < adoptWindow,
-                      let id = deletedByText.removeValue(forKey: r.text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                      let id = deletedByText.removeValue(forKey: key) {
                 // Ghi chú này đã bị xoá trong app: không cho sống lại.
                 deletedMatches.append((id, r.appleID))
                 continue
@@ -1352,6 +1362,7 @@ final class NotesSyncManager: ObservableObject {
                     m.notes[idx].date = remote.modifiedDate
                     m.notes[idx].folderName = remote.folderName
                     m.notes[idx].savedToNotes = true
+                    m.noteStatus = L("Đã lưu vào Notes (\(remote.folderName)) ✓", "Saved to Notes (\(remote.folderName)) ✓")
                 } else {
                     self.createdAfterDelete(localID, appleID: remote.appleID)
                 }
@@ -1360,13 +1371,15 @@ final class NotesSyncManager: ObservableObject {
                     m.availableNoteFolders.append(remote.folderName)
                 }
                 m.saveNotes()
-                m.noteStatus = L("Đã lưu vào Notes (\(remote.folderName)) ✓", "Saved to Notes (\(remote.folderName)) ✓")
                 self.refreshPollingCadence()
             } catch NotesBridgeError.permissionDenied {
                 self.createsInFlight -= 1
                 self.handlePermissionDenied(savingFallback: true)
             } catch {
                 self.createsInFlight -= 1
+                if case NotesBridgeError.timedOut = error { self.timedOutCreates.insert(localID) }
+                // Lần tạo quá giờ có thể xong sau lần lấy danh sách kế tiếp: đừng tạo lại ngay trong lượt đồng bộ đó.
+                self.retryNotBefore[localID] = Date().addingTimeInterval(self.retryBackoff)
                 guard let m = self.model else { return }
                 m.notesSyncing = false
                 m.noteNeedsAutomation = false
@@ -1391,6 +1404,7 @@ final class NotesSyncManager: ObservableObject {
         item.text = newText
         item.date = Date()
         item.pendingUpdate = true
+        item.appOnly = false
         m.notes.remove(at: idx)
         m.notes.insert(item, at: 0)
 
@@ -1438,6 +1452,7 @@ final class NotesSyncManager: ObservableObject {
             } catch NotesBridgeError.permissionDenied {
                 self.writeFailed(localID, permissionDenied: true, error: nil)
             } catch {
+                if !linked, case NotesBridgeError.timedOut = error { self.timedOutCreates.insert(localID) }
                 self.writeFailed(localID, permissionDenied: false, error: error)
             }
         }
@@ -1548,7 +1563,8 @@ final class NotesSyncManager: ObservableObject {
 
         var copy: NoteItem?
         if trimmed(userText) != trimmed(original.text) {
-            let c = NoteItem(text: userText, date: Date(), savedToNotes: false, folderName: original.folderName)
+            var c = NoteItem(text: userText, date: Date(), savedToNotes: false, folderName: original.folderName)
+            c.appOnly = true
             m.notes.insert(c, at: 0)
             copy = c
         }
@@ -1597,7 +1613,7 @@ final class NotesSyncManager: ObservableObject {
     private func retryPendingWrites() {
         guard let m = model else { return }
         let now = Date()
-        for n in m.notes where Self.needsWrite(n) && !writesInFlight.contains(n.id) {
+        for n in m.notes where Self.needsWrite(n) && !n.appOnly && !writesInFlight.contains(n.id) {
             if let until = retryNotBefore[n.id], until > now { continue }
             pumpWrite(n.id, silent: true)
         }
@@ -1657,7 +1673,7 @@ final class NotesSyncManager: ObservableObject {
         m.saveNotes()
 
         guard let appleID = p.note.appleNoteID else {
-            if !p.note.savedToNotes { deletedUnsaved.append((p.note, Date())) }
+            if !p.note.savedToNotes && timedOutCreates.contains(p.note.id) { deletedUnsaved.append((p.note, Date())) }
             return
         }
         deletingAppleIDs.insert(appleID)
@@ -1880,7 +1896,7 @@ final class NotesSyncManager: ObservableObject {
         let now = Date()
         deletedUnsaved.removeAll { now.timeIntervalSince($0.at) > Self.adoptWindow }
         var deleted = deletedUnsaved.map(\.note)
-        if let p = pendingDeletion { deleted.append(p.note) }
+        if let p = pendingDeletion, timedOutCreates.contains(p.note.id) { deleted.append(p.note) }
         var result = Self.reconcileNotes(local: m.notes, remote: snapshot.notes, hiddenAppleIDs: hiddenAppleIDs, deleted: deleted, now: now)
         for match in result.deletedMatches {
             deletedUnsaved.removeAll { $0.note.id == match.localID }

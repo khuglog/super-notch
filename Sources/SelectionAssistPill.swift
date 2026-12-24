@@ -146,7 +146,8 @@ final class SelectionAssistController: ObservableObject {
 
     private func installMonitors() {
         guard globalMouseDownMonitor == nil else { return }
-        globalMouseDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
+        globalMouseDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            let clicks = event.clickCount
             MainActor.assumeIsolated {
                 guard let self else { return }
                 let loc = NSEvent.mouseLocation
@@ -154,8 +155,9 @@ final class SelectionAssistController: ObservableObject {
                     self.hide()
                 }
                 self.mouseDownPoint = loc
-                self.mouseDownWindowBounds = nil
-                self.needsDragBounds = true
+                // Bấm đúp thanh tiêu đề sẽ phóng to cửa sổ: cần khung lúc đầu để nhận ra và không hiện nút.
+                self.mouseDownWindowBounds = clicks >= 2 ? Self.frontWindowBounds() : nil
+                self.needsDragBounds = self.mouseDownWindowBounds == nil
             }
         }
         globalDragMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDragged) { [weak self] _ in
@@ -210,7 +212,7 @@ final class SelectionAssistController: ObservableObject {
 
         // Kiểm tra rẻ ở trên trước, rồi mới hỏi danh sách cửa sổ.
         // Bỏ qua nếu người dùng vừa kéo di chuyển / phóng to thu nhỏ cửa sổ (khung cửa sổ đã đổi).
-        // Chỉ có khung lúc đầu khi đã kéo; bấm đúp không kéo thì cửa sổ không thể xê dịch.
+        // Chỉ có khung lúc đầu khi đã kéo hoặc bấm đúp; bấm một lần không kéo thì cửa sổ không thể xê dịch.
         if let startBounds = mouseDownWindowBounds, let nowBounds = Self.frontWindowBounds() {
             if abs(startBounds.minX - nowBounds.minX) > 2 || abs(startBounds.minY - nowBounds.minY) > 2
                 || abs(startBounds.width - nowBounds.width) > 2 || abs(startBounds.height - nowBounds.height) > 2 {

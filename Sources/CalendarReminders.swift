@@ -900,7 +900,14 @@ enum NaturalTaskParser {
                     hasTime: timeMatch != nil, now: now, calendar: calendar
                 )
             case .relativeDays(let offset):
-                targetDay = calendar.date(byAdding: .day, value: offset + extraDay, to: todayStart) ?? todayStart
+                var shift = extraDay
+                // "2h đêm nay" gõ lúc 00:30: 2h sáng hôm nay vẫn còn tới, không phải 2h sáng mai.
+                if offset == 0, effectivePeriod == .night, (1...5).contains(resolvedHour),
+                   let today = calendar.date(bySettingHour: resolvedHour, minute: resolvedMinute, second: 0, of: todayStart),
+                   today > now {
+                    shift = 0
+                }
+                targetDay = calendar.date(byAdding: .day, value: offset + shift, to: todayStart) ?? todayStart
             case .weekday(let targetWeekday, let nextWeek):
                 let currentWeekday = calendar.component(.weekday, from: now)
                 var delta = (targetWeekday - currentWeekday + 7) % 7
