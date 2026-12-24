@@ -159,6 +159,51 @@ enum SettingsGroup: String, CaseIterable, Identifiable {
     var sections: [SettingsSection] { SettingsSection.allCases.filter { $0.group == self } }
 }
 
+/// Nhãn chuẩn của một hàng Cài đặt: tên, mô tả phụ và dòng ghi chú ⓘ (đều tuỳ chọn trừ tên).
+@MainActor
+func settingLabel(_ title: String, subtitle: String? = nil, note: String? = nil) -> some View {
+    VStack(alignment: .leading, spacing: 2) {
+        Text(title)
+            .font(.system(size: 13))
+            .fixedSize(horizontal: false, vertical: true)
+        if let subtitle, !subtitle.isEmpty {
+            Text(subtitle)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        if let note, !note.isEmpty {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Image(systemName: "info.circle")
+                    .font(.system(size: 9.5, weight: .semibold))
+                Text(note)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(.tertiary)
+            .padding(.top, 1)
+        }
+    }
+}
+
+/// Tên hiển thị của app theo mã gói (không có đuôi .app); không tìm thấy thì trả lại chính mã gói.
+func appDisplayName(_ id: String) -> String {
+    guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return id }
+    return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+}
+
+/// Hộp chọn nhiều app trong /Applications; trả về mã gói của các app đã chọn (bấm Huỷ thì rỗng).
+@MainActor
+func chooseAppBundleIDs(prompt: String? = nil) -> [String] {
+    let p = NSOpenPanel()
+    p.directoryURL = URL(fileURLWithPath: "/Applications")
+    p.allowedContentTypes = [.application]
+    p.allowsMultipleSelection = true
+    if let prompt { p.prompt = prompt }
+    guard p.runModal() == .OK else { return [] }
+    return p.urls.compactMap { Bundle(url: $0)?.bundleIdentifier }
+}
+
 /// Hàng công tắc chuẩn của Cài đặt: tên, mô tả phụ và dòng ghi chú ⓘ (đều tuỳ chọn), rồi công tắc nhỏ ở cuối hàng.
 /// Dùng chung cho mọi trang Cài đặt và thẻ Tính năng chạy nền (`BackgroundFeaturesCard`).
 @MainActor
@@ -170,28 +215,7 @@ func settingToggleRow(
     disabled: Bool = false
 ) -> some View {
     HStack(spacing: 12) {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.system(size: 13))
-                .fixedSize(horizontal: false, vertical: true)
-            if let subtitle, !subtitle.isEmpty {
-                Text(subtitle)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let note, !note.isEmpty {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Image(systemName: "info.circle")
-                        .font(.system(size: 9.5, weight: .semibold))
-                    Text(note)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
-                .padding(.top, 1)
-            }
-        }
+        settingLabel(title, subtitle: subtitle, note: note)
         Spacer(minLength: 12)
         // Nhãn ẩn nhưng VoiceOver vẫn đọc được tên công tắc.
         Toggle(title, isOn: isOn)
@@ -2149,7 +2173,7 @@ struct SettingsView: View {
                 ForEach(excluded, id: \.self) { id in
                     HStack(spacing: 8) {
                         if let icon = AppIcons.icon(id) { Image(nsImage: icon).resizable().frame(width: 18, height: 18) }
-                        Text(appName(id)).font(.system(size: 12))
+                        Text(appDisplayName(id)).font(.system(size: 12))
                         Spacer()
                         Button {
                             excluded.removeAll { $0 == id }
@@ -3163,17 +3187,7 @@ struct SettingsView: View {
     ) -> some View {
         let styleDisabled = disabled || (isOn?.wrappedValue == false)
         return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 13))
-                    .fixedSize(horizontal: false, vertical: true)
-                if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+            settingLabel(title, subtitle: subtitle)
             Spacer(minLength: 8)
             if let compactStyle {
                 HStack(spacing: 4) {
@@ -3191,7 +3205,7 @@ struct SettingsView: View {
                 .opacity(styleDisabled ? 0.45 : 1.0)
             }
             if let isOn {
-                Toggle("", isOn: isOn)
+                Toggle(title, isOn: isOn)
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .controlSize(.small)
@@ -3207,17 +3221,7 @@ struct SettingsView: View {
         @ViewBuilder control: () -> Control
     ) -> some View {
         HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 13))
-                    .fixedSize(horizontal: false, vertical: true)
-                if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+            settingLabel(title, subtitle: subtitle)
             Spacer(minLength: 12)
             control()
         }
@@ -3231,20 +3235,10 @@ struct SettingsView: View {
         }
     }
 
-    private func appName(_ id: String) -> String {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return id }
-        return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
-    }
-
     private func addExcluded() {
-        let p = NSOpenPanel()
-        p.directoryURL = URL(fileURLWithPath: "/Applications")
-        p.allowedContentTypes = [.application]
-        p.allowsMultipleSelection = true
-        guard p.runModal() == .OK else { return }
-        for u in p.urls {
-            if let id = Bundle(url: u)?.bundleIdentifier, !excluded.contains(id) { excluded.append(id) }
-        }
+        let ids = chooseAppBundleIDs()
+        guard !ids.isEmpty else { return }
+        for id in ids where !excluded.contains(id) { excluded.append(id) }
         Prefs.clipExcluded = excluded
     }
 

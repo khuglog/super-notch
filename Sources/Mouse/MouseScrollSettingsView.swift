@@ -42,7 +42,7 @@ struct MouseScrollSettingsView: View {
 
     private var masterCard: some View {
         card(L("Cuộn mượt cho chuột rời", "Smooth scrolling for mouse wheels")) {
-            toggleRow(
+            settingToggleRow(
                 L("Bật cuộn mượt", "Enable smooth scrolling"),
                 subtitle: L("Mỗi nấc con lăn trượt êm như trackpad. Trackpad và Magic Mouse giữ nguyên.",
                             "Each wheel notch glides like a trackpad. Trackpads and Magic Mouse are left untouched."),
@@ -260,13 +260,13 @@ struct MouseScrollSettingsView: View {
 
     private var modifiersCard: some View {
         card(L("Phím bổ trợ", "Modifier keys")) {
-            toggleRow(
+            settingToggleRow(
                 L("⇧ Shift + cuộn: cuộn ngang", "⇧ Shift + scroll: scroll horizontally"),
                 subtitle: L("Tắt thì để macOS và từng app tự xử lý ⇧ như cũ.", "When off, macOS and apps handle ⇧ as usual."),
                 isOn: $settings.shiftHorizontal
             )
             Divider()
-            toggleRow(
+            settingToggleRow(
                 L("⌥ Option + cuộn: cuộn chậm, chính xác", "⌥ Option + scroll: slow, precise scrolling"),
                 subtitle: L("Quãng ngắn hơn, dừng nhanh hơn, không tăng tốc.", "Shorter steps, quicker stop, no acceleration."),
                 isOn: $settings.optionPrecise
@@ -289,9 +289,9 @@ struct MouseScrollSettingsView: View {
 
     private var directionCard: some View {
         card(L("Hướng cuộn", "Direction")) {
-            toggleRow(L("Đảo chiều con lăn dọc", "Reverse vertical wheel"), isOn: $settings.invertVertical)
+            settingToggleRow(L("Đảo chiều con lăn dọc", "Reverse vertical wheel"), isOn: $settings.invertVertical)
             Divider()
-            toggleRow(L("Đảo chiều con lăn ngang", "Reverse horizontal wheel"), isOn: $settings.invertHorizontal)
+            settingToggleRow(L("Đảo chiều con lăn ngang", "Reverse horizontal wheel"), isOn: $settings.invertHorizontal)
             Text(L("Chỉ đổi chiều con lăn chuột rời. Trackpad vẫn theo Cuộn tự nhiên trong Cài đặt hệ thống.",
                    "Only affects the mouse wheel. Trackpads keep following Natural scrolling in System Settings."))
                 .noteText()
@@ -378,7 +378,7 @@ struct MouseScrollSettingsView: View {
 
     private var advancedCard: some View {
         card(L("Nâng cao", "Advanced")) {
-            toggleRow(
+            settingToggleRow(
                 L("Gửi pha cuộn kiểu trackpad (co giãn ở mép trang)", "Send trackpad-style scroll phases (rubber-band at edges)"),
                 subtitle: L("Safari, Finder… kéo giãn rồi bật lại khi chạm đầu / cuối trang. App cũ có thể phản ứng lạ; tắt nếu thấy cuộn kẹt.",
                             "Safari, Finder… stretch and bounce back at the top / bottom. Some older apps may misbehave; turn off if scrolling sticks."),
@@ -400,27 +400,6 @@ struct MouseScrollSettingsView: View {
         .softCard(cornerRadius: 14)
     }
 
-    private func toggleRow(_ title: String, subtitle: String? = nil, isOn: Binding<Bool>) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 13))
-                    .fixedSize(horizontal: false, vertical: true)
-                if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Spacer(minLength: 12)
-            Toggle("", isOn: isOn)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
-        }
-    }
-
     private func badge(_ text: String, color: Color) -> some View {
         Text(text)
             .font(.system(size: 10.5, weight: .semibold))
@@ -435,21 +414,11 @@ struct MouseScrollSettingsView: View {
     // MARK: Trợ giúp
 
     private func appName(_ id: String) -> String {
-        if let running = manager.runningApps.first(where: { $0.id == id }) { return running.name }
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return id }
-        return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+        manager.runningApps.first(where: { $0.id == id })?.name ?? appDisplayName(id)
     }
 
     private func pickApps() {
-        let panel = NSOpenPanel()
-        panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.allowedContentTypes = [.application]
-        panel.allowsMultipleSelection = true
-        panel.prompt = L("Bỏ qua", "Exclude")
-        guard panel.runModal() == .OK else { return }
-        for url in panel.urls {
-            if let id = Bundle(url: url)?.bundleIdentifier { settings.addExcluded(id) }
-        }
+        for id in chooseAppBundleIDs(prompt: L("Bỏ qua", "Exclude")) { settings.addExcluded(id) }
     }
 
     /// Icon 16 pt cho menu (icon gốc của NSWorkspace là 32 pt, quá to trong menu).
