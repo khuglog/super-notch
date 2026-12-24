@@ -372,7 +372,7 @@ final class DisplayManager: ObservableObject {
 
     private var screenObserver: NSObjectProtocol?
     private var wakeObserver: NSObjectProtocol?
-    private var statusWork: DispatchWorkItem?
+    private let statusClear = ClearLater()
     private var keyTapPort: CFMachPort?
     private var keyTapSource: CFRunLoopSource?
     private var started = false
@@ -417,8 +417,7 @@ final class DisplayManager: ObservableObject {
 
     func tearDown() {
         stopKeyTap()
-        statusWork?.cancel()
-        statusWork = nil
+        statusClear.cancel()
         if let screenObserver {
             NotificationCenter.default.removeObserver(screenObserver)
             self.screenObserver = nil
@@ -1010,12 +1009,6 @@ final class DisplayManager: ObservableObject {
     }
 
     private func flashStatus(_ text: String) {
-        statusMessage = text
-        statusWork?.cancel()
-        let w = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated { self?.statusMessage = nil }
-        }
-        statusWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3.2, execute: w)
+        statusClear.show(text, on: self, \.statusMessage, for: 3.2)
     }
 }

@@ -76,7 +76,7 @@ final class RecordingEditorState: ObservableObject {
     private let asset: AVURLAsset
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
-    private var statusClearWork: DispatchWorkItem?
+    private let statusClear = ClearLater()
     private var exportTask: Task<Void, Never>?
     private var thumbnailTask: Task<Void, Never>?
     private var compositionTask: Task<Void, Never>?
@@ -118,7 +118,7 @@ final class RecordingEditorState: ObservableObject {
             NotificationCenter.default.removeObserver(endObserver)
             self.endObserver = nil
         }
-        statusClearWork?.cancel()
+        statusClear.cancel()
     }
 
     var selectedDuration: TimeInterval {
@@ -520,13 +520,7 @@ final class RecordingEditorState: ObservableObject {
     }
 
     private func flash(_ msg: String) {
-        statusMessage = msg
-        statusClearWork?.cancel()
-        let w = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated { self?.statusMessage = nil }
-        }
-        statusClearWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: w)
+        statusClear.show(msg, on: self, \.statusMessage, for: 3.0)
     }
 
     static func formatTime(_ sec: TimeInterval) -> String {

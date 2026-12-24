@@ -1077,13 +1077,10 @@ final class ClipboardWatcher {
         flash(m.clips.first?.id)
     }
 
+    private let flashClear = ClearLater()
     private func flash(_ id: UUID?) {
-        m.clipFlash = id
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-            MainActor.assumeIsolated {
-                if let self, self.m.clipFlash == id { self.m.clipFlash = nil }
-            }
-        }
+        guard let id else { m.clipFlash = nil; return }
+        flashClear.show(id, on: m, \.clipFlash, for: 1.2)
     }
 
     func restore(_ item: ClipItem) {

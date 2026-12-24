@@ -45,7 +45,7 @@ final class CleanerManager: ObservableObject {
     @Published var statusMessage: String?
     @Published private(set) var hasCompletedInitialScan = false
 
-    private var statusClearWork: DispatchWorkItem?
+    private let statusClear = ClearLater()
     private var pendingRescanAfterClean = false
 
     private init() {}
@@ -120,13 +120,7 @@ final class CleanerManager: ObservableObject {
     }
 
     func flashStatus(_ text: String, duration: Double = 3.5) {
-        statusMessage = text
-        statusClearWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            self?.statusMessage = nil
-        }
-        statusClearWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+        statusClear.show(text, on: self, \.statusMessage, for: duration)
     }
 
     // MARK: - Quét & Dọn rác hệ thống

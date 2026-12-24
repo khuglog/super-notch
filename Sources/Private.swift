@@ -24,7 +24,8 @@ final class PrivateVault {
     static let shared = PrivateVault()
     weak var model: NotchModel?
     private var lockWork: DispatchWorkItem?
-    private var statusWork: DispatchWorkItem?
+    private let statusClear = ClearLater()
+    private let flashClear = ClearLater()
     /// Số đếm bộ nhớ tạm lúc vừa chép một mục riêng tư: khoá lại mà bộ nhớ tạm vẫn là mục đó thì xoá đi.
     private var copiedChangeCount: Int?
     private var observers: [NSObjectProtocol] = []
@@ -90,11 +91,8 @@ final class PrivateVault {
 
     /// Dòng báo dưới ổ khoá, tự tắt sau vài giây.
     func setStatus(_ text: String) {
-        model?.privateStatus = text
-        statusWork?.cancel()
-        let w = DispatchWorkItem { MainActor.assumeIsolated { PrivateVault.shared.model?.privateStatus = nil } }
-        statusWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: w)
+        guard let model else { return }
+        statusClear.show(text, on: model, \.privateStatus, for: 6)
     }
 
     private func didUnlock(_ ctx: LAContext, generation: Int) {
@@ -249,12 +247,7 @@ final class PrivateVault {
         guard let m = model, m.privateUnlocked else { return }
         ClipboardWatcher.shared?.writeQuietly(item, concealed: true)
         copiedChangeCount = NSPasteboard.general.changeCount
-        m.clipFlash = item.id
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-            MainActor.assumeIsolated {
-                if PrivateVault.shared.model?.clipFlash == item.id { PrivateVault.shared.model?.clipFlash = nil }
-            }
-        }
+        flashClear.show(item.id, on: m, \.clipFlash, for: 1.2)
         scheduleLock()
     }
 

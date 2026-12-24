@@ -107,7 +107,7 @@ final class ScreenMeasureOverlay {
     fileprivate var globalMouse: NSPoint = NSEvent.mouseLocation
     fileprivate var threshold: Int = 18
     fileprivate var lastCopyToast: String?
-    private var toastClearWork: DispatchWorkItem?
+    private let toastClear = ClearLater()
 
     private init() {}
 
@@ -184,8 +184,7 @@ final class ScreenMeasureOverlay {
     }
 
     func close() {
-        toastClearWork?.cancel()
-        toastClearWork = nil
+        toastClear.cancel()
         lastCopyToast = nil
         for m in monitors { NSEvent.removeMonitor(m) }
         monitors.removeAll()
@@ -331,17 +330,10 @@ final class ScreenMeasureOverlay {
               let res = canvas.currentMeasurement() else { return }
         let text = "\(res.widthPt) × \(res.heightPt)"
         ClipboardWatcher.shared?.copyText(text, source: L("Super Notch · Đo kích thước", "Super Notch · Measure"))
-        lastCopyToast = L("Đã chép \(text) pt ✓", "Copied \(text) pt ✓")
-        redrawAll()
-        toastClearWork?.cancel()
-        let w = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated {
-                self?.lastCopyToast = nil
-                self?.redrawAll()
-            }
+        toastClear.show(L("Đã chép \(text) pt ✓", "Copied \(text) pt ✓"), on: self, \.lastCopyToast, for: 1.4) { [weak self] in
+            self?.redrawAll()
         }
-        toastClearWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4, execute: w)
+        redrawAll()
     }
 
     private func redrawAll() {

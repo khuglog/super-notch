@@ -477,8 +477,8 @@ final class ScreenshotEditorState: ObservableObject {
     private var redoStack: [EditorSnapshot] = []
     private var cachedBlurInputSignature: [AnnotationItem] = []
     private var cachedBlurredCG: CGImage?
-    private var statusWork: DispatchWorkItem?
-    private var noticeWork: DispatchWorkItem?
+    private let statusClear = ClearLater()
+    private let noticeClear = ClearLater()
     /// File gốc đã tự lưu lúc chụp; còn chưa bị ghi đè bằng bản đã che thì nhắc người dùng.
     private let autoSavedOriginal: URL?
     @Published private var originalReplaced = false
@@ -770,23 +770,11 @@ final class ScreenshotEditorState: ObservableObject {
     }
 
     func flashNotice(_ text: String) {
-        noticeMessage = text
-        noticeWork?.cancel()
-        let w = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated { self?.noticeMessage = nil }
-        }
-        noticeWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: w)
+        noticeClear.show(text, on: self, \.noticeMessage, for: 6)
     }
 
     func flashStatus(_ text: String) {
-        statusMessage = text
-        statusWork?.cancel()
-        let w = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated { self?.statusMessage = nil }
-        }
-        statusWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.8, execute: w)
+        statusClear.show(text, on: self, \.statusMessage, for: 2.8)
     }
 }
 

@@ -641,25 +641,17 @@ final class NotchModel: ObservableObject {
 
     var draggingOut = false
     private var transientTimer: Timer?
-    private var shelfStatusWork: DispatchWorkItem?
+    private let shelfStatusClear = ClearLater()
 
     /// Dòng báo ngắn trong mục Cửa sổ (chỉnh cửa sổ không được, thiếu quyền…).
     @Published var toolStatus: String?
-    private var toolStatusWork: DispatchWorkItem?
+    private let toolStatusClear = ClearLater()
     func flashToolStatus(_ text: String) {
-        toolStatus = text
-        toolStatusWork?.cancel()
-        let w = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.toolStatus = nil } }
-        toolStatusWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: w)
+        toolStatusClear.show(text, on: self, \.toolStatus, for: 4)
     }
 
     func flashShelfStatus(_ text: String) {
-        shelfStatus = text
-        shelfStatusWork?.cancel()
-        let w = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.shelfStatus = nil } }
-        shelfStatusWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 7, execute: w)
+        shelfStatusClear.show(text, on: self, \.shelfStatus, for: 7)
     }
 
     init() {

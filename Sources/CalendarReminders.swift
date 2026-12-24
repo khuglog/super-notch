@@ -1115,7 +1115,7 @@ final class CalendarReminderStore: ObservableObject {
     private var observers: [NSObjectProtocol] = []
     private var wakeObserver: NSObjectProtocol?
     private var debounceWorkItem: DispatchWorkItem?
-    private var statusClearWorkItem: DispatchWorkItem?
+    private let statusClear = ClearLater()
     private var meetingAlertTimer: Timer?
     private var compactBoundaryTimer: Timer?
     private var refreshGeneration = 0
@@ -1289,8 +1289,7 @@ final class CalendarReminderStore: ObservableObject {
         }
         debounceWorkItem?.cancel()
         debounceWorkItem = nil
-        statusClearWorkItem?.cancel()
-        statusClearWorkItem = nil
+        statusClear.cancel()
         meetingAlertTimer?.invalidate()
         meetingAlertTimer = nil
         compactBoundaryTimer?.invalidate()
@@ -1318,17 +1317,7 @@ final class CalendarReminderStore: ObservableObject {
     }
 
     private func setTransientStatus(_ message: String, seconds: TimeInterval = 3.0) {
-        statusClearWorkItem?.cancel()
-        statusMessage = message
-        let clear = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated {
-                if self?.statusMessage == message {
-                    self?.statusMessage = nil
-                }
-            }
-        }
-        statusClearWorkItem = clear
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: clear)
+        statusClear.show(message, on: self, \.statusMessage, for: seconds)
     }
 
     // MARK: Permissions
