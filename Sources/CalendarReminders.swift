@@ -63,6 +63,8 @@ struct ReminderItem: Identifiable, Equatable, Sendable {
     let id: String
     let title: String
     let dueDate: Date?
+    /// Lời nhắc cả ngày (chỉ có ngày) thì không hiện giờ.
+    var dueHasTime = true
     let priority: Int
     let isCompleted: Bool
     let listID: String
@@ -94,6 +96,8 @@ struct ParsedNaturalTask: Equatable, Sendable {
     let title: String
     let dueDate: Date?
     let priority: Int
+    /// Người dùng có nói giờ (giờ cụ thể, "sau 30 phút", hay buổi như "tối mai"); không thì là lời nhắc cả ngày.
+    var hasTime = false
 }
 
 // MARK: - Meeting Link Parser
@@ -351,7 +355,12 @@ enum NaturalTaskParser {
 
         nonisolated func adjustHour(_ hour: Int) -> Int {
             switch self {
-            case .afternoon, .evening, .pm:
+            case .evening:
+                // "12 giờ tối" là nửa đêm, không phải trưa.
+                if hour == 12 { return 0 }
+                if (1...11).contains(hour) { return hour + 12 }
+                return hour
+            case .afternoon, .pm:
                 if (1...11).contains(hour) { return hour + 12 }
                 return hour
             case .noon:
@@ -436,7 +445,8 @@ enum NaturalTaskParser {
             cleanedTitle = titleBeforeDateTime.isEmpty ? normalized : titleBeforeDateTime
         }
 
-        return ParsedNaturalTask(title: cleanedTitle, dueDate: dueDate, priority: priority)
+        let hasTime = timeMatch != nil || isExactMoment || dateMatch?.periodHint != nil
+        return ParsedNaturalTask(title: cleanedTitle, dueDate: dueDate, priority: priority, hasTime: hasTime)
     }
 
     // MARK: Priority Extraction
@@ -477,7 +487,7 @@ enum NaturalTaskParser {
                 let minute = minStr.flatMap(Int.init) ?? 0
                 if (0...59).contains(minute), let fullRange = Range(m.range, in: text) {
                     let period = parsePeriod(periodStr)
-                    let adjusted = adjustHourForPeriod(hour, period: period, rawPeriod: periodStr)
+                    let adjusted = period?.adjustHour(hour) ?? hour
                     return TimeMatch(hour: adjusted, minute: minute, period: period, range: fullRange)
                 }
             }
@@ -491,7 +501,7 @@ enum NaturalTaskParser {
                 let periodStr = group(3, in: m, text: text)
                 if (0...59).contains(minute), let fullRange = Range(m.range, in: text) {
                     let period = parsePeriod(periodStr)
-                    let adjusted = adjustHourForPeriod(hour, period: period, rawPeriod: periodStr)
+                    let adjusted = period?.adjustHour(hour) ?? hour
                     return TimeMatch(hour: adjusted, minute: minute, period: period, range: fullRange)
                 }
             }
@@ -505,7 +515,7 @@ enum NaturalTaskParser {
                 let periodStr = group(3, in: m, text: text)
                 if (0...59).contains(minute), let fullRange = Range(m.range, in: text) {
                     let period = parsePeriod(periodStr)
-                    let adjusted = adjustHourForPeriod(hour, period: period, rawPeriod: periodStr)
+                    let adjusted = period?.adjustHour(hour) ?? hour
                     return TimeMatch(hour: adjusted, minute: minute, period: period, range: fullRange)
                 }
             }
@@ -523,7 +533,7 @@ enum NaturalTaskParser {
                 if (period == .am || period == .pm) && !(1...12).contains(hour) {
                     return nil
                 }
-                let adjusted = adjustHourForPeriod(hour, period: period, rawPeriod: periodStr)
+                let adjusted = period?.adjustHour(hour) ?? hour
                 return TimeMatch(hour: adjusted, minute: minute, period: period, range: fullRange)
             }
         }
@@ -536,7 +546,7 @@ enum NaturalTaskParser {
                let fullRange = Range(m.range, in: text) {
                 let periodStr = group(2, in: m, text: text)
                 let period = parsePeriod(periodStr)
-                let adjusted = adjustHourForPeriod(hour, period: period, rawPeriod: periodStr)
+                let adjusted = period?.adjustHour(hour) ?? hour
                 return TimeMatch(hour: adjusted, minute: 0, period: period, range: fullRange)
             }
         }
@@ -865,6 +875,9 @@ enum NaturalTaskParser {
             resolvedMinute = 0
         }
 
+        // "12h đêm mai" / "tối nay 12h": nửa đêm sau ngày đã nói, tức 00:00 của ngày kế tiếp.
+        let extraDay = resolvedHour == 0 && effectivePeriod == .evening ? 1 : 0
+
         // Resolve target calendar day
         let todayStart = calendar.startOfDay(for: now)
         let targetDay: Date
@@ -876,11 +889,11 @@ enum NaturalTaskParser {
             case .calendarDate(let day, let month, let year):
                 return resolveCalendarDate(
                     day: day, month: month, year: year,
-                    hour: resolvedHour, minute: resolvedMinute,
+                    hour: resolvedHour, minute: resolvedMinute, extraDay: extraDay,
                     hasTime: timeMatch != nil, now: now, calendar: calendar
                 )
             case .relativeDays(let offset):
-                targetDay = calendar.date(byAdding: .day, value: offset, to: todayStart) ?? todayStart
+                targetDay = calendar.date(byAdding: .day, value: offset + extraDay, to: todayStart) ?? todayStart
             case .weekday(let targetWeekday, let nextWeek):
                 let currentWeekday = calendar.component(.weekday, from: now)
                 var delta = (targetWeekday - currentWeekday + 7) % 7
@@ -890,12 +903,13 @@ enum NaturalTaskParser {
                     delta = 7 - isoNow + isoTarget
                 } else if delta == 0 {
                     // Same weekday: if the candidate time on today already passed (or no time given), advance to next week.
-                    let candidateToday = calendar.date(bySettingHour: resolvedHour, minute: resolvedMinute, second: 0, of: todayStart)
+                    let dayStart = calendar.date(byAdding: .day, value: extraDay, to: todayStart) ?? todayStart
+                    let candidateToday = calendar.date(bySettingHour: resolvedHour, minute: resolvedMinute, second: 0, of: dayStart)
                     if timeMatch == nil || (candidateToday ?? now) <= now {
                         delta = 7
                     }
                 }
-                targetDay = calendar.date(byAdding: .day, value: delta, to: todayStart) ?? todayStart
+                targetDay = calendar.date(byAdding: .day, value: delta + extraDay, to: todayStart) ?? todayStart
             }
             return calendar.date(bySettingHour: resolvedHour, minute: resolvedMinute, second: 0, of: targetDay)
         } else {
@@ -918,6 +932,7 @@ enum NaturalTaskParser {
         year: Int?,
         hour: Int,
         minute: Int,
+        extraDay: Int,
         hasTime: Bool,
         now: Date,
         calendar: Calendar
@@ -927,7 +942,8 @@ enum NaturalTaskParser {
             let comps = DateComponents(year: y, month: m, day: day, hour: hour, minute: minute, second: 0)
             guard let date = calendar.date(from: comps) else { return nil }
             let back = calendar.dateComponents([.year, .month, .day], from: date)
-            return (back.year == y && back.month == m && back.day == day) ? date : nil
+            guard back.year == y && back.month == m && back.day == day else { return nil }
+            return calendar.date(byAdding: .day, value: extraDay, to: date)
         }
         // Có giờ thì so cả giờ; chỉ có ngày thì hôm nay vẫn còn hiệu lực.
         func isPast(_ date: Date) -> Bool {
@@ -965,14 +981,6 @@ enum NaturalTaskParser {
         case "pm", "p.m.": return .pm
         default: return nil
         }
-    }
-
-    private nonisolated static func adjustHourForPeriod(_ hour: Int, period: DayPeriod?, rawPeriod: String?) -> Int {
-        guard let period else { return hour }
-        if let raw = rawPeriod?.lowercased(), (raw == "đêm" || raw == "dem") && hour == 12 {
-            return 0
-        }
-        return period.adjustHour(hour)
     }
 
     private nonisolated static func vietnameseWeekday(from token: String) -> Int? {
@@ -1553,6 +1561,7 @@ final class CalendarReminderStore: ObservableObject {
                                 id: rem.calendarItemIdentifier,
                                 title: title,
                                 dueDate: dueDate,
+                                dueHasTime: rem.dueDateComponents?.hour != nil,
                                 priority: rem.priority,
                                 isCompleted: rem.isCompleted,
                                 listID: rem.calendar?.calendarIdentifier ?? "",
@@ -1645,10 +1654,15 @@ final class CalendarReminderStore: ObservableObject {
                 reminder.priority = parsed.priority
                 reminder.calendar = calendar
                 if let due = parsed.dueDate {
-                    var comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: due)
-                    comps.timeZone = Calendar.current.timeZone
-                    reminder.dueDateComponents = comps
-                    reminder.addAlarm(EKAlarm(absoluteDate: due))
+                    if parsed.hasTime {
+                        var comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: due)
+                        comps.timeZone = Calendar.current.timeZone
+                        reminder.dueDateComponents = comps
+                        reminder.addAlarm(EKAlarm(absoluteDate: due))
+                    } else {
+                        // Chỉ có ngày: lời nhắc cả ngày như app Lời nhắc, không đặt giờ báo.
+                        reminder.dueDateComponents = Calendar.current.dateComponents([.year, .month, .day], from: due)
+                    }
                 }
                 do {
                     try store.save(reminder, commit: true)
@@ -1907,23 +1921,24 @@ private enum CalendarFormatters {
         return dayPrefix + range
     }
 
-    static func reminderDueLabel(_ date: Date) -> String {
+    static func reminderDueLabel(_ date: Date, hasTime: Bool = true) -> String {
         let cal = Calendar.current
         let timeStr = time24.string(from: date)
+        func withTime(_ day: String) -> String { hasTime ? "\(day) \(timeStr)" : day }
         if cal.isDateInToday(date) {
-            return timeStr
+            return hasTime ? timeStr : L("Hôm nay", "Today")
         }
         if cal.isDateInTomorrow(date) {
-            return "\(L("Mai", "Tmr")) \(timeStr)"
+            return withTime(L("Mai", "Tmr"))
         }
         if cal.isDateInYesterday(date) {
-            return "\(L("Hôm qua", "Yest")) \(timeStr)"
+            return withTime(L("Hôm qua", "Yest"))
         }
         let daysAway = cal.dateComponents([.day], from: cal.startOfDay(for: Date()), to: cal.startOfDay(for: date)).day ?? 99
         if (2...6).contains(daysAway) {
-            return "\(shortWeekday.string(from: date)) \(timeStr)"
+            return withTime(shortWeekday.string(from: date))
         }
-        return "\(dayMonth.string(from: date)) \(timeStr)"
+        return withTime(dayMonth.string(from: date))
     }
 }
 
@@ -2078,7 +2093,7 @@ struct CalendarScheduleView: View {
                 if let preview = liveParsedPreview {
                     HStack(spacing: 4) {
                         if let due = preview.dueDate {
-                            Text(CalendarFormatters.reminderDueLabel(due))
+                            Text(CalendarFormatters.reminderDueLabel(due, hasTime: preview.hasTime))
                                 .font(.system(size: 9.5, weight: .semibold))
                                 .monospacedDigit()
                                 .foregroundStyle(NotchPalette.accent)
@@ -2347,7 +2362,8 @@ private struct CalendarReminderRow: View {
     private var dueColor: Color {
         guard let due = reminder.dueDate else { return NotchPalette.textMuted }
         let now = Date()
-        if due < now { return NotchPalette.destructive }
+        // Lời nhắc cả ngày chỉ quá hạn khi đã sang ngày sau.
+        if reminder.dueHasTime ? due < now : due < Calendar.current.startOfDay(for: now) { return NotchPalette.destructive }
         if Calendar.current.isDateInToday(due) { return NotchPalette.warning }
         return NotchPalette.textSecondary
     }
@@ -2373,7 +2389,7 @@ private struct CalendarReminderRow: View {
                         }
 
                         if let due = reminder.dueDate {
-                            Text(CalendarFormatters.reminderDueLabel(due))
+                            Text(CalendarFormatters.reminderDueLabel(due, hasTime: reminder.dueHasTime))
                                 .font(.system(size: 9.5, weight: .medium))
                                 .monospacedDigit()
                                 .foregroundStyle(dueColor)

@@ -211,9 +211,16 @@ enum ClipSelect {
     }
 
     static func moveOut(_ m: NotchModel) {
-        let its = items(m)
+        let all = items(m)
+        // Lịch sử chỉ giữ Prefs.clipLimit mục: đưa ra nhiều hơn thì mục đưa ra trước bị đẩy rơi mất.
+        let its = all.prefix(Prefs.clipLimit)
         clear(m)
         for it in its.reversed() { PrivateVault.shared.moveOut(it) }
+        let kept = all.count - its.count
+        if kept > 0 {
+            PrivateVault.shared.setStatus(L("Còn \(kept) mục ở lại Riêng tư (lịch sử giữ tối đa \(Prefs.clipLimit) mục)",
+                                            "\(kept) items stayed in Private (history holds up to \(Prefs.clipLimit))"))
+        }
     }
 
     static func delete(_ m: NotchModel) {
