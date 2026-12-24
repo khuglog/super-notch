@@ -492,7 +492,7 @@ final class ProcessEnergyConsumerService {
         let apps = byApp
             .compactMap { pid, nanojoules -> AppEnergyUsage? in
                 let watts = Double(nanojoules) / 1_000_000_000 / seconds
-                guard watts >= 0.05, let meta = appPIDs[pid] else { return nil }
+                guard watts >= 0.01, let meta = appPIDs[pid] else { return nil }
                 return AppEnergyUsage(id: "\(pid)", pid: pid, name: meta.name, bundleIdentifier: meta.bundleID, averageWatts: watts)
             }
             .sorted { $0.averageWatts > $1.averageWatts }
