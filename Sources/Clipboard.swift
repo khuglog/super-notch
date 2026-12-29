@@ -1274,7 +1274,7 @@ struct ClipboardHeaderAccessory: View {
                 .background(Capsule().fill(Color.white.opacity(0.09)))
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 5) {
-                        ClipChips(m: m)
+                        ClipChips(m: m, includeVault: false)
                     }
                     // Chừa chỗ cho nút phóng to khi rê chuột, không bị cuộn cắt trên dưới.
                     .padding(.vertical, 2)
@@ -1287,6 +1287,8 @@ struct ClipboardHeaderAccessory: View {
                         LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 14)
                     }
                 )
+                // Ghim cố định nút Bộ nhớ tạm Riêng tư ngoài thanh cuộn ngang để luôn thấy và thả thẻ vào ngay được.
+                VaultChip(m: m)
                 if m.clipFilter == .vault && m.privateUnlocked { VaultLockButton() }
                 StackToggleButton(m: m)
                 if m.clipFilter == .recent && !m.clips.isEmpty {
@@ -1395,6 +1397,7 @@ struct ClipChips: View {
     @ObservedObject var m: NotchModel
     @ObservedObject private var boardMgr = ClipBoardManager.shared
     var large = false
+    var includeVault = true
 
     var body: some View {
         chip(L("Tất cả", "All"), count: m.clips.count, on: m.clipFilter == .recent && m.clipCategory == nil && m.clipApp == nil, symbol: "square.grid.2x2") {
@@ -1408,6 +1411,23 @@ struct ClipChips: View {
                 m.clipBoardID = board.id
                 m.clipCategory = nil
                 m.clipApp = nil
+            }
+            .contextMenu {
+                if board.id != ClipBoard.defaultID {
+                    Button(L("Đổi tên bảng…", "Rename Board…")) {
+                        if let newName = Prompt.text(
+                            title: L("Đổi tên bảng ghim", "Rename Pin Board"),
+                            message: L("Nhập tên mới cho bảng ghim.", "Enter a new name for this pin board."),
+                            value: board.name,
+                            ok: L("Lưu", "Save")
+                        ) {
+                            ClipBoardManager.shared.renameBoard(id: board.id, name: newName)
+                        }
+                    }
+                    Button(L("Xoá bảng", "Delete Board"), role: .destructive) {
+                        ClipBoardManager.shared.deleteBoard(id: board.id, model: m)
+                    }
+                }
             }
         }
         NotchMiniIconButton(
@@ -1426,7 +1446,9 @@ struct ClipChips: View {
                 m.clipBoardID = board.id
             }
         }
-        VaultChip(m: m)
+        if includeVault {
+            VaultChip(m: m)
+        }
         let catCounts = categoryCounts
         ForEach(ClipCategory.allCases, id: \.self) { c in
             let n = catCounts[c, default: 0]
@@ -1629,6 +1651,16 @@ struct ClipCard: View, Equatable {
                         .padding(6)
                         .transition(.scale.combined(with: .opacity))
                         .allowsHitTesting(false)
+                } else if let badge = smartBadge {
+                    Text(badge.label)
+                        .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(badge.tint.opacity(0.86)))
+                        .shadow(color: .black.opacity(0.35), radius: 2)
+                        .padding(6)
+                        .allowsHitTesting(false)
                 }
             }
             .animation(HoverAnim.bounce, value: picked)
@@ -1651,6 +1683,16 @@ struct ClipCard: View, Equatable {
                           : (item.isHandoff
                              ? L("Chép qua Handoff từ \(item.handoffDeviceName ?? "iCloud") · ⌘ bấm hoặc kéo khung để chọn nhiều", "Copied via Handoff from \(item.handoffDeviceName ?? "iCloud") · ⌘-click or drag a box to select several")
                              : (item.sourceName.map { L("Chép từ \($0) · ⌘ bấm hoặc kéo khung ở chỗ trống để chọn nhiều", "Copied from \($0) · ⌘-click or drag a box on empty space to select several") } ?? L("Bấm để chép lại", "Click to copy again"))))
+    }
+
+    private var smartBadge: (label: String, tint: Color)? {
+        if case .image = item.kind, let ocr = item.ocrText, !ocr.isEmpty {
+            return ("OCR", NotchPalette.accent)
+        }
+        if case .text(let s) = item.kind, item.category == .text, ClipSmartExtract.extractOTP(from: s) != nil {
+            return ("OTP", NotchPalette.positive)
+        }
+        return nil
     }
 
     @ViewBuilder private var content: some View {
@@ -1948,7 +1990,7 @@ struct VaultChip: View {
             .contentShape(Capsule())
         }
         .buttonStyle(HoverPlain(scale: 1))
-        .help(L("Bộ nhớ tạm riêng tư, khoá bằng vân tay · kéo thẻ thả vào đây để cất · chuột phải để khoá ngay", "Private clipboard, locked with Touch ID · drop a card here to store it · right-click to lock now"))
+        .help(L("Bộ nhớ tạm riêng tư (Touch ID) — cất mật khẩu, API key, ảnh nhạy cảm · kéo thẻ vào đây hoặc chuột phải để khoá ngay", "Private Clipboard (Touch ID) — store passwords, API keys & sensitive images · drop a card here or right-click to lock now"))
         .contextMenu {
             if m.privateUnlocked {
                 Button(L("🔒 Khoá Riêng tư ngay", "🔒 Lock Private now")) { PrivateVault.shared.lock() }

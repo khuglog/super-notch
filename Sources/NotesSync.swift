@@ -1983,7 +1983,7 @@ final class NotesSyncManager: ObservableObject {
 
 // MARK: - Giao diện Ghi chú trên Tai thỏ
 
-/// Hàng nổi bật của Ghi chú: 2 mục con (Ghi chú / Lịch & Việc) và huy hiệu lịch khi đang ở Lịch & Việc.
+/// Hàng nổi bật của Ghi chú: 2 mục con (Ghi chú / Lịch & Việc), huy hiệu lịch và nút mở Bảng lớn.
 struct NotesHeaderAccessory: View {
     @ObservedObject var m: NotchModel
 
@@ -1993,6 +1993,16 @@ struct NotesHeaderAccessory: View {
             Spacer(minLength: 0)
             if m.notesSubTab == .schedule {
                 NotesScheduleHeaderBadge()
+            }
+            if !LibraryWindow.shared.isFrontmost {
+                NotchMiniIconButton(
+                    symbol: "arrow.up.left.and.arrow.down.right",
+                    size: 26,
+                    iconSize: 11,
+                    help: L("Mở bảng lớn (\(HotkeyCenter.combo(.library)?.display ?? "⌃⇧L"))", "Open Big Board (\(HotkeyCenter.combo(.library)?.display ?? "⌃⇧L"))")
+                ) {
+                    AppDelegate.shared?.showLibrary(.notes)
+                }
             }
         }
     }
@@ -2169,14 +2179,6 @@ struct NotesView: View {
                         }
                         .buttonStyle(NotchButtonStyle(.primary, size: .compact))
                         .disabled(!canSaveDraft)
-                    }
-                    NotchMiniIconButton(
-                        symbol: "arrow.up.left.and.arrow.down.right",
-                        size: 26,
-                        iconSize: 11,
-                        help: L("Mở bảng lớn", "Open Big Board")
-                    ) {
-                        AppDelegate.shared?.showLibrary(.notes)
                     }
                 }
                 .layoutPriority(1)

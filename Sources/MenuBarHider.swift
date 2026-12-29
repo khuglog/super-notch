@@ -837,6 +837,7 @@ final class PresentationModeController: NSObject, ObservableObject {
             isActive = true
 
             model.dismissTransient()
+            BorderGlowController.shared.hide()
             model.hidden = true
             if let controller = AppDelegate.shared?.controller {
                 controller.collapse(restoreFocus: false)

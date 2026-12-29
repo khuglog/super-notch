@@ -2974,7 +2974,17 @@ struct MediaHeaderAccessory: View {
                 }
             }
         } else {
-            Color.clear.frame(height: 1)
+            HStack(spacing: 6) {
+                Spacer(minLength: 0)
+                NotchMiniIconButton(
+                    symbol: "arrow.up.left.and.arrow.down.right",
+                    size: 26,
+                    iconSize: 11,
+                    help: L("Mở bảng lớn (\(HotkeyCenter.combo(.library)?.display ?? "⌃⇧L"))", "Open Big Board (\(HotkeyCenter.combo(.library)?.display ?? "⌃⇧L"))")
+                ) {
+                    AppDelegate.shared?.showLibrary(.shelf)
+                }
+            }
         }
     }
 }
@@ -3718,8 +3728,22 @@ struct ShelfView: View {
                     Button("AirDrop") { Actions.airDrop(targets) }.buttonStyle(PillButton(prominent: true)).disabled(targets.isEmpty)
                     Button(L("Sao chép", "Copy")) { Actions.copyFiles(targets) }.buttonStyle(PillButton()).disabled(targets.isEmpty)
                     NotchPillMenu(title: L("Xử lý", "Process")) {
-                        ForEach(ShelfTools.ops(for: targets), id: \.self) { op in
-                            Button(op.title) { ShelfTools.run(op, on: targets, m: m) }
+                        let ops = ShelfTools.ops(for: targets)
+                        let imgOps = ops.filter { if case .pdf = $0 { return false }; if case .zip = $0 { return false }; return true }
+                        let docOps = ops.filter { if case .pdf = $0 { return true }; if case .zip = $0 { return true }; return false }
+                        if !imgOps.isEmpty {
+                            Section(L("Ảnh", "Images")) {
+                                ForEach(imgOps, id: \.self) { op in
+                                    Button(op.title) { ShelfTools.run(op, on: targets, m: m) }
+                                }
+                            }
+                        }
+                        if !docOps.isEmpty {
+                            Section(L("Tài liệu & Nén", "Documents & Archive")) {
+                                ForEach(docOps, id: \.self) { op in
+                                    Button(op.title) { ShelfTools.run(op, on: targets, m: m) }
+                                }
+                            }
                         }
                     }
                     .disabled(m.shelfBusy || targets.isEmpty)
@@ -3813,7 +3837,17 @@ struct ShelfHeaderAccessory: View {
                 }
             }
         } else {
-            Color.clear.frame(height: 1)
+            HStack(spacing: 6) {
+                Spacer(minLength: 0)
+                NotchMiniIconButton(
+                    symbol: "arrow.up.left.and.arrow.down.right",
+                    size: 26,
+                    iconSize: 11,
+                    help: L("Mở bảng lớn (\(HotkeyCenter.combo(.library)?.display ?? "⌃⇧L"))", "Open Big Board (\(HotkeyCenter.combo(.library)?.display ?? "⌃⇧L"))")
+                ) {
+                    AppDelegate.shared?.showLibrary(.shelf)
+                }
+            }
         }
     }
 }
@@ -6408,8 +6442,8 @@ enum TipTopic: String, CaseIterable, Identifiable {
                                                     "When an app is full screen, the notch hides. Rest the pointer on the top edge for a moment to bring it back.")),
             ("eye.slash", L("⌥⌘N ẩn hoặc hiện Super Notch. Esc thu tai thỏ lại.",
                            "⌥⌘N hides or shows Super Notch. Esc closes the notch.")),
-            ("menubar.rectangle", L("Cài đặt → Thanh Menu: gom bớt icon trên thanh menu và bật Chế độ Thuyết trình chỉ một cú bấm.",
-                                   "Settings → Menu Bar: tidy your menu bar icons and switch on Presentation Mode in one click.")),
+            ("menubar.rectangle", L("Cài đặt → Thanh Menu: gom bớt icon trên thanh menu, tuỳ chỉnh icon pin và bật Chế độ Thuyết trình chỉ một cú bấm (hoặc mở ngay từ Popover pin & nút ⋯).",
+                                   "Settings → Menu Bar: tidy your menu bar icons, customize the battery indicator and switch on Presentation Mode in one click (also in the battery popover & ⋯ menu).")),
             ("ellipsis.circle", L("Nút ⋯ trên tai thỏ có Bảng lớn, Biểu đồ pin 14 ngày, Kiểm tra cập nhật, Báo lỗi và Thoát.",
                                   "The ⋯ button in the notch has the big board, 14-day battery charts, Check for Updates, Report a Bug and Quit.")),
             ("questionmark.circle", L("Bánh răng trên tai thỏ mở Cài đặt. Mục đầu tiên trong nút ⋯ mở mẹo của mục đang xem.",
@@ -6562,8 +6596,10 @@ enum TipTopic: String, CaseIterable, Identifiable {
                                                   "See detailed Mac battery info (watts, temperature, health, charge cycles), CPU, memory and network speed.")),
             ("airpodspro", L("Theo dõi % pin các thiết bị Bluetooth đang kết nối và các app đang tốn nhiều điện.",
                             "Track battery levels of connected Bluetooth devices and the apps using the most power.")),
-            ("bolt.shield", L("Bật Chế độ nguồn điện thấp, đặt giới hạn sạc từ 80% đến 100% và xem biểu đồ pin 14 ngày.",
-                              "Turn on Low Power Mode, set a charge limit from 80% to 100% and view 14-day battery charts.")),
+            ("bolt.shield", L("Bật Chế độ nguồn điện thấp, chọn giới hạn sạc 80–95% hoặc Sạc 100% lần này ngay trên Tai thỏ hoặc Popover pin thanh Menu, và xem biểu đồ pin 14 ngày.",
+                              "Switch Low Power Mode, set an 80–95% charge limit or Top Up to 100% right from the Notch or Menu Bar battery popover, and view 14-day battery charts.")),
+            ("computermouse.fill", L("Cuộn mượt chuột rời: làm con lăn chuột rời cuộn mượt như trackpad (tuỳ chỉnh đường cong, tốc độ, đảo chiều và bỏ qua từng app ở Cài đặt → Chuột & Cuộn).",
+                                     "Smooth Scrolling for external mice: makes wheel scrolling glide like a trackpad (tune curve, speed, direction and per-app exclusions in Settings → Mouse & Scrolling).")),
         ]
         case .cleaner: return [
             ("sparkles", L("Rác hệ thống (⌃⇧0): quét bộ nhớ đệm an toàn, bỏ qua app đang mở và không đụng vào dữ liệu cá nhân. Mặc định chỉ đưa vào Thùng rác, chưa xoá hẳn.",
@@ -6582,8 +6618,8 @@ enum TipTopic: String, CaseIterable, Identifiable {
                            "All alerts (⌘C copied, ⌘X / ⌘V file move, plug or unplug, low battery, charge level reached) share one look under the notch.")),
             ("iphone.and.arrow.forward", L("Copy từ iPhone hoặc iPad, dùng Camera iPhone, Sidecar, Phản chiếu iPhone hay chuyển việc Handoff trên Dock đều hiện thông báo trên tai thỏ.",
                                            "Copying from an iPhone or iPad, Continuity Camera, Sidecar, iPhone Mirroring and Handoff in the Dock all show a banner on the notch.")),
-            ("sparkles", L("Tuỳ chỉnh mức cảnh báo, âm thanh, viền sáng cạnh màn hình và tự đóng thông báo pin mặc định của macOS ở Cài đặt → Cảnh báo.",
-                          "Customize alert levels, sounds, the screen edge glow and auto-closing of macOS battery alerts in Settings → Alerts.")),
+            ("sparkles", L("Tuỳ chỉnh mức cảnh báo %, âm thanh, viền sáng cạnh màn hình và tự đóng thông báo pin mặc định của macOS ở Cài đặt → Thông báo & Cảnh báo.",
+                          "Customize % alert thresholds, sounds, the screen edge glow and auto-closing of macOS battery alerts in Settings → Notifications & Alerts.")),
             ("wifi.slash", L("Mất mạng hơn vài giây thì báo, có mạng lại cũng báo. Wi-Fi chập chờn chốc lát thì không báo.",
                             "Losing the internet for more than a few seconds drops an alert, and so does getting it back. A brief Wi-Fi blip does not.")),
             ("waveform", L("App đang ghi âm (Ghi âm, QuickTime…) thì tai thỏ hiện sóng âm và thời gian. Sóng âm cần quyền micro.",
@@ -7692,6 +7728,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             FloatingClipboardPanelController.shared.toggle(model: model)
         case .toggleFloatingPlayer:
             FloatingPlayerController.shared.toggle(model: model)
+        case .cleanKeyboard:
+            KeyboardLock.shared.lock()
         default:
             guard let t = a.tab else { return }
             if model.hidden { toggleHidden() }

@@ -705,13 +705,15 @@ struct SnapTile<Label: View>: View {
 struct WindowsHeaderAccessory: View {
     @ObservedObject var m: NotchModel
     @ObservedObject private var perms = PermissionCenter.shared
+    @AppStorage("dragToNotchSnap") private var dragToNotchSnap = true
     @State private var front = NSWorkspace.shared.frontmostApplication
     @State private var hotkeyTick = 0
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            row(showReset: true)
-            row(showReset: false)
+            row(showReset: true, showDragToggle: true)
+            row(showReset: false, showDragToggle: true)
+            row(showReset: false, showDragToggle: false)
         }
         .onAppear {
             front = NSWorkspace.shared.frontmostApplication
@@ -724,8 +726,8 @@ struct WindowsHeaderAccessory: View {
         }
     }
 
-    private func row(showReset: Bool) -> some View {
-        HStack(spacing: 8) {
+    private func row(showReset: Bool, showDragToggle: Bool) -> some View {
+        HStack(spacing: 6) {
             if let icon = front?.icon, front?.processIdentifier != getpid() {
                 Image(nsImage: icon).resizable().frame(width: 18, height: 18)
             }
@@ -750,15 +752,27 @@ struct WindowsHeaderAccessory: View {
                             "Use if Super Notch is already enabled in Accessibility but still asks for permission after an update"))
                 }
             }
+            if showDragToggle {
+                Button {
+                    dragToNotchSnap.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "rectangle.topthird.inset.filled").font(.system(size: 9.5, weight: .semibold))
+                        Text(L("Kéo lên Tai thỏ", "Drag-to-Notch"))
+                    }
+                }
+                .buttonStyle(NotchChipStyle(selected: dragToNotchSnap, size: .compact))
+                .help(L("Bật/tắt kéo cửa sổ chạm lên Tai thỏ để bung khay 16 kiểu xếp", "Toggle dragging windows onto the notch to reveal 16 snap layouts"))
+            }
             Button { WindowSnap.minimize(model: m) } label: {
                 HStack(spacing: 4) { Image(systemName: "minus.rectangle"); Text(L("Thu nhỏ", "Minimize")) }
             }
-            .buttonStyle(PillButton())
+            .buttonStyle(PillButton(compact: true))
             .help(actionHelp(L("Cất cửa sổ đang dùng xuống Dock", "Minimize the current window to the Dock"), action: .winMinimize))
             Button { WindowSnap.restore(model: m) } label: {
                 HStack(spacing: 4) { Image(systemName: "arrow.uturn.backward"); Text(L("Trả lại", "Restore")) }
             }
-            .buttonStyle(PillButton())
+            .buttonStyle(PillButton(compact: true))
             .help(actionHelp(L("Đưa các cửa sổ vừa chỉnh về chỗ cũ", "Put the windows you just moved back"), action: .winRestore))
             NotchMiniIconButton(
                 symbol: "keyboard",

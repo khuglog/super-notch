@@ -346,13 +346,17 @@ final class PowerManager: ObservableObject {
     }
 
     private func presentAlert(_ presentation: ActiveAlertPresentation, sound: AlertSoundOption, showNotch: Bool) {
+        // Chế độ Thuyết trình: im lặng toàn bộ cảnh báo & không bật viền sáng (tránh kẹt viền sáng không có nút tắt).
+        if PresentationModeController.shared.isActive { return }
+
         SystemSoundPlayer.shared.play(sound)
 
+        let bannerWillShow = showNotch && Prefs.notchNotificationsEnabled
         if presentation.showBorderGlow {
             BorderGlowController.shared.show(
                 color: Color(hex: presentation.accentHex),
                 intensity: settings.screenEdgeGlowIntensity,
-                persistent: presentation.isPersistent
+                persistent: presentation.isPersistent && bannerWillShow
             )
         }
 

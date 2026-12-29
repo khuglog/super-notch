@@ -96,7 +96,7 @@ enum HotAction: String, CaseIterable, Identifiable {
     case winRestore, winMinimize
     case winMultiTwoSide, winMultiTwoStack, winMultiThreeMain, winMultiThreeColumns, winMultiThreeRows, winMultiFourGrid, winMultiAll
     // Thêm mới luôn ở cuối: thứ tự là số id đăng ký với hệ thống.
-    case winMultiCascade
+    case winMultiCascade, cleanKeyboard
 
     var id: String { rawValue }
 
@@ -186,6 +186,7 @@ enum HotAction: String, CaseIterable, Identifiable {
         case .eyeBreakNow: return L("Nghỉ mắt 20 giây ngay", "Take 20s Eye Break now")
         case .floatingClipboard: return L("Mở bảng nổi Bộ nhớ tạm cạnh con trỏ", "Open Floating Clipboard Panel near cursor")
         case .toggleFloatingPlayer: return L("Bật / Tắt trình phát nhạc nổi", "Toggle Floating Music Player")
+        case .cleanKeyboard: return L("Lau bàn phím (khoá phím 2 phút)", "Clean Keyboard (lock keys 2 min)")
         case .winRestore: return L("Trả lại vị trí cửa sổ", "Restore window position")
         case .winMinimize: return L("Thu nhỏ cửa sổ", "Minimize window")
         default: return L("Mở ", "Open ") + (tab?.title ?? "")
@@ -267,7 +268,7 @@ enum HotAction: String, CaseIterable, Identifiable {
         case .windows: return .windows
         case .display: return .display
         case .system: return .system
-        case .cleaner: return .cleaner
+        case .cleaner, .cleanKeyboard: return .cleaner
         case .captureRegion, .captureScroll, .captureWindow, .captureOCR, .captureMeasure, .recordToggle: return .capture
         case .calendarSchedule: return .notes
         case .togglePomodoro, .eyeBreakNow: return .timer

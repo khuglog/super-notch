@@ -614,10 +614,11 @@ struct TranslationRunner: View {
 
 // MARK: - Giao diện
 
-/// Hàng nổi bật của Dịch nhanh: 3 mục con (Dịch / Từ điển / Tiền tệ) và nút chép kết quả quy đổi tiền khi câu đang gõ là một số tiền.
+/// Hàng nổi bật của Dịch nhanh: 3 mục con (Dịch / Từ điển / Tiền tệ), công tắc Trợ lý bôi đen, quy đổi nhanh và Bảng lớn.
 struct TranslateHeaderAccessory: View {
     @ObservedObject var m: NotchModel
     @ObservedObject var t = TranslateModel.shared
+    @ObservedObject private var assist = SelectionAssistController.shared
 
     var body: some View {
         HStack(spacing: 6) {
@@ -635,6 +636,28 @@ struct TranslateHeaderAccessory: View {
                     }
                 }
                 .buttonStyle(NotchButtonStyle(.tinted, tint: NotchPalette.positive, size: .micro))
+            }
+            Button {
+                assist.enabled.toggle()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text(L("Trợ lý bôi đen", "Selection Pill"))
+                }
+            }
+            .buttonStyle(NotchChipStyle(selected: assist.enabled, size: .compact))
+            .help(L("Bật/tắt thanh trợ lý nổi cạnh chữ hoặc giá tiền đang bôi đen", "Toggle floating helper pill next to highlighted text or prices"))
+
+            if !LibraryWindow.shared.isFrontmost {
+                NotchMiniIconButton(
+                    symbol: "arrow.up.left.and.arrow.down.right",
+                    size: 26,
+                    iconSize: 11,
+                    help: L("Mở bảng lớn (\(HotkeyCenter.combo(.library)?.display ?? "⌃⇧L"))", "Open Big Board (\(HotkeyCenter.combo(.library)?.display ?? "⌃⇧L"))")
+                ) {
+                    AppDelegate.shared?.showLibrary(.translate)
+                }
             }
         }
     }
@@ -835,16 +858,6 @@ struct TranslateView: View {
                 Button(L("Sao chép", "Copy")) { t.copyOutput() }.buttonStyle(PillButton()).disabled(t.output.isEmpty)
                 if t.canReplace {
                     Button(L("Thay chỗ chọn", "Replace selection")) { t.replaceSelection() }.buttonStyle(PillButton(prominent: true))
-                }
-                if !LibraryWindow.shared.isFrontmost {
-                    NotchMiniIconButton(
-                        symbol: "arrow.up.left.and.arrow.down.right",
-                        size: 26,
-                        iconSize: 11,
-                        help: L("Mở bảng lớn", "Open Big Board")
-                    ) {
-                        AppDelegate.shared?.showLibrary(.translate)
-                    }
                 }
             }
         }

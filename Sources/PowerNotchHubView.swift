@@ -74,17 +74,17 @@ struct SystemHeaderAccessory: View {
                     .background(Capsule().fill(NotchPalette.warning.opacity(0.18)))
                 }
             }
-            if power.isLowPowerModeEnabled {
-                HStack(spacing: 3) {
-                    Image(systemName: "leaf.fill")
+            Button {
+                power.setLowPowerMode(!power.isLowPowerModeEnabled)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "leaf.fill").font(.system(size: 9.5, weight: .semibold))
                     Text(L("Tiết kiệm", "LPM"))
                 }
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(NotchPalette.warning)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(Capsule().fill(NotchPalette.warning.opacity(0.18)))
             }
+            .buttonStyle(NotchChipStyle(selected: power.isLowPowerModeEnabled, tint: NotchPalette.warning, size: .compact))
+            .disabled(power.isUpdatingLowPowerMode)
+            .help(L("Bật / tắt Chế độ nguồn điện thấp (Low Power Mode)", "Toggle Low Power Mode"))
         }
     }
 }
@@ -173,19 +173,38 @@ struct PowerSystemHubView: View {
                     }
                 }
                 Spacer(minLength: 0)
-                if power.chargeLimitStatus.isSupported
-                    && ((power.chargeLimitStatus.isEnabled && !power.chargeLimitStatus.isCalibrating) || power.chargeOverride?.isActive == true) {
-                    Button {
-                        if power.chargeOverride?.isActive == true {
-                            power.cancelTemporaryChargeOverride()
-                        } else {
-                            power.activateTemporaryChargeOverride()
-                        }
-                    } label: {
-                        Text(power.chargeOverride?.isActive == true ? L("Khôi phục", "Restore") : L("Sạc 100%", "Top Up"))
+                if power.chargeOverride?.isActive == true {
+                    Button(L("Khôi phục", "Restore")) {
+                        power.cancelTemporaryChargeOverride()
+                    }
+                    .buttonStyle(NotchButtonStyle(.tinted, tint: .orange, size: .micro))
+                    .help(L("Quay lại giới hạn sạc đã đặt", "Return to configured charge limit"))
+                } else if power.canActivateTemporaryChargeOverride {
+                    Button(L("Sạc 100%", "Top Up")) {
+                        power.activateTemporaryChargeOverride()
                     }
                     .buttonStyle(NotchButtonStyle(.tinted, tint: .orange, size: .micro))
                     .help(L("Tạm vượt giới hạn sạc lên 100% lần này", "Temporarily override charge limit to 100%"))
+                } else if power.chargeLimitStatus.isSupported && !power.chargeLimitStatus.isCalibrating {
+                    let limitLabel = power.chargeLimitStatus.isEnabled ? "\(power.chargeLimitStatus.limitPercentage)%" : L("Sạc tối đa", "No limit")
+                    NotchPillMenu(
+                        title: limitLabel,
+                        symbol: "bolt.shield",
+                        compact: true,
+                        tint: power.chargeLimitStatus.isEnabled ? NotchPalette.warning : NotchPalette.accent,
+                        tier: power.chargeLimitStatus.isEnabled ? .tinted : .secondary
+                    ) {
+                        Button(L("Tắt giới hạn (100%)", "Off (100%)")) {
+                            power.setChargeLimitEnabled(false)
+                        }
+                        Divider()
+                        ForEach(power.chargeLimitStatus.availableLimits.filter { $0 < 100 }, id: \.self) { pct in
+                            Button(L("Giới hạn \(pct)%", "Limit to \(pct)%")) {
+                                power.setChargeLimitPercentage(pct)
+                            }
+                        }
+                    }
+                    .help(L("Chọn nhanh giới hạn mức sạc pin", "Quickly set battery charge limit"))
                 }
             }
 
@@ -308,173 +327,174 @@ struct PowerSystemHubView: View {
         }
     }
 
-    // MARK: 2. Thiết bị Bluetooth & App tiêu tốn năng lượng
+    // MARK: 2. Thiết bị Bluetooth, App tiêu tốn năng lượng & Cuộn mượt chuột rời
 
     private var devicesAndEnergyContent: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(L("Thiết bị Bluetooth", "Bluetooth Devices"))
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.6))
-                    Spacer()
-                    NotchMiniIconButton(
-                        symbol: "arrow.clockwise",
-                        size: 22,
-                        iconSize: 10,
-                        foreground: .white.opacity(0.8),
-                        help: L("Làm mới thiết bị Bluetooth", "Refresh Bluetooth devices")
-                    ) {
-                        power.refreshBluetooth()
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(L("Thiết bị Bluetooth", "Bluetooth Devices"))
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.6))
+                        Spacer()
+                        NotchMiniIconButton(
+                            symbol: "arrow.clockwise",
+                            size: 22,
+                            iconSize: 10,
+                            foreground: .white.opacity(0.8),
+                            help: L("Làm mới thiết bị Bluetooth", "Refresh Bluetooth devices")
+                        ) {
+                            power.refreshBluetooth()
+                        }
                     }
-                }
-                ScrollView(.vertical, showsIndicators: true) {
-                    if power.sortedBluetoothDevices.isEmpty {
-                        Text(L("Chưa tìm thấy thiết bị Bluetooth", "No Bluetooth devices found"))
-                            .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.45))
-                            .padding(.top, 16)
-                    } else {
-                        VStack(spacing: 5) {
-                            ForEach(power.sortedBluetoothDevices) { dev in
-                                HStack(spacing: 8) {
-                                    Image(systemName: dev.resolvedSymbol)
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(dev.isConnected ? NotchPalette.textPrimary : .white.opacity(0.38))
-                                        .frame(width: 18)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(dev.name).font(.system(size: 11.5, weight: .medium)).lineLimit(1)
-                                        if let sub = dev.subBatterySummary {
-                                            Text(sub)
-                                                .font(.system(size: 9.5))
+                    ScrollView(.vertical, showsIndicators: true) {
+                        if power.sortedBluetoothDevices.isEmpty {
+                            Text(L("Chưa tìm thấy thiết bị Bluetooth", "No Bluetooth devices found"))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.white.opacity(0.45))
+                                .padding(.top, 12)
+                        } else {
+                            VStack(spacing: 5) {
+                                ForEach(power.sortedBluetoothDevices) { dev in
+                                    HStack(spacing: 8) {
+                                        Image(systemName: dev.resolvedSymbol)
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(dev.isConnected ? NotchPalette.textPrimary : .white.opacity(0.38))
+                                            .frame(width: 18)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(dev.name).font(.system(size: 11.5, weight: .medium)).lineLimit(1)
+                                            if let sub = dev.subBatterySummary {
+                                                Text(sub)
+                                                    .font(.system(size: 9.5))
+                                                    .monospacedDigit()
+                                                    .foregroundStyle(.white.opacity(0.55))
+                                            }
+                                        }
+                                        Spacer(minLength: 0)
+                                        if let pct = dev.displayPercentage {
+                                            Text("\(pct)%")
+                                                .font(.system(size: 11, weight: .bold))
                                                 .monospacedDigit()
-                                                .foregroundStyle(.white.opacity(0.55))
+                                                .foregroundStyle(NotchPalette.batteryColor(percent: pct, onNotch: true))
+                                        } else {
+                                            Text(dev.isConnected ? L("Kết nối", "On") : L("Ngắt", "Off"))
+                                                .font(.system(size: 10))
+                                                .foregroundStyle(.white.opacity(0.45))
                                         }
                                     }
-                                    Spacer(minLength: 0)
-                                    if let pct = dev.displayPercentage {
-                                        Text("\(pct)%")
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.05)))
+                                }
+                            }
+                        }
+                    }
+                    .frame(height: 82)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.07)))
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(L("App tiêu tốn năng lượng", "Top Energy Consumers"))
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.6))
+                        Spacer()
+                        NotchMiniIconButton(
+                            symbol: "arrow.clockwise",
+                            size: 22,
+                            iconSize: 10,
+                            foreground: .white.opacity(0.8),
+                            help: L("Làm mới danh sách app tiêu tốn năng lượng", "Refresh top energy consumers")
+                        ) {
+                            power.refreshEnergyConsumers()
+                        }
+                    }
+                    ScrollView(.vertical, showsIndicators: true) {
+                        if power.energyReport.apps.isEmpty || !settings.showEnergyConsumers {
+                            Text(settings.showEnergyConsumers ? power.energyReport.emptyText : L("Đã tắt theo dõi trong Cài đặt.", "Monitoring is off in Settings."))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.white.opacity(0.45))
+                                .padding(.top, 12)
+                        } else {
+                            VStack(spacing: 5) {
+                                ForEach(power.energyReport.apps) { app in
+                                    HStack(spacing: 8) {
+                                        if let bid = app.bundleIdentifier, let icon = AppIcons.icon(bid) {
+                                            Image(nsImage: icon).resizable().frame(width: 16, height: 16)
+                                        } else {
+                                            Image(systemName: "app.fill").font(.system(size: 12)).foregroundStyle(.white.opacity(0.6))
+                                        }
+                                        Text(app.name).font(.system(size: 11.5, weight: .medium)).lineLimit(1)
+                                        Spacer(minLength: 0)
+                                        Text(app.wattsText)
                                             .font(.system(size: 11, weight: .bold))
                                             .monospacedDigit()
-                                            .foregroundStyle(NotchPalette.batteryColor(percent: pct, onNotch: true))
-                                    } else {
-                                        Text(dev.isConnected ? L("Kết nối", "On") : L("Ngắt", "Off"))
-                                            .font(.system(size: 10))
-                                            .foregroundStyle(.white.opacity(0.45))
+                                            .foregroundStyle(app.averageWatts >= 5 ? NotchPalette.destructive : (app.averageWatts >= 1.5 ? NotchPalette.warning : Color.white.opacity(0.82)))
                                     }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.05)))
                                 }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.05)))
                             }
                         }
                     }
+                    .frame(height: 68)
+                    if settings.showEnergyConsumers && !power.energyReport.apps.isEmpty {
+                        Text(power.energyReport.caption)
+                            .font(.system(size: 9.5))
+                            .monospacedDigit()
+                            .foregroundStyle(.white.opacity(0.5))
+                            .lineLimit(1)
+                            .frame(height: 11)
+                    }
                 }
-                // 118 − (hàng Cuộn mượt 22 + khoảng cách 6): giữ nguyên chiều cao thẻ, tai thỏ không cao thêm.
-                .frame(height: 90)
-                smoothScrollQuickRow
+                .padding(10)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.07)))
+                // Danh sách đang hiện thì làm mới mỗi 30 giây.
+                .onAppear { power.setEnergyConsumersVisible(true) }
+                .onDisappear { power.setEnergyConsumersVisible(false) }
             }
-            .padding(10)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.07)))
+            .fixedSize(horizontal: false, vertical: true)
 
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(L("App tiêu tốn năng lượng", "Top Energy Consumers"))
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.6))
-                    Spacer()
-                    NotchMiniIconButton(
-                        symbol: "arrow.clockwise",
-                        size: 22,
-                        iconSize: 10,
-                        foreground: .white.opacity(0.8),
-                        help: L("Làm mới danh sách app tiêu tốn năng lượng", "Refresh top energy consumers")
-                    ) {
-                        power.refreshEnergyConsumers()
-                    }
-                }
-                ScrollView(.vertical, showsIndicators: true) {
-                    if power.energyReport.apps.isEmpty || !settings.showEnergyConsumers {
-                        Text(settings.showEnergyConsumers ? power.energyReport.emptyText : L("Đã tắt theo dõi trong Cài đặt.", "Monitoring is off in Settings."))
-                            .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.45))
-                            .padding(.top, 16)
-                    } else {
-                        VStack(spacing: 5) {
-                            ForEach(power.energyReport.apps) { app in
-                                HStack(spacing: 8) {
-                                    if let bid = app.bundleIdentifier, let icon = AppIcons.icon(bid) {
-                                        Image(nsImage: icon).resizable().frame(width: 16, height: 16)
-                                    } else {
-                                        Image(systemName: "app.fill").font(.system(size: 12)).foregroundStyle(.white.opacity(0.6))
-                                    }
-                                    Text(app.name).font(.system(size: 11.5, weight: .medium)).lineLimit(1)
-                                    Spacer(minLength: 0)
-                                    Text(app.wattsText)
-                                        .font(.system(size: 11, weight: .bold))
-                                        .monospacedDigit()
-                                        .foregroundStyle(app.averageWatts >= 5 ? NotchPalette.destructive : (app.averageWatts >= 1.5 ? NotchPalette.warning : Color.white.opacity(0.82)))
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.05)))
-                            }
-                        }
-                    }
-                }
-                // 118 − (dòng chú thích 12 + khoảng cách 6): giữ nguyên chiều cao thẻ.
-                .frame(height: 100)
-                if settings.showEnergyConsumers && !power.energyReport.apps.isEmpty {
-                    Text(power.energyReport.caption)
-                        .font(.system(size: 10))
-                        .monospacedDigit()
-                        .foregroundStyle(.white.opacity(0.5))
-                        .lineLimit(1)
-                        .frame(height: 12)
-                }
-            }
-            .padding(10)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.07)))
-            // Danh sách đang hiện thì làm mới mỗi 30 giây.
-            .onAppear { power.setEnergyConsumersVisible(true) }
-            .onDisappear { power.setEnergyConsumersVisible(false) }
+            smoothScrollQuickCard
         }
-        .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// Công tắc nhanh Cuộn mượt cho chuột rời (chip bật / tắt cấp 5a + nút mở mục Chuột & Cuộn trong Cài đặt).
-    private var smoothScrollQuickRow: some View {
+    /// Thẻ riêng tách biệt khỏi Bluetooth cho Cuộn mượt chuột rời (dùng cả cho chuột có dây, USB & Bluetooth).
+    private var smoothScrollQuickCard: some View {
         let on = smoothScroll.enabled
         let needsAccess = on && (smoothScrollManager.status == .needsAccessibility || smoothScrollManager.status == .failed)
-        return HStack(spacing: 6) {
-            Button {
+        return HStack(spacing: 8) {
+            Image(systemName: needsAccess ? "exclamationmark.triangle.fill" : "computermouse.fill")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(needsAccess ? NotchPalette.warning : (on ? NotchPalette.accent : .white.opacity(0.7)))
+            Text(L("Cuộn mượt chuột rời", "External Mouse Smooth Scroll"))
+                .font(.system(size: 11.5, weight: .semibold))
+                .lineLimit(1)
+            Text(needsAccess
+                 ? L("· Cần quyền Trợ năng", "· Needs Accessibility")
+                 : L("· Cuộn mượt như Trackpad (chuột dây / USB / Bluetooth)", "· Trackpad-like glide (wired / USB / Bluetooth)"))
+                .font(.system(size: 10.5))
+                .foregroundStyle(needsAccess ? NotchPalette.warning : .white.opacity(0.52))
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Button(on ? L("Đang bật", "On") : L("Bật", "Off")) {
                 SmoothScrollManager.shared.toggleFromNotch()
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: needsAccess ? "exclamationmark.triangle.fill" : "computermouse.fill")
-                        .font(.system(size: 9.5, weight: .semibold))
-                    Text(needsAccess ? L("Cuộn mượt · cấp quyền", "Smooth scroll · allow") : L("Cuộn mượt", "Smooth scroll"))
-                }
             }
             .buttonStyle(NotchChipStyle(selected: on, tint: needsAccess ? NotchPalette.warning : NotchPalette.accent, size: .micro))
-            .help(needsAccess
-                  ? L("Cần quyền Trợ năng để làm mượt con lăn chuột", "Needs Accessibility access to smooth the mouse wheel")
-                  : (on ? L("Đang bật cuộn mượt cho chuột rời, bấm để tắt", "Smooth scrolling is on for mouse wheels, click to turn off")
-                        : L("Bật cuộn mượt cho chuột rời", "Turn on smooth scrolling for mouse wheels")))
-            Spacer(minLength: 4)
-            NotchMiniIconButton(
-                symbol: "slider.horizontal.3",
-                size: 22,
-                iconSize: 10,
-                foreground: .white.opacity(0.8),
-                help: L("Cài đặt Chuột & Cuộn", "Mouse & Scrolling settings")
-            ) {
+            Button(L("Tuỳ chỉnh", "Tune")) {
                 AppDelegate.shared?.showSettings(section: .mouse)
             }
+            .buttonStyle(NotchButtonStyle(.secondary, size: .micro))
         }
-        .frame(height: 22)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.07)))
+        .hoverCard()
     }
 
     // MARK: 4. Lịch sử & Biểu đồ (Swift Charts)

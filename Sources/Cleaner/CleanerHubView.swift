@@ -48,6 +48,21 @@ struct CleanerHeaderAccessory: View {
                 .background(Capsule().fill(Color.white.opacity(0.06)))
             }
 
+            NotchMiniIconButton(
+                symbol: "keyboard",
+                size: 24,
+                iconSize: 10.5,
+                fillOpacity: 0.08,
+                scale: 1.05,
+                help: L("Lau bàn phím (khoá phím \(Int(KeyboardLock.minutes)) phút · Esc 5× để mở)", "Clean Keyboard (lock keys \(Int(KeyboardLock.minutes))m · Esc 5× unlock)")
+            ) {
+                if PermissionCenter.shared.accessibilityTrusted {
+                    KeyboardLock.shared.lock()
+                } else {
+                    Access.grant()
+                }
+            }
+
             Button(L("Chi tiết", "Inspect")) {
                 AppDelegate.shared?.controller.collapse(restoreFocus: false)
                 CleanerDetailWindow.shared.show(tab: subTab)
@@ -609,17 +624,14 @@ struct CleanerHubView: View {
         .background(RoundedRectangle(cornerRadius: NotchTokens.cardCornerRadius).fill(Color.white.opacity(0.07)))
     }
 
-    // MARK: - 4. Khởi động & Lau bàn phím
+    // MARK: - 4. Khởi động & Bảo trì nhanh
 
     private var startupContent: some View {
         HStack(spacing: 8) {
             startupAgentsCard
                 .frame(maxWidth: .infinity)
-            VStack(spacing: 8) {
-                keyboardLockCard
-                trashQuickCard
-            }
-            .frame(width: 248)
+            quickMaintenanceCard
+                .frame(width: 248)
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -719,94 +731,56 @@ struct CleanerHubView: View {
         .background(RoundedRectangle(cornerRadius: NotchTokens.cardCornerRadius).fill(Color.white.opacity(0.07)))
     }
 
-    private var keyboardLockCard: some View {
+    private var quickMaintenanceCard: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Image(systemName: "keyboard")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(NotchPalette.textPrimary)
-                    .frame(width: 28, height: 28)
-                    .background(Circle().fill(Color.white.opacity(0.10)))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(L("Lau bàn phím", "Clean Keyboard"))
-                        .font(.system(size: 12, weight: .semibold))
-                        .lineLimit(1)
-                    Text(perms.accessibilityTrusted
-                         ? L("Khoá phím \(Int(KeyboardLock.minutes))p · Esc 5× để mở", "Locks \(Int(KeyboardLock.minutes))m · Esc 5× unlock")
-                         : L("Cần quyền Trợ năng", "Needs Accessibility"))
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(.white.opacity(0.55))
-                        .lineLimit(1)
+            HStack(spacing: 6) {
+                Image(systemName: "wrench.and.screwdriver.fill")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(NotchPalette.accent)
+                Text(L("Bảo trì nhanh", "Maintenance"))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if cleaner.runningMaintenanceTask != nil {
+                    ProgressView().controlSize(.mini)
                 }
-                Spacer(minLength: 0)
             }
 
-            HStack {
-                Spacer(minLength: 0)
-                if perms.accessibilityTrusted {
-                    Button(L("Khoá phím", "Lock Keys")) { KeyboardLock.shared.lock() }
-                        .buttonStyle(PillButton(prominent: true, compact: true))
-                } else {
-                    NotchPillMenu(
-                        title: L("Cấp quyền", "Grant"),
-                        symbol: "lock.open",
-                        compact: true,
-                        prominent: true,
-                        tint: NotchPalette.warning
-                    ) {
-                        Button(L("Đặt lại quyền cũ & cấp lại…", "Reset & Re-grant…")) {
-                            Access.resetAndGrant()
-                        }
-                        Button(L("Mở Cài đặt Trợ năng…", "Open Accessibility Settings…")) {
-                            Access.grant()
-                        }
-                        Button(L("Hiện app trong Finder", "Show App in Finder")) {
-                            Access.revealAppInFinder()
-                        }
+            let cols = [GridItem(.flexible(), spacing: 5), GridItem(.flexible(), spacing: 5)]
+            LazyVGrid(columns: cols, spacing: 5) {
+                ForEach(MaintenanceTaskKind.allCases) { kind in
+                    let running = cleaner.runningMaintenanceTask == kind
+                    Button {
+                        cleaner.runMaintenance(kind)
+                    } label: {
+                        Text(shortMaintenanceTitle(kind))
+                            .frame(maxWidth: .infinity)
                     }
+                    .buttonStyle(NotchChipStyle(selected: running, tint: NotchPalette.accent, size: .micro))
+                    .disabled(cleaner.runningMaintenanceTask != nil)
+                    .help(kind.title)
                 }
             }
+            Spacer(minLength: 0)
+            Text(cleaner.runningMaintenanceTask?.title ?? L("An toàn trong phạm vi người dùng · không cần mật khẩu", "Safe user-scope tasks · no admin password needed"))
+                .font(.system(size: 9.5))
+                .foregroundStyle(.white.opacity(0.48))
+                .lineLimit(2)
         }
         .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: NotchTokens.cardCornerRadius).fill(Color.white.opacity(0.07)))
-        .hoverCard()
+        .hoverCard(tint: NotchPalette.accent)
     }
 
-    private var trashQuickCard: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "trash.fill")
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(.red)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(L("Thùng rác", "Trash Bin"))
-                    .font(.system(size: 11, weight: .semibold))
-                    .lineLimit(1)
-                if let disk = cleaner.disk {
-                    if let tb = disk.trashBytes {
-                        Text(CleanerFormat.bytes(tb))
-                            .font(.system(size: 9.5))
-                            .monospacedDigit()
-                            .foregroundStyle(.white.opacity(0.6))
-                            .lineLimit(1)
-                    } else if disk.trashRequiresFDA {
-                        Text(L("Cần Toàn ổ đĩa", "Needs Full Disk"))
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(.orange)
-                            .lineLimit(1)
-                    }
-                }
-            }
-            Spacer(minLength: 4)
-            Button(L("Mở", "Open")) {
-                cleaner.openTrash()
-            }
-            .buttonStyle(PillButton(compact: true))
+    private func shortMaintenanceTitle(_ kind: MaintenanceTaskKind) -> String {
+        switch kind {
+        case .flushDNS: return L("Xoá DNS", "Flush DNS")
+        case .resetQuickLook: return "Quick Look"
+        case .rebuildLaunchServices: return L("Mở bằng…", "Open With")
+        case .cleanOrphanedAgents: return L("Agent mồ côi", "Orphans")
+        case .restartFinder: return "Finder"
+        case .restartDock: return "Dock"
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity)
-        .background(RoundedRectangle(cornerRadius: NotchTokens.cardCornerRadius).fill(Color.white.opacity(0.07)))
-        .hoverCard(tint: .red)
     }
 }

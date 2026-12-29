@@ -3,6 +3,7 @@
 import AppKit
 import AVFoundation
 import CoreServices.DictionaryServices
+import NaturalLanguage
 import SwiftUI
 
 // MARK: - 1. Tra từ điển hệ thống (Offline, macOS 14+)
@@ -267,7 +268,7 @@ struct DictionaryNotchView: View {
                         tint: isSpeakingWord ? NotchPalette.accent : nil,
                         help: L("Nghe phát âm", "Pronounce word")
                     ) {
-                        speech.toggleSpeak(entry.headword, languageCode: "en", tag: "dict-word")
+                        speech.toggleSpeak(entry.headword, languageCode: Self.detectLanguageCode(entry.headword), tag: "dict-word")
                     }
                     NotchMiniIconButton(
                         symbol: "arrow.up.forward.app",
@@ -438,7 +439,7 @@ struct DictionaryNotchView: View {
                         tint: isSpeakingWord ? NotchPalette.accent : nil,
                         help: L("Nghe phát âm", "Pronounce word")
                     ) {
-                        speech.toggleSpeak(entry.headword, languageCode: "en", tag: "dict-word")
+                        speech.toggleSpeak(entry.headword, languageCode: Self.detectLanguageCode(entry.headword), tag: "dict-word")
                     }
                     NotchMiniIconButton(symbol: "doc.on.doc", size: BigBoardMetrics.iconButton, iconSize: BigBoardMetrics.iconSymbol, help: L("Chép định nghĩa", "Copy definition")) {
                         ClipboardWatcher.shared?.copyText("\(entry.headword)\(entry.phonetic.map { " \($0)" } ?? ""): \(entry.definition)", source: L("Super Notch · Từ điển", "Super Notch · Dictionary"))
@@ -463,6 +464,12 @@ struct DictionaryNotchView: View {
             .padding(.vertical, 18)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private static func detectLanguageCode(_ text: String) -> String {
+        let rec = NLLanguageRecognizer()
+        rec.processString(text)
+        return rec.dominantLanguage?.rawValue ?? "en"
     }
 
     /// Định nghĩa của macOS là một dòng liền: tách các mục lớn (ORIGIN, PHRASES…) thành đoạn riêng cho dễ đọc.

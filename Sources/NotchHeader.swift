@@ -525,6 +525,12 @@ struct NotchHeader: View {
                 PrivateVault.shared.lock()
             }
         }
+        if features.isEnabled(.cleaner) {
+            Button(L("Lau bàn phím (khoá phím \(Int(KeyboardLock.minutes)) phút)", "Clean Keyboard (lock keys \(Int(KeyboardLock.minutes)) min)")) {
+                AppDelegate.shared?.controller.collapse(restoreFocus: false)
+                KeyboardLock.shared.lock()
+            }
+        }
         Button(PresentationModeController.shared.isActive
                ? L("Tắt Chế độ Thuyết trình", "Exit Presentation Mode")
                : L("Chế độ Thuyết trình (Ẩn khi chiếu)", "Presentation Mode (Hide for Sharing)")) {
@@ -632,7 +638,8 @@ extension Tab {
     var settingsCard: SettingsCard {
         switch self {
         case .media: return .music
-        case .shelf, .clipboard: return .clipboard
+        case .shelf: return .moveFiles
+        case .clipboard: return .clipboard
         case .capture: return .screenshots
         case .notes: return .calendar
         case .translate: return .translate

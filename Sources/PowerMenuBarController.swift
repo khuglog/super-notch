@@ -546,6 +546,7 @@ struct PowerMenuBarPopoverView: View {
     @ObservedObject private var power = PowerManager.shared
     @ObservedObject private var settings = PowerSettings.shared
     @ObservedObject private var features = FeatureCenter.shared
+    @ObservedObject private var presentation = PresentationModeController.shared
 
     @State private var isBatteryInfoExpanded = false
     @State private var isEnergyAppsExpanded = false
@@ -692,6 +693,31 @@ struct PowerMenuBarPopoverView: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.orange.opacity(0.12)))
+            }
+
+            if power.chargeLimitStatus.isSupported && power.calibratingChargeLimit == nil && !(power.chargeOverride?.isActive == true) {
+                HStack(spacing: 6) {
+                    Image(systemName: "bolt.shield.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(power.chargeLimitStatus.isEnabled ? .orange : .secondary)
+                    Text(L("Giới hạn sạc", "Charge Limit"))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    HStack(spacing: 4) {
+                        Button(L("Tắt", "Off")) {
+                            power.setChargeLimitEnabled(false)
+                        }
+                        .buttonStyle(WindowChipStyle(selected: !power.chargeLimitStatus.isEnabled, compact: true))
+                        ForEach(power.chargeLimitStatus.availableLimits.filter { $0 < 100 }.prefix(3), id: \.self) { pct in
+                            Button("\(pct)%") {
+                                power.setChargeLimitPercentage(pct)
+                            }
+                            .buttonStyle(WindowChipStyle(selected: power.chargeLimitStatus.isEnabled && power.chargeLimitStatus.limitPercentage == pct, tint: .orange, compact: true))
+                        }
+                    }
+                }
+                .padding(.top, 2)
             }
         }
         .padding(12)
@@ -973,7 +999,47 @@ struct PowerMenuBarPopoverView: View {
 
     private var actionMenuCard: some View {
         VStack(spacing: 0) {
-            actionRow(icon: "gearshape.fill", title: L("Cài đặt Thanh Menu & Pin…", "Menu Bar & Battery Settings…"), showChevron: true) {
+            actionRow(icon: "rectangle.topthird.inset.filled", title: (AppDelegate.shared?.model.hidden == true) ? L("Hiện Tai thỏ", "Show Super Notch") : L("Mở Tai thỏ", "Open Super Notch"), showChevron: false) {
+                onDismiss?()
+                if let app = AppDelegate.shared {
+                    if app.model.hidden { app.toggleHidden() }
+                    app.controller.expand(tab: .system)
+                }
+            }
+            Divider().padding(.leading, 36)
+            HStack(spacing: 10) {
+                Image(systemName: "play.rectangle.on.rectangle.fill")
+                    .foregroundStyle(presentation.isActive ? Color.accentColor : Color.primary.opacity(0.75))
+                    .frame(width: 18)
+                Text(L("Chế độ Thuyết trình", "Presentation Mode")).font(.system(size: 13, weight: .medium))
+                Spacer()
+                Toggle("", isOn: Binding(
+                    get: { presentation.isActive },
+                    set: { on in
+                        guard let app = AppDelegate.shared else { return }
+                        onDismiss?()
+                        PresentationModeController.shared.setActive(on, model: app.model)
+                    }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            Divider().padding(.leading, 36)
+            actionRow(icon: "bolt.shield.fill", title: L("Cài đặt Pin & Giới hạn sạc…", "Battery & Charge Limit Settings…"), showChevron: true) {
+                onDismiss?()
+                AppDelegate.shared?.showSettings(section: .battery)
+            }
+            Divider().padding(.leading, 36)
+            actionRow(icon: "bell.badge.fill", title: L("Quy tắc cảnh báo % Pin…", "Battery % Alert Rules…"), showChevron: true) {
+                onDismiss?()
+                AppDelegate.shared?.showSettings(section: .alerts)
+                SettingsRouter.shared.open(.alertRules)
+            }
+            Divider().padding(.leading, 36)
+            actionRow(icon: "gearshape.fill", title: L("Tuỳ chỉnh Icon Thanh Menu…", "Menu Bar Icon Settings…"), showChevron: true) {
                 onDismiss?()
                 AppDelegate.shared?.showSettings(section: .menuBar)
             }

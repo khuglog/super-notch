@@ -46,7 +46,7 @@ enum Feature: String, CaseIterable, Identifiable {
         case .timer: return L("Hẹn giờ, Pomodoro, nghỉ mắt, giữ máy thức", "Timers, Pomodoro, eye breaks and keep-awake")
         case .windows: return L("Xếp cửa sổ bằng phím tắt hoặc kéo lên tai thỏ", "Arrange windows with shortcuts or by dragging to the notch")
         case .display: return L("Độ sáng, làm mờ, màn hình ảo", "Brightness, dimming and virtual displays")
-        case .system: return L("Xem CPU, bộ nhớ, ổ đĩa và mạng", "Live CPU, memory, disk and network")
+        case .system: return L("Pin, công suất, thiết bị, hiệu năng và cuộn mượt", "Battery, power, devices, live stats and smooth scroll")
         case .cleaner: return L("Gỡ app sạch sẽ, dọn rác và file thừa", "Uninstall apps cleanly, clear junk and leftovers")
         }
     }

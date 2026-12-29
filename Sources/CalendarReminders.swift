@@ -2418,19 +2418,21 @@ private struct CalendarReminderRow: View {
 
                 Spacer(minLength: 0)
 
-                if hovered {
-                    HStack(spacing: 4) {
-                        if let onPomodoro {
-                            NotchMiniIconButton(
-                                symbol: "timer",
-                                size: 20,
-                                iconSize: 9.5,
-                                foreground: .white,
-                                tint: NotchPalette.accent,
-                                help: L("Bắt đầu Pomodoro", "Start Pomodoro"),
-                                action: onPomodoro
-                            )
-                        }
+                HStack(spacing: 4) {
+                    if let onPomodoro {
+                        NotchMiniIconButton(
+                            symbol: "flame.fill",
+                            size: 20,
+                            iconSize: 9.5,
+                            foreground: hovered ? .white : NotchPalette.accent,
+                            tint: hovered ? NotchPalette.accent : nil,
+                            fillOpacity: hovered ? 0.22 : 0.06,
+                            help: L("Chạy Pomodoro cho việc này", "Start Pomodoro for this task"),
+                            action: onPomodoro
+                        )
+                        .opacity(hovered ? 1.0 : 0.55)
+                    }
+                    if hovered {
                         NotchMiniIconButton(
                             symbol: "trash",
                             size: 20,
@@ -2440,11 +2442,11 @@ private struct CalendarReminderRow: View {
                             help: L("Xoá việc này", "Delete task"),
                             action: onDelete
                         )
+                        .transition(.opacity)
                     }
-                    .layoutPriority(1)
-                    .padding(.trailing, 4)
-                    .transition(.opacity)
                 }
+                .layoutPriority(1)
+                .padding(.trailing, 4)
             }
         }
         .onHover { inside in

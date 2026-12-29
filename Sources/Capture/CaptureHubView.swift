@@ -56,6 +56,26 @@ struct CaptureHeaderAccessory: View {
             if subTab == .screenshot {
                 if !perms.screenRecordingGranted {
                     ScreenRecordingPermissionMenu()
+                } else if engine.recentCaptures.count > 1 {
+                    NotchPillMenu(
+                        title: L("Sửa gần đây (\(engine.recentCaptures.count))", "Recent (\(engine.recentCaptures.count))"),
+                        symbol: "pencil.and.outline",
+                        compact: true,
+                        tint: NotchPalette.accent,
+                        tier: .tinted
+                    ) {
+                        ForEach(Array(engine.recentCaptures.enumerated()), id: \.element.id) { idx, shot in
+                            Button {
+                                AppDelegate.shared?.controller.collapse(restoreFocus: false)
+                                ScreenshotEditorManager.shared.open(shot)
+                            } label: {
+                                let w = Int(shot.pixelSize.width)
+                                let h = Int(shot.pixelSize.height)
+                                let prefix = idx == 0 ? L("Mới nhất", "Latest") : "#\(idx + 1)"
+                                Text("\(prefix) · \(w)×\(h) · \(shot.createdAt.formatted(date: .omitted, time: .shortened))")
+                            }
+                        }
+                    }
                 } else if let last = engine.recentCaptures.first {
                     Button {
                         AppDelegate.shared?.controller.collapse(restoreFocus: false)
@@ -90,6 +110,24 @@ struct CaptureHeaderAccessory: View {
                             recorder.stopRecording()
                         }
                         .buttonStyle(NotchButtonStyle(.destructivePrimary, size: .compact))
+                    }
+                } else if recorder.recentRecordings.count > 1 {
+                    NotchPillMenu(
+                        title: L("Video gần đây (\(recorder.recentRecordings.count))", "Recent (\(recorder.recentRecordings.count))"),
+                        symbol: "scissors",
+                        compact: true,
+                        tint: NotchPalette.accent,
+                        tier: .tinted
+                    ) {
+                        ForEach(Array(recorder.recentRecordings.enumerated()), id: \.element.id) { idx, vid in
+                            Button {
+                                AppDelegate.shared?.controller.collapse(restoreFocus: false)
+                                RecordingEditorManager.shared.open(vid)
+                            } label: {
+                                let prefix = idx == 0 ? L("Mới nhất", "Latest") : "#\(idx + 1)"
+                                Text("\(prefix) · \(formatClock(vid.duration)) · \(vid.createdAt.formatted(date: .omitted, time: .shortened))")
+                            }
+                        }
                     }
                 } else if let last = recorder.recentRecordings.first {
                     Button {
@@ -151,7 +189,10 @@ struct CaptureHubView: View {
                 Button {
                     engine.startCapture(.pinRegion)
                 } label: {
-                    Image(systemName: "pin.fill")
+                    HStack(spacing: 3) {
+                        Image(systemName: "pin.fill").font(.system(size: 9.5, weight: .semibold))
+                        Text(L("Ghim", "Pin"))
+                    }
                 }
                 .buttonStyle(PillButton(compact: true))
                 .help(L("Khoanh vùng rồi ghim nổi trên màn hình", "Select area and pin floating on screen"))

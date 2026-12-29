@@ -438,12 +438,12 @@ struct VaultLockedView: View {
                     .font(.system(size: large ? 26 : 20, weight: .semibold))
                     .foregroundStyle(.white)
                     .scaleEffect(shimmer ? 1.06 : 1)
-                Text(m.privateCount == 0 ? L("Riêng tư đang trống", "Private is empty") : L("\(m.privateCount) mục riêng tư đang khoá", "\(m.privateCount) private items locked"))
+                Text(m.privateCount == 0 ? L("Bộ nhớ tạm riêng tư đang trống", "Private Clipboard is empty") : L("Bộ nhớ tạm riêng tư · \(m.privateCount) mục đang khoá", "Private Clipboard · \(m.privateCount) items locked"))
                     .font(.system(size: 12.5, weight: .semibold))
                 if let s = m.privateStatus {
                     Text(s).font(.system(size: 10.5)).foregroundStyle(Color.orange).lineLimit(2).multilineTextAlignment(.center)
                 } else if m.privateCount == 0 {
-                    Text(L("Kéo thẻ thả vào nút Riêng tư, hoặc chuột phải thẻ → Chuyển vào Riêng tư", "Drag a card onto the Private button, or right-click a card → Move to Private"))
+                    Text(L("Cất mật khẩu, API key hoặc ảnh đã copy · Kéo thẻ vào nút Riêng tư hoặc chuột phải → Chuyển vào Riêng tư", "Store copied passwords, API keys or images · Drag a card onto Private or right-click → Move to Private"))
                         .font(.system(size: 10.5)).foregroundStyle(.white.opacity(0.6)).multilineTextAlignment(.center)
                 }
                 if m.privateCount > 0 {

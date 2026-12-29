@@ -1127,6 +1127,19 @@ struct SettingsView: View {
                     }
                 }
             }
+            Divider()
+            settingControlRow(
+                L("Chế độ Thuyết trình", "Presentation Mode"),
+                subtitle: L("Ẩn hoàn toàn tai thỏ, tắt thông báo và giữ máy thức khi chia sẻ màn hình (cũng có trong Popover pin và nút ⋯).",
+                            "Hides the notch, silences alerts and keeps Mac awake while sharing your screen (also in the battery popover and ⋯ menu).")
+            ) {
+                Button(presentationMode.isActive ? L("Đang bật — Tắt", "Active — Turn Off") : L("Bật ngay", "Turn On")) {
+                    if let m = AppDelegate.shared?.model {
+                        presentationMode.toggle(model: m)
+                    }
+                }
+                .glassButton(prominent: presentationMode.isActive)
+            }
         }
 
         sectionCard(.menuBarBattery) {

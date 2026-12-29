@@ -1298,20 +1298,6 @@ private struct ScreenshotEditorRootView: View {
 
                     Divider().frame(height: 20)
 
-                    Button {
-                        state.runSmartRedact()
-                    } label: {
-                        Label(
-                            state.isSmartRedacting ? L("Đang quét…", "Scanning…") : L("Tự che thông tin", "Smart Redact"),
-                            systemImage: "shield.lefthalf.filled"
-                        )
-                    }
-                    .glassButton()
-                    .disabled(state.isSmartRedacting)
-                    .help(L("Tự tìm và che đen email, số điện thoại, số thẻ, số tài khoản, CCCD và mật khẩu/khoá. Hãy kiểm tra lại trước khi gửi", "Finds and blacks out emails, phone numbers, card and account numbers, ID numbers and passwords/keys. Check before you share"))
-
-                    Divider().frame(height: 20)
-
                     Button { state.undo() } label: { Image(systemName: "arrow.uturn.backward") }
                         .buttonStyle(WindowIconButtonStyle())
                         .disabled(!state.canUndo)
@@ -1333,6 +1319,19 @@ private struct ScreenshotEditorRootView: View {
             }
 
             Divider().frame(height: 20)
+
+            // Ghim cố định Tự che thông tin cạnh Làm đẹp để không bị cuộn ngang khuất ở kích thước cửa sổ mặc định.
+            Button {
+                state.runSmartRedact()
+            } label: {
+                Label(
+                    state.isSmartRedacting ? L("Đang quét…", "Scanning…") : L("Tự che PII", "Smart Redact"),
+                    systemImage: "shield.lefthalf.filled"
+                )
+            }
+            .glassButton()
+            .disabled(state.isSmartRedacting)
+            .help(L("Tự tìm và che đen email, số điện thoại, số thẻ, số tài khoản, CCCD và mật khẩu/khoá. Hãy kiểm tra lại trước khi gửi", "Finds and blacks out emails, phone numbers, card and account numbers, ID numbers and passwords/keys. Check before you share"))
 
             Button {
                 withAnimation(.easeInOut(duration: 0.18)) {

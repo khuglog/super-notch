@@ -72,6 +72,14 @@ final class ClipBoardManager: ObservableObject {
         return board
     }
 
+    func renameBoard(id: String, name: String) {
+        guard id != ClipBoard.defaultID else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let idx = boards.firstIndex(where: { $0.id == id }) else { return }
+        boards[idx].name = trimmed
+        save()
+    }
+
     func deleteBoard(id: String, model: NotchModel) {
         guard id != ClipBoard.defaultID else { return }
         boards.removeAll { $0.id == id }
